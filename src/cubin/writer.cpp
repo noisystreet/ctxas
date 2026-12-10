@@ -93,7 +93,8 @@ std::vector<std::uint64_t> layout_offsets(const std::vector<OutSection>& secs) {
 }
 
 void write_ehdr(std::vector<std::uint8_t>& out, const Header& h, std::uint64_t shoff,
-                std::uint16_t shnum, std::uint16_t shstrndx) {
+                std::uint16_t shnum, std::uint16_t shstrndx, std::uint64_t phoff,
+                std::uint16_t phnum) {
     out.reserve(kEhdrSize);
     put_u8(out, 0x7F);
     put_u8(out, 'E');
@@ -113,12 +114,12 @@ void write_ehdr(std::vector<std::uint8_t>& out, const Header& h, std::uint64_t s
     put_u16(out, h.e_machine);
     put_u32(out, kElfVersion);
     put_u64(out, 0);  // e_entry
-    put_u64(out, 0);  // e_phoff
+    put_u64(out, phoff);
     put_u64(out, shoff);
     put_u32(out, h.e_flags);
     put_u16(out, static_cast<std::uint16_t>(kEhdrSize));
-    put_u16(out, 0);  // e_phentsize
-    put_u16(out, 0);  // e_phnum
+    put_u16(out, phnum == 0 ? 0 : static_cast<std::uint16_t>(56));  // e_phentsize
+    put_u16(out, phnum);
     put_u16(out, static_cast<std::uint16_t>(kShdrSize));
     put_u16(out, shnum);
     put_u16(out, shstrndx);
@@ -127,7 +128,7 @@ void write_ehdr(std::vector<std::uint8_t>& out, const Header& h, std::uint64_t s
 // 一个段表项。`null` 表示 SHT_NULL（索引 0 那个）。
 void write_shdr(std::vector<std::uint8_t>& out, std::uint32_t name_off, std::uint32_t type,
                 std::uint64_t flags, std::uint64_t off, std::uint64_t size, std::uint32_t link,
-                std::uint32_t info, std::uint64_t align) {
+                std::uint32_t info, std::uint64_t align, std::uint64_t entsize) {
     put_u32(out, name_off);
     put_u32(out, type);
     put_u64(out, flags);
@@ -137,7 +138,7 @@ void write_shdr(std::vector<std::uint8_t>& out, std::uint32_t name_off, std::uin
     put_u32(out, link);
     put_u32(out, info);
     put_u64(out, align);
-    put_u64(out, 0);  // sh_entsize
+    put_u64(out, entsize);
 }
 
 // 把 `link_name` / `info_name` 解析成段索引（+1 因为前面插了 `.shstrtab`）。
@@ -171,6 +172,54 @@ std::optional<Refs> resolve_refs(const std::vector<OutSection>& secs,
             out.infos[i] = static_cast<std::uint32_t>(it->second + 1);
         }
     }
+    return out;
+}
+
+// 一个 Elf64_Phdr（56 字节）。
+void write_phdr(std::vector<std::uint8_t>& out, std::uint32_t type, std::uint32_t flags,
+                std::uint64_t off, std::uint64_t size, std::uint64_t align) {
+    put_u32(out, type);
+    put_u32(out, flags);
+    put_u64(out, off);   // p_offset
+    put_u64(out, 0);     // p_vaddr：cubin 不用虚拟地址
+    put_u64(out, 0);     // p_paddr
+    put_u64(out, size);  // p_filesz
+    put_u64(out, size);  // p_memsz
+    put_u64(out, align);
+}
+
+// 生成 program header 表。
+//
+// ptxas 的成品里固定 3 个（实测 sm_89 / CUDA 13.4）：
+//   [0] PT_PHDR  覆盖这张表自己
+//   [1] PT_LOAD  覆盖「常量区 + 代码」（从第一个可加载段到段表起点）
+//   [2] PT_LOAD  也覆盖这张表
+// ELF 头的 `e_phnum` 若是 0，driver 会直接崩 —— 这是 `cmp` 只剩 7 字节时暴露出来的。
+std::vector<std::uint8_t> emit_phdrs(const std::vector<OutSection>& all,
+                                     const std::vector<std::uint64_t>& offs, std::uint64_t shoff,
+                                     std::uint64_t phoff) {
+    constexpr std::uint32_t kPtLoad = 1;
+    constexpr std::uint32_t kPtPhdr = 6;
+    constexpr std::uint32_t kFlagsRx = 5;  // R|X
+    constexpr std::uint64_t kPhdrSize = 56;
+    constexpr std::uint16_t kPhnum = 3;
+
+    // 「可加载」= `.nv.constant0.*` 与 `.text.*`：driver 只把这两类搬进设备。
+    std::uint64_t first = 0;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const bool loadable =
+            all[i].name.rfind(".nv.constant0.", 0) == 0 || all[i].name.rfind(".text.", 0) == 0;
+        if (loadable && (first == 0 || offs[i] < first)) {
+            first = offs[i];
+        }
+    }
+    const std::uint64_t table_size = kPhdrSize * kPhnum;
+
+    std::vector<std::uint8_t> out;
+    out.reserve(static_cast<std::size_t>(table_size));
+    write_phdr(out, kPtPhdr, kFlagsRx, phoff, table_size, 8);
+    write_phdr(out, kPtLoad, kFlagsRx, first, shoff - first, 8);
+    write_phdr(out, kPtLoad, kFlagsRx, phoff, table_size, 8);
     return out;
 }
 
@@ -225,10 +274,12 @@ std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
     const std::uint16_t shstrndx = 1;  // `.shstrtab` 恒在索引 1
     const auto offs = layout_offsets(all);
     const std::uint64_t shoff = align_up(offs.back() + all.back().data.size(), 8);
+    const std::uint64_t phoff = shoff + kShdrSize * shnum;
+    const std::uint16_t phnum = header.emit_phdrs ? 3 : 0;
 
     std::vector<std::uint8_t> out;
-    out.reserve(static_cast<std::size_t>(shoff) + kShdrSize * shnum);
-    write_ehdr(out, header, shoff, shnum, shstrndx);
+    out.reserve(static_cast<std::size_t>(phoff) + (phnum ? 56 * phnum : 0));
+    write_ehdr(out, header, shoff, shnum, shstrndx, phoff, phnum);
 
     // 段内容（按各自 align 补洞）。
     for (std::size_t i = 0; i < all.size(); ++i) {
@@ -238,10 +289,14 @@ std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
 
     // 段表：先 SHT_NULL，再逐个真实段。
     pad_to(out, static_cast<std::size_t>(shoff));
-    write_shdr(out, 0, 0, 0, 0, 0, 0, 0, 0);
+    write_shdr(out, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     for (std::size_t i = 0; i < all.size(); ++i) {
         write_shdr(out, name_off[i], all[i].type, all[i].flags, offs[i], all[i].data.size(),
-                   all_links[i], all_infos[i], all[i].align);
+                   all_links[i], all_infos[i], all[i].align, all[i].entsize);
+    }
+    if (phnum != 0) {
+        const auto phdrs = emit_phdrs(all, offs, shoff, phoff);
+        out.insert(out.end(), phdrs.begin(), phdrs.end());
     }
     return out;
 }

@@ -534,18 +534,11 @@ bool parse_rebuild_args(int argc, char** argv, RebuildOptions& out, std::string*
     return true;
 }
 
-// 哪些段不该传给 writer：
+// 必须**真跳过**（连占位都不留）的段：
 //   * SHT_NULL —— writer 自己在索引 0 补一个；
-//   * 原 `.shstrtab` —— writer 会重建，留着就成两份（实测会让整体索引 +1）；
-//   * 减法实验确认可删的（除非 --keep-debug）。
-bool should_skip(const ctxas::cubin::Section& sec, bool keep_debug) {
-    if (sec.type == 0 || sec.name.empty()) {
-        return true;
-    }
-    if (sec.name == ".shstrtab") {
-        return true;
-    }
-    return !keep_debug && is_droppable(sec.name);
+//   * 原 `.shstrtab` —— writer 会重建，留着就成两份（实测会让整体索引 +1 而崩）。
+bool must_skip(const ctxas::cubin::Section& sec) {
+    return sec.type == 0 || sec.name.empty() || sec.name == ".shstrtab";
 }
 
 // 把读出来的段转成 writer 的入参：索引形式的 sh_link 换成段名。
@@ -560,7 +553,16 @@ std::vector<ctxas::cubin::OutSection> to_out_sections(
         return idx < secs.size() ? std::string(secs[idx].name) : std::string();
     };
     for (const auto& sec : secs) {
-        if (should_skip(sec, opts.keep_debug)) {
+        if (must_skip(sec)) {
+            continue;
+        }
+        if (!opts.keep_debug && is_droppable(sec.name)) {
+            // 不真删，写成 SHT_NULL 占位 —— 段索引必须保持不变。
+            // `.symtab` 里每个符号的 `st_shndx` 是段索引，删段会让它们全部失效
+            // （实测：真删 4 段 -> CUresult=999）。这也是 drop_sections.py 的「清零不删」手法。
+            ctxas::cubin::OutSection placeholder;
+            placeholder.name = std::string(sec.name);
+            out.push_back(std::move(placeholder));
             continue;
         }
         ctxas::cubin::OutSection o;
@@ -569,6 +571,7 @@ std::vector<ctxas::cubin::OutSection> to_out_sections(
         o.flags = sec.flags;
         o.align = sec.align == 0 ? 1 : sec.align;
         o.info = sec.info;
+        o.entsize = sec.entsize;
         // `.nv.info.<k>` / `.nv.constant0.<k>` 的 sh_info 是**段索引**（指向 `.text`）。
         // 段被重排后字面值就失效了 —— 实测 driver 会浮点异常崩，所以改成按名字引用。
         const bool info_is_section =

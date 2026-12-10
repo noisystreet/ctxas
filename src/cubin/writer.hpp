@@ -30,6 +30,8 @@ struct OutSection {
     // 只有 `.nv.info.<k>` / `.nv.constant0.<k>` 这类「info 指向 .text」的段才需要；
     // `.symtab` 的 sh_info 是「第一个全局符号下标」、`.text` 的是 flags，都不能这么处理。
     std::string info_name;
+    // sh_entsize。`.symtab` 是 24、`.rel.*` 是 16 —— 写 0 会让 driver 无法遍历符号表。
+    std::uint64_t entsize = 0;
 };
 
 // ELF 头里那些与布局无关、但 driver 会看的字段。
@@ -38,6 +40,9 @@ struct Header {
     std::uint32_t e_flags = 0x6005904;
     // e_machine：EM_CUDA = 0xbe。
     std::uint16_t e_machine = 0xbe;
+    // 是否生成 program header 表。ptxas 真的会产 3 个（PT_PHDR + 两个 PT_LOAD），
+    // 而 ELF 头的 `e_phnum` 若是 0，driver 会直接崩 —— 所以默认开启。
+    bool emit_phdrs = true;
 };
 
 // 组 cubin。

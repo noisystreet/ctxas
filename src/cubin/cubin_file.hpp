@@ -30,6 +30,7 @@ struct Section {
     std::uint32_t link = 0;  // 原值：段索引（不是名字）
     std::uint32_t info = 0;
     std::uint64_t align = 0;
+    std::uint64_t entsize = 0;  // sh_entsize：`.symtab` 是 24、`.rel.*` 是 16，丢了 driver 会崩
 };
 
 // 解析 ELF64 section header table。非 ELF64 / 头部自相矛盾时返回空 vector。

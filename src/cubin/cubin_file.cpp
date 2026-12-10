@@ -138,6 +138,7 @@ std::optional<Section> decode_section_header(std::span<const std::uint8_t> file,
     out.link = read_le32(file, hdr + 0x28);
     out.info = read_le32(file, hdr + 0x2C);
     out.align = read_le64(file, hdr + 0x30);
+    out.entsize = read_le64(file, hdr + 0x38);
     return out;
 }
 
