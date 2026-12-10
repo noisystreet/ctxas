@@ -52,3 +52,9 @@ add_test(NAME cli_check_arch_mismatch
 # 用法错误必须走 2（而不是与「PTX 有问题」的 1 混在一起）。
 add_test(NAME cli_usage_error
     COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 2 "缺少子命令")
+
+# rebuild-cubin 的三种组合回归（自己组装的 cubin 必须能被 driver 接受）。
+# 缺 nvcc / 无卡时脚本返回 77，ctest 记 SKIP。
+add_test(NAME rebuild_smoke
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/rebuild_smoke.py" $<TARGET_FILE:ctxas>)
+set_tests_properties(rebuild_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
