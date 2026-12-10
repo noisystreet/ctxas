@@ -126,9 +126,12 @@ cd spike/cubin-s1 && python3 s1.py empty.cubin        # S1：自打包 cubin 的
 
 ## Workflow Conventions
 
-- **未经明确要求不 `git init`、不提交、不 push**（本仓当前仍非 git 仓）。
-- 建仓后：Conventional Commits（`feat(ptx): …` / `fix(elf): …` / `docs(plan): …`），正文中文；
-  pre-commit 跑 `make check`。
+- 本仓是 **git 仓**（分支 `main`）；**未经明确要求不 push、不建 PR**。
+- Conventional Commits（`feat(ptx): …` / `fix(elf): …` / `docs(plan): …`），正文中文。
+- `pre-commit install` **已在本仓装好**（`.git/hooks/pre-commit`，属本地文件、不入库）：
+  提交时自动跑「空白 / 大文件 / 私钥 / markdown 行宽 / `make check` / `ccn`」。
+  **不要用 `--no-verify` 绕过** —— 门禁是唯一防线（hacc 有先例：绕过它把「ptxas 不在 PATH」
+  造成的假绿带进了提交）。
 - 禁止破坏性 git 操作（`reset --hard`、`checkout --`、强制推送）。
 - 新增源文件先 `clang-format -i`。
 
