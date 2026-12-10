@@ -106,6 +106,13 @@ std::uint32_t word0_for(const Insn& insn) {
     if (has_no_operands(insn.op)) {
         return opcode;
     }
+    if (is_branch(insn.op)) {
+        // 谓词拼在 opcode 高 4 位：bit12..14 = 谓词号（7 = 无条件），bit15 = 取反。
+        // **不能**走 apply_src_type_bits —— 它会清 bit11（0x800），那是 BRA 基础 opcode 的一部分。
+        const std::uint32_t pred_bits =
+            (static_cast<std::uint32_t>(insn.pred) << 12) | (insn.pred_not ? 0x8000u : 0u);
+        return opcode | pred_bits;
+    }
     if (insn.op == Op::Uldc64) {
         // 目标是 uniform register（URn），同样占 byte2；没有 byte3 源。
         return opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
@@ -131,6 +138,10 @@ std::uint32_t word1_for(const Insn& insn) {
     }
     if (insn.src2_reg >= 0) {
         return static_cast<std::uint32_t>(insn.src2_reg);
+    }
+    if (is_branch(insn.op)) {
+        // 相对「下一条指令」的有符号字节偏移：目标 = 自身 + imm + 16。
+        return insn.imm;
     }
     std::uint32_t word = insn.imm_is_const ? (insn.imm << kConstShift) : insn.imm;
     // `sub` 不换 opcode，而是把第三源取反（实测 bit 63）。
@@ -177,6 +188,11 @@ std::uint32_t word2_of_mem(const Insn& insn) {
 }
 
 std::uint32_t word2_for(const Insn& insn) {
+    // BRA 的 word2 与 EXIT 实测同值。放在这一层而不是 word2_of_reg 里，
+    // 是因为后者的 switch 已经贴着 ccn 阈值了。
+    if (is_branch(insn.op)) {
+        return 0x03800000u;
+    }
     return is_mem(insn.op) ? word2_of_mem(insn) : word2_of_reg(insn);
 }
 

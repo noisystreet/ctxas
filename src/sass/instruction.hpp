@@ -35,6 +35,7 @@ enum class Op : std::uint16_t {
     Exit = 0x794d,          // EXIT
     Uldc64 = 0x7ab9,        // ULDC.64 URn, c[0][off]（global memory descriptor）
     Nop = 0x7918,           // NOP（填充用）
+    Bra = 0x0947,           // BRA（谓词号 + 取反位在 opcode 高 4 位，见 spike/mb-branch）
 };
 
 // 访存宽度。目前只测了 u32 / u8 两档；未测的宽度不猜，调用方要自己扩。
@@ -48,6 +49,10 @@ enum class MemWidth : std::uint8_t {
 }
 
 // 没有操作数的指令：编码时只用 opcode，不碰寄存器字段。
+[[nodiscard]] inline bool is_branch(Op op) {
+    return op == Op::Bra;
+}
+
 [[nodiscard]] inline bool has_no_operands(Op op) {
     return op == Op::Exit || op == Op::Nop;
 }
@@ -77,6 +82,10 @@ struct Insn {
     std::uint8_t lut = 0;            // 仅 Lop3：三输入真值表（AND=0xc0 / OR=0xfc / XOR=0x3c）
     bool negate = false;             // 仅 Iadd3：第三源取反（= 减法，不单独占 opcode）
     MemWidth width = MemWidth::U32;  // 仅访存
+    // 仅 Bra：谓词号 0..7（7 = 无条件）与取反位。编码时拼进 opcode 的 bit 12..14 / bit 15，
+    // 不是独立字段 —— 依据 spike/mb-branch/ 的 11 条 BRA 对照表。
+    std::uint8_t pred = 0;
+    bool pred_not = false;
 };
 
 // 供诊断/单测用的可读形式，例如 `IADD3 R5, R5, c[0x0][0x16c], RZ`。

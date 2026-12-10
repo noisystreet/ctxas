@@ -209,5 +209,46 @@ int main() {
         CHECK_EQ(static_cast<long long>(ldg_bytes[3]), 2);
     }
 
+    // BRA：谓词编码在 opcode 高 4 位（bit12..14 谓词号、bit15 取反）。
+    // 期望值全部来自 spike/mb-branch/ 里 l1.cubin 的真实字节（11 条 BRA 对照）。
+    {
+        struct Case {
+            std::uint8_t pred;
+            bool not_;
+            long long want;  // 期望的 word0 低 16 位
+        };
+        const Case cases[] = {
+            {0, false, 0x0947},  // @P0
+            {1, false, 0x1947},  // @P1
+            {0, true, 0x8947},   // @!P0
+            {1, true, 0x9947},   // @!P1
+            {7, false, 0x7947},  // 无条件
+        };
+        for (const auto& c : cases) {
+            Insn bra;
+            bra.op = Op::Bra;
+            bra.pred = c.pred;
+            bra.pred_not = c.not_;
+            bra.imm = 0x100;  // 随便给个偏移，这里只验 opcode
+            const auto bytes = ctxas::sass::encode(bra).bytes;
+            const long long w0 = bytes[0] | (bytes[1] << 8);
+            CHECK_EQ(w0, c.want);
+            // word2 与 EXIT 同值：0x03800000 的小端字节是 00 00 80 03。
+            CHECK_EQ(static_cast<long long>(bytes[10]), 0x80);
+            CHECK_EQ(static_cast<long long>(bytes[11]), 0x03);
+        }
+
+        // 负偏移要按位模式原样写进 word1（目标 = 自身 + imm + 16）。
+        Insn back;
+        back.op = Op::Bra;
+        back.pred = 7;
+        back.imm = 0xFFFFFFF0u;  // -16
+        const auto b = ctxas::sass::encode(back).bytes;
+        CHECK_EQ(static_cast<long long>(b[4]), 0xF0);
+        CHECK_EQ(static_cast<long long>(b[5]), 0xFF);
+        CHECK_EQ(static_cast<long long>(b[6]), 0xFF);
+        CHECK_EQ(static_cast<long long>(b[7]), 0xFF);
+    }
+
     return ctxas::test::summary("sass_encode");
 }
