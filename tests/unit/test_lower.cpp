@@ -71,6 +71,31 @@ L1:
 }
 )PTX";
 
+// 带条件分支的 kernel：setp + @%p bra，验证谓词与条件跳转能落到指令序列里。
+const char* kCond = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0
+)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<3>;
+    .reg .pred %p<3>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, 5;
+    setp.lt.u32 %p2, %r1, 10;
+    @%p2 bra L_skip;
+    mov.u32 %r2, 1;
+L_skip:
+    st.global.u32 [%rd1], %r1;
+    ret;
+}
+)PTX";
+
 }  // namespace
 
 int main() {
@@ -247,6 +272,28 @@ int main() {
         }
         CHECK(found);
         if (!found) {
+            for (const std::string& line : got) {
+                std::printf("  got: %s\n", line.c_str());
+            }
+        }
+    }
+
+    // --- 条件分支：setp.lt + @%p1 bra ---
+    {
+        const std::vector<std::string> got = lower_to_text(kCond);
+        bool has_setp = false;
+        bool has_cond_bra = false;
+        for (const std::string& line : got) {
+            if (line.rfind("ISETP.LT.U32.AND P1,", 0) == 0) {
+                has_setp = true;
+            }
+            if (line.rfind("@P1 BRA ", 0) == 0) {
+                has_cond_bra = true;
+            }
+        }
+        CHECK(has_setp);
+        CHECK(has_cond_bra);
+        if (!has_setp || !has_cond_bra) {
             for (const std::string& line : got) {
                 std::printf("  got: %s\n", line.c_str());
             }

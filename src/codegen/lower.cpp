@@ -34,6 +34,9 @@ struct Param {
 struct RegInfo {
     int bits = 32;
     int base = kFirstReg;  // 该声明里第 1 个实例的物理寄存器号
+    // 谓词是**独立的寄存器类**（P0..P7），不参与通用寄存器的分配池，
+    // 所以单独编号、单独占一个 map。
+    bool is_pred = false;
 };
 
 // ---------------------------------------------------------------- 定位
@@ -99,6 +102,9 @@ EntryLoc locate_entry(const std::vector<Token>& tokens) {
 
 // `.b64` / `.u32` … → 位数；不认识的返回 0。
 int bits_of_type(const std::string& type) {
+    if (type == ".pred") {
+        return 1;  // 用 1 表示谓词，跟 32/64 区分开
+    }
     if (type == ".b64" || type == ".u64" || type == ".s64") {
         return 64;
     }
@@ -142,7 +148,7 @@ bool parse_reg_decl(const std::string& name, RegDecl& out) {
 // 按声明顺序从统一池里发寄存器；`next` 是下一次可用号。
 // 返回 false 表示寄存器用超了（必须报错，不能静默回绕）。
 bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
-                     std::map<std::string, RegInfo>& regs, int& next) {
+                     std::map<std::string, RegInfo>& regs, int& next, int& next_pred) {
     // tokens[i] == ".reg"，tokens[i+1] == ".b64" 之类，tokens[i+2] == "%rd<2>"
     if (i + 2 >= tokens.size()) {
         return true;
@@ -154,6 +160,15 @@ bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
     }
     if (regs.count(decl.key) != 0) {
         return true;  // 同一声明写两次，以第一次为准
+    }
+    if (bits == 1) {
+        // 谓词池独立编号：P0..P7 共 8 个，超了必须报错（不能回绕到 P0）。
+        if (next_pred + decl.count > 8) {
+            return false;
+        }
+        regs[decl.key] = RegInfo{1, next_pred, true};
+        next_pred += decl.count;
+        return true;
     }
     const int width = (bits == 64) ? 2 : 1;
     if (next + width * decl.count > kMaxReg) {
@@ -208,6 +223,42 @@ bool split_vreg(const std::string& tok, std::string& key, int& index) {
     key = tok.substr(1, pos - 1);
     index = std::atoi(tok.c_str() + pos);
     return true;
+}
+
+// `@%p1` / `@!%p2` -> 谓词 token + 取反位。PTX 里谓词引用总带 `%` 和编号，
+// 所以 `p`（裸名字）不支持 —— 不猜格式。
+bool split_ptx_pred(const std::string& tok, std::string& pred_tok, bool& negate) {
+    if (tok.size() < 3 || tok[0] != '@') {
+        return false;
+    }
+    std::size_t i = 1;
+    negate = false;
+    if (tok[i] == '!') {
+        negate = true;
+        ++i;
+    }
+    if (i >= tok.size() || tok[i] != '%') {
+        return false;
+    }
+    pred_tok = tok.substr(i);
+    return true;
+}
+
+// `setp.<rel>.u32` -> sass::CmpCode。关系名与 sass::CmpCode 一一对应，不做取反。
+// **注意不跟着 ptxas 做 De Morgan**：我们直接按源码关系发 ISETP.<rel>，
+// 语义就是对的；ptxas 的取反是它的指令选择策略，不是 ISA 的要求。
+bool setp_cmp(const std::string& head, sass::CmpCode& out) {
+    static const std::pair<const char*, sass::CmpCode> kMap[] = {
+        {"lt", sass::CmpCode::LT}, {"le", sass::CmpCode::LE}, {"eq", sass::CmpCode::EQ},
+        {"ne", sass::CmpCode::NE}, {"gt", sass::CmpCode::GT}, {"ge", sass::CmpCode::GE},
+    };
+    for (const auto& [name, code] : kMap) {
+        if (head.rfind(std::string("setp.") + name, 0) == 0) {
+            out = code;
+            return true;
+        }
+    }
+    return false;
 }
 
 // 解析立即数。**不要直接 stoul** —— 非数字 token 会抛 std::invalid_argument，
@@ -322,6 +373,12 @@ class Emitter {
     }
     void next_stmt() { ++stmt_pos_; }
 
+    void emit_exit() {
+        Insn insn;
+        insn.op = Op::Exit;
+        insns.push_back(insn);
+    }
+
     // 记下标签落在第几条指令上。偏移要等全部指令发完才能算，
     // 因为一条 PTX 可能展开成多条 SASS。
     void note_label(const std::string& name) { labels_[name] = insns.size(); }
@@ -355,7 +412,15 @@ class Emitter {
     bool emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                     std::string& why);
     bool emit_bra(const std::vector<Token>& t, std::size_t begin, std::size_t end,
-                  std::string& why);
+                  std::uint8_t pred, bool pred_not, std::string& why);
+    bool emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                   std::string& why);
+    bool emit_load(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                   std::size_t end, std::string& why);
+    int pred_of(const std::string& tok, std::string& why) const;
+    // 剥掉 `@%p1` / `@!%p2` 前缀（没有就原样返回）。抽出来是为了压 emit_stmt 的 CCN。
+    bool strip_pred_prefix(const std::vector<Token>& t, std::size_t& b, std::size_t end,
+                           std::uint8_t& pred, bool& pred_not, std::string& why) const;
 
     std::map<std::string, std::size_t> labels_;
     std::vector<std::pair<std::size_t, std::string>> pending_;
@@ -528,6 +593,11 @@ bool is_arith(const std::string& head) {
     return false;
 }
 
+// 装载类（参数 / 立即数搬移）合成一类，省一个分派分支。
+bool is_load_or_mov(const std::string& head) {
+    return head.rfind("ld.", 0) == 0 || head == "mov.u32";
+}
+
 bool arith_op(const std::string& head, Insn& insn) {
     if (head.rfind("add.", 0) == 0) {
         insn.op = Op::Iadd3;
@@ -602,15 +672,104 @@ bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::si
 }
 
 // `bra L1;` / `bra.uni L1;` —— 目标先记名字，偏移由 resolve_branches 统一回填。
+bool Emitter::strip_pred_prefix(const std::vector<Token>& t, std::size_t& b, std::size_t end,
+                                std::uint8_t& pred, bool& pred_not, std::string& why) const {
+    pred = 7;
+    pred_not = false;
+    if (t[b].text.empty() || t[b].text[0] != '@') {
+        return true;
+    }
+    std::string pred_tok;
+    if (!split_ptx_pred(t[b].text, pred_tok, pred_not)) {
+        why = "认不出的谓词前缀：" + t[b].text;
+        return false;
+    }
+    const int pd = pred_of(pred_tok, why);
+    if (pd < 0) {
+        return false;
+    }
+    pred = static_cast<std::uint8_t>(pd);
+    ++b;
+    if (b >= end) {
+        why = "谓词后面没有指令";
+        return false;
+    }
+    return true;
+}
+
+int Emitter::pred_of(const std::string& tok, std::string& why) const {
+    std::string key;
+    int index = 0;
+    if (!split_vreg(tok, key, index) || index < 1) {
+        why = "不是合法的谓词：" + tok;
+        return -1;
+    }
+    const auto it = regs_.find(key);
+    if (it == regs_.end() || !it->second.is_pred) {
+        why = "未声明的谓词：" + tok;
+        return -1;
+    }
+    return it->second.base + (index - 1);
+}
+
+// `setp.<rel>.u32 %p1, %r1, %r2;` → ISETP.<rel>.U32.AND P1, PT, R1, R2, PT
+// 第二源可以是立即数（此时换成 IsetpImm 的 opcode）。
+bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                        std::size_t end, std::string& why) {
+    if (head == "mov.u32") {
+        return emit_mov_imm(t, begin, end, why);
+    }
+    return emit_ld_param(t, begin, end, why);
+}
+
+bool Emitter::emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                        std::string& why) {
+    if (end < begin + 6) {
+        why = "setp 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    if (!setp_cmp(t[begin].text, insn.cmp)) {
+        why = "不支持的比较：" + t[begin].text;
+        return false;
+    }
+    const int pd = pred_of(t[begin + 1].text, why);
+    if (pd < 0) {
+        return false;
+    }
+    insn.dst = pd;  // ISETP 的 dst 是目标谓词号
+    insn.src_tail = reg_of(t[begin + 3].text, why);
+    if (insn.src_tail < 0) {
+        return false;
+    }
+    std::string ignored;
+    const int src2 = reg_of(t[begin + 5].text, ignored);
+    if (src2 >= 0) {
+        insn.op = Op::IsetpReg;
+        insn.src2_reg = src2;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.op = Op::IsetpImm;
+        insn.imm = imm;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
 bool Emitter::emit_bra(const std::vector<Token>& t, std::size_t begin, std::size_t end,
-                       std::string& why) {
+                       std::uint8_t pred, bool pred_not, std::string& why) {
     if (end - begin != 2) {
-        why = "bra 只支持单目标（带谓词的 @P bra 还没接）";
+        why = "bra 只支持单目标";
         return false;
     }
     Insn insn;
     insn.op = Op::Bra;
-    insn.pred = 7;  // 7 = 无条件
+    insn.pred = pred;  // 7 = 无条件
+    insn.pred_not = pred_not;
     insns.push_back(insn);
     pending_.emplace_back(insns.size() - 1, t[begin + 1].text);
     return true;
@@ -621,27 +780,32 @@ bool Emitter::emit_stmt(const std::vector<Token>& t, std::size_t begin, std::siz
     if (begin >= end) {
         return true;  // 空语句（连续分号）
     }
-    const std::string& head = t[begin].text;
+    // 剥谓词前缀 `@%p1` / `@!%p2`。tokenizer 不切 `@`，所以符号+名字是一个 token。
+    std::uint8_t pred = 7;
+    bool pred_not = false;
+    std::size_t b = begin;
+    if (!strip_pred_prefix(t, b, end, pred, pred_not, why)) {
+        return false;
+    }
+    const std::string& head = t[b].text;
     if (head == "ret") {
-        Insn insn;
-        insn.op = Op::Exit;
-        insns.push_back(insn);
+        emit_exit();
         return true;
     }
-    if (head.rfind("ld.param", 0) == 0) {
-        return emit_ld_param(t, begin, end, why);
+    if (head.rfind("setp.", 0) == 0) {
+        return emit_setp(t, b, end, why);
     }
-    if (head == "mov.u32") {
-        return emit_mov_imm(t, begin, end, why);
+    if (is_load_or_mov(head)) {
+        return emit_load(head, t, b, end, why);
     }
     if (head.rfind("st.global", 0) == 0) {
-        return emit_st_global(t, begin, end, why);
+        return emit_st_global(t, b, end, why);
     }
     if (is_arith(head)) {
-        return emit_arith(t, begin, end, why);
+        return emit_arith(t, b, end, why);
     }
     if (head == "bra" || head.rfind("bra.", 0) == 0) {
-        return emit_bra(t, begin, end, why);
+        return emit_bra(t, b, end, pred, pred_not, why);
     }
     why = "不支持的语句：" + head;
     return false;
@@ -745,8 +909,9 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
 
     std::map<std::string, RegInfo> regs;
     int next_reg = kFirstReg;
+    int next_pred = 0;
     for (std::size_t i = loc.body; i < loc.body_end; ++i) {
-        if (tokens[i].text == ".reg" && !record_reg_decl(tokens, i, regs, next_reg)) {
+        if (tokens[i].text == ".reg" && !record_reg_decl(tokens, i, regs, next_reg, next_pred)) {
             result.error =
                 "第 " + std::to_string(tokens[i].line) + " 行：寄存器不够用（超过 256 个）";
             return result;
