@@ -106,6 +106,7 @@ def run_cubin(path: Path) -> str:
 def main() -> int:
     ap = argparse.ArgumentParser()
     ap.add_argument("--ctxas", default=str(Path(__file__).resolve().parents[2] / "build" / "ctxas"))
+    ap.add_argument("--ptx", help="走 PTX 前端：ctxas lower 出 SASS，再 emit-text（M2 完整闭环）")
     args = ap.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="e2e.") as tmp:
@@ -121,12 +122,24 @@ def main() -> int:
         n_insn = size // 16
         print(f"容器 .text: {size} 字节 = {n_insn} 条指令")
 
-        # 2) 写 spec（我们的序列 + NOP 补齐）
-        if len(SPEC_LINES) > n_insn:
-            print(f"❌ 我们的序列 {len(SPEC_LINES)} 条 > 容器 {n_insn} 条，需换更大的容器")
+        # 2) 得到 SASS 序列：要么走 PTX 前端，要么用脚本里手写的那份
+        if args.ptx:
+            sass_out = work / "from_ptx.sass"
+            r = subprocess.run([args.ctxas, "lower", args.ptx, "-o", str(sass_out)],
+                               capture_output=True, text=True)
+            print("ctxas lower:", (r.stdout + r.stderr).strip())
+            if r.returncode != 0:
+                return 1
+            body = [ln for ln in sass_out.read_text(encoding="utf-8").splitlines() if ln.strip()]
+            print(f"（来自 PTX 前端，{len(body)} 条）")
+        else:
+            body = list(SPEC_LINES)
+
+        if len(body) > n_insn:
+            print(f"❌ 我们的序列 {len(body)} 条 > 容器 {n_insn} 条，需换更大的容器")
             return 1
         spec = work / "ours.sass"
-        lines = list(SPEC_LINES) + ["NOP"] * (n_insn - len(SPEC_LINES))
+        lines = body + ["NOP"] * (n_insn - len(body))
         spec.write_text("# 由 run_e2e.py 生成\n" + "\n".join(lines) + "\n", encoding="utf-8")
 
         # 3) 用 ctxas 编成 .text

@@ -1,0 +1,460 @@
+#include "codegen/lower.hpp"
+
+#include <cstdio>
+#include <cstdlib>
+#include <map>
+
+namespace ctxas::codegen {
+namespace {
+
+using sass::Insn;
+using sass::MemWidth;
+using sass::Op;
+
+// 寄存器分配的结果。规则极简，够用即可：
+//   * 64 位虚拟寄存器 → 一对 (R2,R3)、(R4,R5) …（地址必须连续，见 spike/e2e-simple 的 700 教训）
+//   * 32 位虚拟寄存器 → R6 起的单个寄存器
+//   * R0/R1 留给样板（R1 = stack pointer），UR4 = global descriptor
+constexpr int kPairBase = 2;    // 64 位从 R2 开始
+constexpr int kScalarBase = 6;  // 32 位从 R6 开始
+constexpr int kGlobalDescUr = 4;
+
+struct Param {
+    std::string name;
+    std::uint32_t offset = 0;
+    int bytes = 0;
+};
+
+struct RegInfo {
+    int bits = 32;
+};
+
+// ---------------------------------------------------------------- 定位
+
+std::size_t find_token(const std::vector<Token>& tokens, std::size_t from,
+                       const std::string& what) {
+    for (std::size_t i = from; i < tokens.size(); ++i) {
+        if (tokens[i].text == what) {
+            return i;
+        }
+    }
+    return tokens.size();
+}
+
+// 「找不到」的哨兵。**不能复用 tokens.size()**：`}` 恰好是最后一个 token 时，
+// 配对的结束位置也就是 size()，两者会撞（这个 bug 让所有输入都报「找不到 .entry」）。
+constexpr std::size_t kNpos = static_cast<std::size_t>(-1);
+
+// 从 `{` 找到配对的 `}` **之后**的位置；找不到返回 kNpos。
+std::size_t match_brace(const std::vector<Token>& tokens, std::size_t open) {
+    int depth = 0;
+    for (std::size_t i = open; i < tokens.size(); ++i) {
+        if (tokens[i].text == "{") {
+            ++depth;
+        } else if (tokens[i].text == "}") {
+            --depth;
+            if (depth == 0) {
+                return i + 1;
+            }
+        }
+    }
+    return kNpos;
+}
+
+struct EntryLoc {
+    std::size_t entry = 0;      // `.entry` 的位置
+    std::size_t paren_end = 0;  // 参数组 `)` 的位置
+    std::size_t body = 0;       // `{` 的位置
+    std::size_t body_end = 0;   // 配对 `}` 之后
+    bool ok = false;
+};
+
+EntryLoc locate_entry(const std::vector<Token>& tokens) {
+    EntryLoc loc;
+    loc.entry = find_token(tokens, 0, ".entry");
+    if (loc.entry == tokens.size()) {
+        return loc;
+    }
+    loc.paren_end = find_token(tokens, loc.entry, ")");
+    if (loc.paren_end == tokens.size()) {
+        return loc;
+    }
+    loc.body = find_token(tokens, loc.paren_end, "{");
+    if (loc.body == tokens.size()) {
+        return loc;
+    }
+    loc.body_end = match_brace(tokens, loc.body);
+    loc.ok = loc.body_end != kNpos;
+    return loc;
+}
+
+// ---------------------------------------------------------------- 寄存器与参数
+
+// `.b64` / `.u32` … → 位数；不认识的返回 0。
+int bits_of_type(const std::string& type) {
+    if (type == ".b64" || type == ".u64" || type == ".s64") {
+        return 64;
+    }
+    if (type == ".b32" || type == ".u32" || type == ".s32") {
+        return 32;
+    }
+    return 0;
+}
+
+// `%rd<2>` → `rd`；`%r1` → `r`。统一成「同一声明的前缀」。
+std::string reg_key(const std::string& name) {
+    std::string key = name.substr(1);
+    const std::size_t lt = key.find('<');
+    if (lt != std::string::npos) {
+        return key.substr(0, lt);
+    }
+    while (!key.empty() && key.back() >= '0' && key.back() <= '9') {
+        key.pop_back();
+    }
+    return key;
+}
+
+void record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
+                     std::map<std::string, RegInfo>& regs) {
+    // tokens[i] == ".reg"，tokens[i+1] == ".b64" 之类，tokens[i+2] == "%rd<2>"
+    if (i + 2 >= tokens.size()) {
+        return;
+    }
+    const int bits = bits_of_type(tokens[i + 1].text);
+    const std::string& name = tokens[i + 2].text;
+    if (bits == 0 || name.size() < 2 || name[0] != '%') {
+        return;
+    }
+    regs[reg_key(name)] = RegInfo{bits};
+}
+
+std::vector<Param> collect_params(const std::vector<Token>& tokens, std::size_t begin,
+                                  std::size_t end) {
+    std::vector<Param> params;
+    std::uint32_t offset = kParamBase;
+    for (std::size_t i = begin; i + 2 < end; ++i) {
+        if (tokens[i].text != ".param") {
+            continue;
+        }
+        Param p;
+        p.name = tokens[i + 2].text;
+        p.bytes = bits_of_type(tokens[i + 1].text) / 8;
+        p.offset = offset;
+        if (p.bytes > 0) {
+            offset += static_cast<std::uint32_t>(p.bytes);
+        }
+        params.push_back(p);
+    }
+    return params;
+}
+
+const Param* find_param(const std::vector<Param>& params, const std::string& name) {
+    for (const Param& p : params) {
+        if (p.name == name) {
+            return &p;
+        }
+    }
+    return nullptr;
+}
+
+// `%rd1` → 前缀 `rd` + 序号 1。
+bool split_vreg(const std::string& tok, std::string& key, int& index) {
+    if (tok.size() < 2 || tok[0] != '%') {
+        return false;
+    }
+    std::size_t pos = tok.size();
+    while (pos > 1 && tok[pos - 1] >= '0' && tok[pos - 1] <= '9') {
+        --pos;
+    }
+    if (pos == tok.size()) {
+        return false;
+    }
+    key = tok.substr(1, pos - 1);
+    index = std::atoi(tok.c_str() + pos);
+    return true;
+}
+
+// 解析立即数。**不要直接 stoul** —— 非数字 token 会抛 std::invalid_argument，
+// 而这里的输入是外部文件（第一版就是这么崩的）。
+bool parse_u32(const std::string& tok, std::uint32_t& out) {
+    if (tok.empty()) {
+        return false;
+    }
+    char* end_ptr = nullptr;
+    const unsigned long value = std::strtoul(tok.c_str(), &end_ptr, 0);
+    if (end_ptr == nullptr || *end_ptr != '\0') {
+        return false;
+    }
+    out = static_cast<std::uint32_t>(value);
+    return true;
+}
+
+// ---------------------------------------------------------------- 语句翻译
+
+class Emitter {
+   public:
+    Emitter(const std::map<std::string, RegInfo>& regs, const std::vector<Param>& params)
+        : regs_(regs), params_(params) {}
+
+    // 返回 false 表示这条语句不支持，`why` 给出原因。
+    bool emit_stmt(const std::vector<Token>& tokens, std::size_t begin, std::size_t end,
+                   std::string& why);
+
+    std::vector<Insn> insns;
+
+   private:
+    bool emit_ld_param(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why);
+    bool emit_mov_imm(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                      std::string& why);
+    bool emit_st_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                        std::string& why);
+    int reg_of(const std::string& tok, std::string& why) const;
+
+    const std::map<std::string, RegInfo>& regs_;
+    const std::vector<Param>& params_;
+};
+
+int Emitter::reg_of(const std::string& tok, std::string& why) const {
+    std::string key;
+    int index = 0;
+    if (!split_vreg(tok, key, index) || index < 1) {
+        why = "不是合法的虚拟寄存器：" + tok;
+        return -1;
+    }
+    const auto it = regs_.find(key);
+    if (it == regs_.end()) {
+        why = "未声明的虚拟寄存器：" + tok;
+        return -1;
+    }
+    if (it->second.bits == 64) {
+        return kPairBase + (index - 1) * 2;
+    }
+    return kScalarBase + (index - 1);
+}
+
+// `ld.param.u64 %rd1, [k_param_0]` → 两条 MOV（低/高 32 位）。
+bool Emitter::emit_ld_param(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    if (end < begin + 5) {
+        why = "ld.param 形态不认识";
+        return false;
+    }
+    const std::string& dst = t[begin + 1].text;
+    const std::string& name = t[begin + 4].text;
+    const Param* p = find_param(params_, name);
+    if (p == nullptr) {
+        why = "未知参数：" + name;
+        return false;
+    }
+    const int reg = reg_of(dst, why);
+    if (reg < 0) {
+        return false;
+    }
+    const std::string& type = t[begin].text;
+    if (type == "ld.param.u64") {
+        if (p->bytes != 8) {
+            why = "参数 " + name + " 不是 64 位";
+            return false;
+        }
+        // 64 位参数占两个连续的 32 位寄存器（`[R2.64]` 是 R2:R3）。
+        for (int half = 0; half < 2; ++half) {
+            Insn insn;
+            insn.op = Op::MovConst;
+            insn.dst = reg + half;
+            insn.imm = p->offset + static_cast<std::uint32_t>(half * 4);
+            insn.imm_is_const = true;
+            insns.push_back(insn);
+        }
+        return true;
+    }
+    if (type == "ld.param.u32") {
+        Insn insn;
+        insn.op = Op::ImadMovConst;
+        insn.dst = reg;
+        insn.imm = p->offset;
+        insn.imm_is_const = true;
+        insns.push_back(insn);
+        return true;
+    }
+    why = "不支持的 ld 类型：" + type;
+    return false;
+}
+
+// `mov.u32 %r1, 42` → IMAD.MOV.U32 Rd, RZ, RZ, 42
+// 注意 tokenize 会把 `,` 切成独立 token，所以立即数在 begin+3 而不是 begin+2。
+bool Emitter::emit_mov_imm(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                           std::string& why) {
+    if (end < begin + 4) {
+        why = "mov 形态不认识";
+        return false;
+    }
+    const int reg = reg_of(t[begin + 1].text, why);
+    if (reg < 0) {
+        return false;
+    }
+    std::uint32_t imm = 0;
+    if (!parse_u32(t[begin + 3].text, imm)) {
+        why = "mov 的立即数不是数字：" + t[begin + 3].text;
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::ImadMovImm;
+    insn.dst = reg;
+    insn.imm = imm;
+    insn.imm_is_const = false;
+    insns.push_back(insn);
+    return true;
+}
+
+// `st.global.u32 [%rd1], %r1` → STG.E [Rn.64], Rm
+bool Emitter::emit_st_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                             std::string& why) {
+    if (end < begin + 6) {
+        why = "st.global 形态不认识";
+        return false;
+    }
+    const int addr_reg = reg_of(t[begin + 2].text, why);
+    if (addr_reg < 0) {
+        return false;
+    }
+    const int value_reg = reg_of(t[begin + 5].text, why);
+    if (value_reg < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::StgE;
+    insn.dst = value_reg;
+    insn.addr_reg = addr_reg;
+    insn.width = t[begin].text == "st.global.u8" ? MemWidth::U8 : MemWidth::U32;
+    insns.push_back(insn);
+    return true;
+}
+
+bool Emitter::emit_stmt(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                        std::string& why) {
+    if (begin >= end) {
+        return true;  // 空语句（连续分号）
+    }
+    const std::string& head = t[begin].text;
+    if (head == "ret") {
+        Insn insn;
+        insn.op = Op::Exit;
+        insns.push_back(insn);
+        return true;
+    }
+    if (head.rfind("ld.param", 0) == 0) {
+        return emit_ld_param(t, begin, end, why);
+    }
+    if (head == "mov.u32") {
+        return emit_mov_imm(t, begin, end, why);
+    }
+    if (head.rfind("st.global", 0) == 0) {
+        return emit_st_global(t, begin, end, why);
+    }
+    why = "不支持的语句：" + head;
+    return false;
+}
+
+// ---------------------------------------------------------------- 阶段驱动
+
+// 样板前缀：ptxas 在每个 kernel 开头都会放这两条，缺了会出问题（见 spike/e2e-simple 的 700 教训）。
+void emit_prologue(std::vector<Insn>& insns, bool needs_global_desc) {
+    Insn stack_ptr;
+    stack_ptr.op = Op::ImadMovConst;
+    stack_ptr.dst = 1;  // R1
+    stack_ptr.imm = 0x28;
+    stack_ptr.imm_is_const = true;
+    insns.push_back(stack_ptr);
+
+    if (!needs_global_desc) {
+        return;
+    }
+    Insn desc;
+    desc.op = Op::Uldc64;
+    desc.dst = kGlobalDescUr;
+    desc.imm = 0x118;
+    desc.imm_is_const = true;
+    insns.push_back(desc);
+}
+
+// 有访存就需要 global descriptor。
+bool needs_global_desc(const std::vector<Token>& tokens, const EntryLoc& loc) {
+    for (std::size_t i = loc.body; i < loc.body_end; ++i) {
+        const std::string& text = tokens[i].text;
+        if (text.rfind("st.global", 0) == 0 || text.rfind("ld.global", 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool is_decl(const std::vector<Token>& tokens, std::size_t begin, std::size_t end) {
+    return begin >= end || tokens[begin].text.rfind(".", 0) == 0;
+}
+
+// 以 `;` 分隔逐条翻译；声明与伪指令（`.` 开头）跳过。
+bool translate_body(const std::vector<Token>& tokens, std::size_t begin, std::size_t end,
+                    Emitter& emitter, std::string& why) {
+    std::size_t stmt_begin = begin;
+    for (std::size_t i = begin; i < end; ++i) {
+        if (tokens[i].text != ";") {
+            continue;
+        }
+        if (!is_decl(tokens, stmt_begin, i) && !emitter.emit_stmt(tokens, stmt_begin, i, why)) {
+            why = "第 " + std::to_string(tokens[stmt_begin].line) + " 行：" + why;
+            return false;
+        }
+        stmt_begin = i + 1;
+    }
+    return true;
+}
+
+bool check_params(const std::vector<Param>& params, const std::vector<Token>& tokens,
+                  std::size_t entry, std::string& error) {
+    for (const Param& p : params) {
+        if (p.bytes > 0) {
+            continue;
+        }
+        error = "第 " + std::to_string(tokens[entry].line) + " 行附近：不支持的参数类型（参数 " +
+                p.name + "）";
+        return false;
+    }
+    return true;
+}
+
+}  // namespace
+
+Lowered lower_entry(const std::vector<Token>& tokens) {
+    Lowered result;
+
+    const EntryLoc loc = locate_entry(tokens);
+    if (!loc.ok) {
+        result.error = "找不到可用的 .entry { ... }（只支持带 kernel 的 PTX）";
+        return result;
+    }
+
+    const std::vector<Param> params = collect_params(tokens, loc.entry, loc.paren_end);
+    if (!check_params(params, tokens, loc.entry, result.error)) {
+        return result;
+    }
+
+    std::map<std::string, RegInfo> regs;
+    for (std::size_t i = loc.body; i < loc.body_end; ++i) {
+        if (tokens[i].text == ".reg") {
+            record_reg_decl(tokens, i, regs);
+        }
+    }
+
+    Emitter emitter(regs, params);
+    emit_prologue(emitter.insns, needs_global_desc(tokens, loc));
+    if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, emitter, result.error)) {
+        return result;
+    }
+
+    result.insns = std::move(emitter.insns);
+    result.ok = true;
+    return result;
+}
+
+}  // namespace ctxas::codegen

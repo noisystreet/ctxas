@@ -1,0 +1,134 @@
+// codegen 的单测：PTX 文本 → SASS 指令序列。
+//
+// 断言的是**渲染后的文本序列**（不是字节）：这一层的职责是「选哪条指令、用哪个寄存器」，
+// 字节对不对由 `test_sass_encode` 的 golden 管。两层分开测，坏了能立刻分清是哪层。
+#include <string>
+#include <vector>
+
+#include "codegen/lower.hpp"
+#include "ptx/source.hpp"
+#include "ptx/token.hpp"
+#include "sass/instruction.hpp"
+#include "support/check.hpp"
+
+namespace {
+
+std::vector<std::string> lower_to_text(const std::string& ptx) {
+    const std::vector<ctxas::Token> tokens = ctxas::tokenize(ctxas::split_lines(ptx));
+    const ctxas::codegen::Lowered lowered = ctxas::codegen::lower_entry(tokens);
+    std::vector<std::string> out;
+    if (!lowered.ok) {
+        out.push_back("<ERROR> " + lowered.error);
+        return out;
+    }
+    for (const ctxas::sass::Insn& insn : lowered.insns) {
+        out.push_back(ctxas::sass::to_string(insn));
+    }
+    return out;
+}
+
+// 最小可跑 kernel 的 PTX（与 tests/cases/min_store42.ptx 同一形态）。
+const char* kStore42 = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0
+)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<2>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, 42;
+    st.global.u32 [%rd1], %r1;
+    ret;
+}
+)PTX";
+
+}  // namespace
+
+int main() {
+    // --- 1) 最小 kernel：prologue + 参数装载 + 存 + EXIT ---
+    {
+        const std::vector<std::string> got = lower_to_text(kStore42);
+        const std::vector<std::string> want = {
+            "IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]",  // stack pointer（ptxas 也这么做）
+            "ULDC.64 UR4, c[0x0][0x118]",             // global descriptor（缺了会 700）
+            "MOV R2, c[0x0][0x160]",                  // 参数低 32 位
+            "MOV R3, c[0x0][0x164]",                  // 参数高 32 位（64 位地址必须成对）
+            "IMAD.MOV.U32 R6, RZ, RZ, 0x2a",          // 42
+            "STG.E [R2.64], R6",
+            "EXIT",
+        };
+        CHECK_EQ(static_cast<long long>(got.size()), static_cast<long long>(want.size()));
+        for (std::size_t i = 0; i < got.size() && i < want.size(); ++i) {
+            if (got[i] != want[i]) {
+                std::fprintf(stderr, "FAILED: [%zu] got \"%s\" want \"%s\"\n", i, got[i].c_str(),
+                             want[i].c_str());
+                ++ctxas::test::failures();
+            }
+        }
+    }
+
+    // --- 2) 两个参数：偏移按类型大小累加（u64 后是 u32）---
+    {
+        const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<2>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    st.global.u32 [%rd1], %r1;
+    ret;
+}
+)PTX";
+        const std::vector<std::string> got = lower_to_text(ptx);
+        // 第 1 个参数在 0x168（0x160 起、u64 占 8 字节）
+        bool found = false;
+        for (const std::string& line : got) {
+            if (line == "IMAD.MOV.U32 R6, RZ, RZ, c[0x0][0x168]") {
+                found = true;
+            }
+        }
+        CHECK(found);
+    }
+
+    // --- 3) 不支持的语句必须报错，且带行号（静默产出坏代码是最坏的结果）---
+    {
+        const std::string ptx = R"PTX(
+.version 7.0
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b32 %r<2>;
+    shl.b32 %r1, %r1, 3;
+    ret;
+}
+)PTX";
+        const std::vector<std::string> got = lower_to_text(ptx);
+        CHECK(!got.empty());
+        CHECK(got[0].find("<ERROR>") == 0);
+        CHECK(got[0].find("行") != std::string::npos);
+        CHECK(got[0].find("shl.b32") != std::string::npos);
+    }
+
+    // --- 4) 没有 .entry（纯校验用的 .func）也要明确报错，而不是产出空代码 ---
+    {
+        const std::string ptx = R"PTX(
+.version 7.0
+.visible .func f(.param .b32 p)
+{
+    ret;
+}
+)PTX";
+        const std::vector<std::string> got = lower_to_text(ptx);
+        CHECK(!got.empty());
+        CHECK(got[0].find("<ERROR>") == 0);
+    }
+
+    return ctxas::test::summary("lower");
+}

@@ -31,7 +31,8 @@ add_library(ctxas_core STATIC
     src/check/extern_func.cpp
     src/check/arch.cpp
     src/sass/encode.cpp
-    src/sass/parse.cpp)
+    src/sass/parse.cpp
+    src/codegen/lower.cpp)
 target_include_directories(ctxas_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(ctxas_core PRIVATE CTXAS_VERSION_STRING="${PROJECT_VERSION}")
 target_link_libraries(ctxas_core PRIVATE ctxas_warnings)

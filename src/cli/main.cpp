@@ -3,7 +3,8 @@
 // 用法：
 //   ctxas --version
 //   ctxas check <file.ptx> [--arch=sm_XY]
-//   ctxas emit-text <spec.sass> -o <out.bin>     （SASS 文本 → .text 字节，e2e 用）
+//   ctxas emit-text <spec.sass> -o <out.bin>     （SASS 文本 → .text 字节）
+//   ctxas lower <file.ptx> [-o <out.sass>]      （PTX → SASS 文本；M2 闭环的前端）
 //
 // 退出码约定（与 hacc 的诊断脚本口径一致）：
 //   0 = 通过；1 = 有诊断（PTX 有问题）；2 = 用法/IO 错误。
@@ -15,6 +16,7 @@
 
 #include "check/arch.hpp"
 #include "check/extern_func.hpp"
+#include "codegen/lower.hpp"
 #include "ptx/source.hpp"
 #include "ptx/token.hpp"
 #include "sass/encode.hpp"
@@ -31,6 +33,7 @@ constexpr const char* kUsage =
     "  ctxas --version\n"
     "  ctxas check <file.ptx> [--arch=sm_XY]\n"
     "  ctxas emit-text <spec.sass> -o <out.bin>\n"
+    "  ctxas lower <file.ptx> [-o <out.sass>]\n"
     "\n"
     "退出码：0 通过 / 1 有诊断 / 2 用法或 IO 错误\n";
 
@@ -190,6 +193,106 @@ int run_emit_text(const EmitOptions& opts) {
     return 0;
 }
 
+// ---------------------------------------------------------------- lower
+
+// PTX → SASS 文本。输出**文本**而不是字节，是因为：
+//   1. 人能看、能 diff（调试编码器时这是最省事的入口）；
+//   2. 与 `emit-text` 走同一条路径 —— 前端产文本、后端产字节，两段各自可测。
+struct LowerOptions {
+    std::string ptx_path;
+    std::string out_path;  // 空 = stdout
+};
+
+bool parse_lower_args(int argc, char** argv, LowerOptions& out, std::string* error) {
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "-o") {
+            if (i + 1 >= argc) {
+                *error = "-o 需要跟一个输出路径";
+                return false;
+            }
+            out.out_path = argv[++i];
+            continue;
+        }
+        if (!arg.empty() && arg[0] == '-') {
+            *error = "未知选项 " + arg;
+            return false;
+        }
+        if (!out.ptx_path.empty()) {
+            *error = "只接受一个输入文件（多余的：" + arg + "）";
+            return false;
+        }
+        out.ptx_path = arg;
+    }
+    if (out.ptx_path.empty()) {
+        *error = "缺少输入文件";
+        return false;
+    }
+    return true;
+}
+
+int run_lower(const LowerOptions& opts) {
+    std::vector<ctxas::SourceLine> lines;
+    std::string error;
+    if (!ctxas::read_lines(opts.ptx_path, lines, &error)) {
+        std::fprintf(stderr, "ctxas: %s\n", error.c_str());
+        return 2;
+    }
+    const std::vector<ctxas::Token> tokens = ctxas::tokenize(lines);
+    const ctxas::codegen::Lowered lowered = ctxas::codegen::lower_entry(tokens);
+    if (!lowered.ok) {
+        std::fprintf(stderr, "ctxas: %s: %s\n", opts.ptx_path.c_str(), lowered.error.c_str());
+        return 1;
+    }
+
+    std::string text;
+    for (const ctxas::sass::Insn& insn : lowered.insns) {
+        text += ctxas::sass::to_string(insn);
+        text += '\n';
+    }
+
+    if (opts.out_path.empty()) {
+        std::fputs(text.c_str(), stdout);
+        return 0;
+    }
+    std::ofstream out(opts.out_path, std::ios::binary);
+    if (!out) {
+        std::fprintf(stderr, "ctxas: 无法写入 %s\n", opts.out_path.c_str());
+        return 2;
+    }
+    out << text;
+    std::printf("ctxas: %zu 条指令 → %s\n", lowered.insns.size(), opts.out_path.c_str());
+    return 0;
+}
+
+// 每个子命令一个入口：解析参数 + 执行。main 只负责分派。
+int cmd_check(int argc, char** argv) {
+    CheckOptions opts;
+    std::string error;
+    if (!parse_check_args(argc, argv, opts, &error)) {
+        return usage_error(error);
+    }
+    return run_check(opts);
+}
+
+int cmd_emit_text(int argc, char** argv) {
+    EmitOptions opts;
+    std::string error;
+    if (!parse_emit_args(argc, argv, opts, &error)) {
+        return usage_error(error);
+    }
+    return run_emit_text(opts);
+}
+
+int cmd_lower(int argc, char** argv) {
+    LowerOptions opts;
+    std::string error;
+    if (!parse_lower_args(argc, argv, opts, &error)) {
+        return usage_error(error);
+    }
+    return run_lower(opts);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -205,22 +308,14 @@ int main(int argc, char** argv) {
         std::fputs(kUsage, stdout);
         return 0;
     }
+    if (command == "check") {
+        return cmd_check(argc, argv);
+    }
     if (command == "emit-text") {
-        EmitOptions opts;
-        std::string error;
-        if (!parse_emit_args(argc, argv, opts, &error)) {
-            return usage_error(error);
-        }
-        return run_emit_text(opts);
+        return cmd_emit_text(argc, argv);
     }
-    if (command != "check") {
-        return usage_error("未知子命令 " + command);
+    if (command == "lower") {
+        return cmd_lower(argc, argv);
     }
-
-    CheckOptions opts;
-    std::string error;
-    if (!parse_check_args(argc, argv, opts, &error)) {
-        return usage_error(error);
-    }
-    return run_check(opts);
+    return usage_error("未知子命令 " + command);
 }
