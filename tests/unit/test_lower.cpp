@@ -98,6 +98,49 @@ int main() {
         CHECK(found);
     }
 
+    // --- 2b) 算术：寄存器源 / 立即数源都要选对形态 ---
+    {
+        const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.visible .entry k(.param .u64 p0, .param .u32 p1, .param .u32 p2)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<8>;
+    ld.param.u64 %rd1, [p0];
+    ld.param.u32 %r1, [p1];
+    ld.param.u32 %r2, [p2];
+    add.u32 %r3, %r1, %r2;
+    xor.b32 %r4, %r3, 7;
+    sub.u32 %r5, %r4, %r1;
+    st.global.u32 [%rd1], %r5;
+    ret;
+}
+)PTX";
+        const std::vector<std::string> got = lower_to_text(ptx);
+        const std::vector<std::string> want = {
+            "IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]",
+            "ULDC.64 UR4, c[0x0][0x118]",
+            "MOV R2, c[0x0][0x160]",
+            "MOV R3, c[0x0][0x164]",
+            "IMAD.MOV.U32 R6, RZ, RZ, c[0x0][0x168]",
+            "IMAD.MOV.U32 R7, RZ, RZ, c[0x0][0x16c]",
+            "IADD3 R8, R6, R7, RZ",                 // 寄存器源加法
+            "LOP3.LUT R9, R8, 0x7, RZ, 0x3c, !PT",  // 立即数源的 xor
+            "IADD3 R10, R9, -R6, RZ",               // sub = IADD3 + 取反
+            "STG.E [R2.64], R10",
+            "EXIT",
+        };
+        CHECK_EQ(static_cast<long long>(got.size()), static_cast<long long>(want.size()));
+        for (std::size_t i = 0; i < got.size() && i < want.size(); ++i) {
+            if (got[i] != want[i]) {
+                std::fprintf(stderr, "FAILED(arith): [%zu] got \"%s\" want \"%s\"\n", i,
+                             got[i].c_str(), want[i].c_str());
+                ++ctxas::test::failures();
+            }
+        }
+    }
+
     // --- 3) 不支持的语句必须报错，且带行号（静默产出坏代码是最坏的结果）---
     {
         const std::string ptx = R"PTX(
@@ -105,15 +148,16 @@ int main() {
 .visible .entry k(.param .u64 k_param_0)
 {
     .reg .b32 %r<2>;
-    shl.b32 %r1, %r1, 3;
+    mul.lo.s32 %r1, %r1, 3;
     ret;
 }
 )PTX";
+        // 注意：`shl.b32` 现在**已支持**，所以这里改用仍未支持的 `mul.lo.s32`。
         const std::vector<std::string> got = lower_to_text(ptx);
         CHECK(!got.empty());
         CHECK(got[0].find("<ERROR>") == 0);
         CHECK(got[0].find("行") != std::string::npos);
-        CHECK(got[0].find("shl.b32") != std::string::npos);
+        CHECK(got[0].find("mul.lo.s32") != std::string::npos);
     }
 
     // --- 4) 没有 .entry（纯校验用的 .func）也要明确报错，而不是产出空代码 ---

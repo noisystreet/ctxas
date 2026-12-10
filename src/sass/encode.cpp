@@ -21,6 +21,11 @@ namespace {
 constexpr std::uint32_t kConstShift = 6;
 constexpr std::uint32_t kConstOffsetMax = 1u << 26;  // 26 位可表示
 constexpr std::uint32_t kNegateBit = 0x80000000u;    // word1 的 bit31（整条指令的 bit 63）
+// opcode 的 bit 9：置位表示 word1 是**常量 bank 偏移**（`offset << 6`）。
+// 立即数形态要清掉它：常量 `IADD3 Rd, Ra, c[0x0][0x16c], RZ` = 0x7a10，
+// 而立即数 `IADD3 Rd, Ra, 0x55, RZ` = 0x7810（差 0x200）。
+constexpr std::uint32_t kConstBankBit = 0x0200;
+
 // opcode 的 bit 11：置位表示 word1 是**常量 bank / 立即数**。
 // 寄存器源的形态是把它**清掉**：常量 `SHF.L.U32 Rd, Ra, c[...], RZ` 是 0x7a19（bit11=1），
 // 而 `SHF.L.U32 R5, R0, R5, RZ` 是 0x7219（bit11=0）。
@@ -79,6 +84,23 @@ EncodeError validate(const Insn& insn) {
     return validate_operand(insn);
 }
 
+// 按「第二源是什么」调整 opcode 的 bit9 / bit11。
+// 只有三源算术类（IADD3/LOP3/SHF）有这几位；IMAD.MOV / MOV 用独立 opcode 表示形态，
+// 一律清位会把它们改坏（0x7424 & ~0x200 = 0x7224）。
+std::uint32_t apply_src_type_bits(std::uint32_t opcode, const Insn& insn) {
+    const bool typed_src = insn.op == Op::Iadd3 || insn.op == Op::Lop3 || insn.op == Op::ShfL;
+    if (!typed_src) {
+        return opcode;
+    }
+    if (insn.src2_reg >= 0) {
+        return opcode & ~kConstOrImmSrc2Bit;  // 寄存器源：清 bit 11
+    }
+    if (!insn.imm_is_const) {
+        return opcode & ~kConstBankBit;  // 立即数：清 bit 9（保留 bit 11）
+    }
+    return opcode;
+}
+
 std::uint32_t word0_for(const Insn& insn) {
     const std::uint32_t opcode = static_cast<std::uint32_t>(insn.op);
     if (has_no_operands(insn.op)) {
@@ -93,10 +115,7 @@ std::uint32_t word0_for(const Insn& insn) {
         const std::uint32_t mid = insn.op == Op::LdgE ? static_cast<std::uint32_t>(insn.dst) : 0u;
         return opcode | (mid << 16) | (static_cast<std::uint32_t>(insn.addr_reg) << 24);
     }
-    std::uint32_t w0 = opcode;
-    if (insn.src2_reg >= 0) {
-        w0 &= ~kConstOrImmSrc2Bit;  // 寄存器源：清掉「常量/立即数」标志
-    }
+    const std::uint32_t w0 = apply_src_type_bits(opcode, insn);
     return w0 | (static_cast<std::uint32_t>(insn.dst) << 16) |
            (static_cast<std::uint32_t>(insn.src_tail) << 24);
 }

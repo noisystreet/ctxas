@@ -181,6 +181,7 @@ LLVM 的 NVPTX 只做 **IR → PTX 输出**，不做 PTX 汇编、也不产 ELF 
   期间发现一条「只给 700 不报错」的硬约束：`[R2.64]` 的地址高 32 位必须显式装进 R3
   （只装低半 → 野地址）。`ULDC.64 UR4` 经单变量隔离后确认**本例非必需**（去掉仍跑出 42），
   保守保留但不算结论。
+  **算术语义已落地**（`add`/`sub`/`and`/`or`/`xor`/`shl`，寄存器源与立即数源都支持）。
   **剩下：M-b 寄存器分配、控制流（ISETP/BRA）**）。
   寄存器源（reg-reg）编码也已落地（[`../spike/sass-regop/`](../spike/sass-regop/README.md)）：
   opcode bit11 清掉 = word1 放寄存器号；`IADD3/LOP3/SHF` 的 reg-reg 形态经 round-trip 验证。

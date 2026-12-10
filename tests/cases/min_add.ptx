@@ -1,0 +1,25 @@
+//
+// 算术 kernel：out[0] = (x + y) ^ 7。用来验证「算出来再存」这条链。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+	.visible .entry k(
+		.param .u64 k_param_0,
+		.param .u32 k_param_1,
+		.param .u32 k_param_2
+	)
+{
+	.reg .b64 	%rd<2>;
+	.reg .b32 	%r<8>;
+
+	ld.param.u64 	%rd1, [k_param_0];
+	ld.param.u32 	%r1, [k_param_1];
+	ld.param.u32 	%r2, [k_param_2];
+	add.u32 	%r3, %r1, %r2;
+	xor.b32 	%r4, %r3, 7;
+	st.global.u32 	[%rd1], %r4;
+	ret;
+
+}

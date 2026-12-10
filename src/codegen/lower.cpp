@@ -209,6 +209,8 @@ class Emitter {
                       std::string& why);
     bool emit_st_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why);
+    bool emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                    std::string& why);
     int reg_of(const std::string& tok, std::string& why) const;
 
     const std::map<std::string, RegInfo>& regs_;
@@ -331,6 +333,91 @@ bool Emitter::emit_st_global(const std::vector<Token>& t, std::size_t begin, std
     return true;
 }
 
+// PTX 算术助记符 → (SASS op, LUT)。`sub` 不换 opcode，靠 negate 位。
+// 算术助记符判定。抽出来是为了让 `emit_stmt` 的分派链不至于把 CCN 顶穿。
+bool is_arith(const std::string& head) {
+    static const char* kPrefixes[] = {"add.", "sub.", "and.", "or.", "xor.", "shl."};
+    for (const char* prefix : kPrefixes) {
+        if (head.rfind(prefix, 0) == 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+bool arith_op(const std::string& head, Insn& insn) {
+    if (head.rfind("add.", 0) == 0) {
+        insn.op = Op::Iadd3;
+        return true;
+    }
+    if (head.rfind("sub.", 0) == 0) {
+        insn.op = Op::Iadd3;
+        insn.negate = true;
+        return true;
+    }
+    if (head.rfind("and.", 0) == 0) {
+        insn.op = Op::Lop3;
+        insn.lut = 0xc0;
+        return true;
+    }
+    if (head.rfind("or.", 0) == 0) {
+        insn.op = Op::Lop3;
+        insn.lut = 0xfc;
+        return true;
+    }
+    if (head.rfind("xor.", 0) == 0) {
+        insn.op = Op::Lop3;
+        insn.lut = 0x3c;
+        return true;
+    }
+    if (head.rfind("shl.", 0) == 0) {
+        insn.op = Op::ShfL;
+        return true;
+    }
+    return false;
+}
+
+// `add.u32 %r3, %r1, %r2;` → IADD3 R3, R1, R2, RZ
+//
+// tokenize 把 `,` 切成独立 token，所以三个操作数在 begin+1 / +3 / +5。
+bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                         std::string& why) {
+    if (end < begin + 6) {
+        why = "算术语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    if (!arith_op(t[begin].text, insn)) {
+        why = "不支持的算术：" + t[begin].text;
+        return false;
+    }
+    insn.dst = reg_of(t[begin + 1].text, why);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.src_tail = reg_of(t[begin + 3].text, why);
+    if (insn.src_tail < 0) {
+        return false;
+    }
+
+    // 第二源：寄存器或立即数。先试寄存器，失败再看是不是数字。
+    std::string ignored;
+    const int src2 = reg_of(t[begin + 5].text, ignored);
+    if (src2 >= 0) {
+        insn.src2_reg = src2;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
 bool Emitter::emit_stmt(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why) {
     if (begin >= end) {
@@ -351,6 +438,9 @@ bool Emitter::emit_stmt(const std::vector<Token>& t, std::size_t begin, std::siz
     }
     if (head.rfind("st.global", 0) == 0) {
         return emit_st_global(t, begin, end, why);
+    }
+    if (is_arith(head)) {
+        return emit_arith(t, begin, end, why);
     }
     why = "不支持的语句：" + head;
     return false;
