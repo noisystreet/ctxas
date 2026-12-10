@@ -484,6 +484,7 @@ struct RebuildOptions {
     std::string out_path;
     std::string text_path;  // 非空则替换 `.text.*` 的内容
     bool keep_debug = false;
+    bool self_symtab = false;
 };
 
 // 减法实验的结论：这些段可以清零而不影响执行。`.shstrtab` 由 writer 自己补，也必须排掉。
@@ -506,6 +507,10 @@ bool consume_rebuild_arg(const std::string& arg, int& i, int argc, char** argv, 
     }
     if (arg == "--keep-debug") {
         out.keep_debug = true;
+        return true;
+    }
+    if (arg == "--self-symtab") {
+        out.self_symtab = true;
         return true;
     }
     if (!arg.empty() && arg[0] == '-') {
@@ -634,7 +639,9 @@ int run_rebuild_cubin(const RebuildOptions& opts) {
         return error.empty() ? 1 : 2;
     }
 
-    const auto built = ctxas::cubin::build(std::move(outs), ctxas::cubin::Header{});
+    ctxas::cubin::Header header;
+    header.rebuild_symtab = opts.self_symtab;
+    const auto built = ctxas::cubin::build(std::move(outs), header);
     if (!built) {
         std::fprintf(stderr, "ctxas: 组装失败（段名重复或 link 指不到）\n");
         return 1;

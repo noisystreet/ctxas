@@ -43,6 +43,10 @@ struct Header {
     // 是否生成 program header 表。ptxas 真的会产 3 个（PT_PHDR + 两个 PT_LOAD），
     // 而 ELF 头的 `e_phnum` 若是 0，driver 会直接崩 —— 所以默认开启。
     bool emit_phdrs = true;
+    // 是否用 `build_symtab()` 重新生成 `.symtab` / `.strtab`（而不是沿用调用方给的）。
+    // 打开后，段符号按「除 shstrtab/strtab/symtab 外的每个段」自动生成，
+    // 每个 `.text.<k>` 额外产一个 GLOBAL|FUNC 符号 `<k>`。
+    bool rebuild_symtab = false;
 };
 
 // 组 cubin。

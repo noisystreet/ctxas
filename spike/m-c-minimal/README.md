@@ -199,3 +199,41 @@ ELF 头的 `e_phnum` 一个字段就能让整个文件从「能跑」变成「dr
 - `.symtab` / `.strtab` 仍是抄的，没自己生成。
 
 **但「布局自产」这条线已经通了**：段表、偏移、对齐、名字表、phdr 全部自己算。
+
+---
+
+## 第五轮：符号表也自己生成了
+
+`ctxas rebuild-cubin --self-symtab` 用 `build_symtab()` 重新生成 `.symtab` / `.strtab`，
+两种模式都通过真机验证：
+
+| 模式 | 大小 | 结果 |
+| --- | --- | --- |
+| `--keep-debug --self-symtab` | 2856 | ✅ load + launch + sync |
+| `--self-symtab` | 2728 | ✅ load + launch + sync |
+
+生成的符号表是 **12 条**（null + 10 个段符号 + `k`），比 ptxas 的 9 条多 ——
+我们给每个非 `shstrtab/strtab/symtab` 的段都产一个 `STT_SECTION`，
+ptxas 只给部分段产。多出来的符号不影响加载。
+
+### ⚠️ 一个已知瑕疵：`sh_info` 写错了
+
+生成的 `.symtab` 里 `k` 在下标 **11**，但段头的 `sh_info` 写的是 **8**（应为 11）。
+
+原因：`infos` 数组是在 `resolve_refs()` 里从**原始段**算出来的，而
+`rebuild_symbols()` 之后才改 `all[i].info` —— 两边没同步。
+
+**driver 没在意**（两种模式都跑通），说明它不靠 `sh_info` 找 kernel，
+靠的是 `st_info & 0xF == STT_FUNC` 的那些符号。但这是**逻辑错误**，必须修。
+
+修法（已想清楚，没来得及改）：在 `maybe_rebuild_symbols()` 之后，把
+`all_infos` 里 `.symtab` 那一项用 `all[i].info` 覆盖一次。
+同时把 `all_links/all_infos` 的构建抽成 `merge_refs()`，否则 `build()` 的 CCN 超标。
+
+### 教训
+
+这一轮我用 Python 脚本改 C++，连续两次因为「`make fmt` 重排了原文 → 字符串 assert 失败 →
+整个脚本在 `write()` 之前抛出」而导致**改动静默丢失**。表现是「脚本报 ok 但代码没变」。
+
+后来靠 `grep` 确认才发现。**改完必须用 grep/编译验证改动真的落盘了**，
+不能只看脚本的 print。

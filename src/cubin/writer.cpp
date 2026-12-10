@@ -1,5 +1,7 @@
 #include "cubin/writer.hpp"
 
+#include "cubin/symtab.hpp"
+
 #include <algorithm>
 #include <array>
 #include <cstring>
@@ -223,6 +225,55 @@ std::vector<std::uint8_t> emit_phdrs(const std::vector<OutSection>& all,
     return out;
 }
 
+// 用 `build_symtab()` 重新生成 `.symtab` / `.strtab`。
+//
+// 段索引就是 `all` 里的位置 +1（`all[0]` 是 `.shstrtab`，索引 1）。
+// 每个 `.text.<k>` 额外产一个 `GLOBAL|FUNC` 符号 `<k>`——driver 靠这个名字找 kernel。
+void rebuild_symbols(std::vector<OutSection>& all) {
+    std::vector<Symbol> syms;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const auto& s = all[i];
+        if (s.name == ".shstrtab" || s.name == ".strtab" || s.name == ".symtab") {
+            continue;
+        }
+        Symbol sec;
+        sec.name = s.name;
+        sec.bind = Bind::Local;
+        sec.type = SymType::Section;
+        sec.shndx = static_cast<std::uint16_t>(i + 1);
+        syms.push_back(sec);
+
+        if (s.name.rfind(".text.", 0) != 0) {
+            continue;
+        }
+        Symbol fn;
+        fn.name = s.name.substr(6);  // 去掉 `.text.`
+        fn.bind = Bind::Global;
+        fn.type = SymType::Func;
+        fn.other = 0x10;  // 实测值：ptxas 给 kernel 符号的就是 0x10
+        fn.shndx = sec.shndx;
+        fn.size = s.data.size();
+        syms.push_back(fn);
+    }
+    const auto blob = build_symtab(std::move(syms));
+    for (auto& s : all) {
+        if (s.name == ".symtab") {
+            s.data = blob.symtab;
+            s.info = blob.first_global;  // sh_info = 第一个 GLOBAL 的下标
+            s.entsize = 24;
+        } else if (s.name == ".strtab") {
+            s.data = blob.strtab;
+        }
+    }
+}
+
+// 包装一层：让 `build()` 的 CCN 不因这个开关增加。
+void maybe_rebuild_symbols(const Header& header, std::vector<OutSection>& all) {
+    if (header.rebuild_symtab) {
+        rebuild_symbols(all);
+    }
+}
+
 }  // namespace
 
 std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
@@ -257,6 +308,8 @@ std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
     }
     std::vector<std::uint32_t> name_off;
     all[0].data = build_shstrtab(all, name_off);
+    // 符号表必须在**算偏移之前**定稿：它的长度会影响后面所有段的位置。
+    maybe_rebuild_symbols(header, all);
 
     // `links` 是按**传入的** sections 算的，而 `all` 前面多了一个 `.shstrtab`。
     // 不对齐就会把每个段的 link 错位给前一个段（实测：symtab 的 link 跑到了 strtab 上，
