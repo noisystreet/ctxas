@@ -94,6 +94,15 @@
   ③ 两个 selp 写同一输出时后者覆盖前者。
   **控制流建议单独立项**：它要同时动编码 / 寄存器分配（区间法→CFG liveness）/ 容器属性三层。
 
+- **`.nv.info` 格式探查（M-c 前置）**（2026-12-09）：探针 `spike/nv-info/`。
+  **`EIATTR_MAXREG_COUNT` 已定位**：attr `0x1b`，`.nv.info.k` 偏移 50 处的 4 字节小端。
+  办法是「用 ptxas 当 oracle」—— `nvcc -maxrregcount=16` 只让这一个字节变化（`ff` → `18`=24，
+  与 ptxas 的 "adjusting 16 to lower bound of 24" 对得上）。
+- **作废一条旧结论**：容器里 MAXREG 本来就是 `0xff`（255，已是上限），所以之前 min_multi 用 R14
+  报的 `CUresult=715` **不是 REG 计数导致的** —— 上一轮那个归因是没验证的推测。715 的真因仍未知。
+- `.nv.info` 的整体条目格式**仍未解开**：4 字节头的两种切分假设都只能对上前两条。
+  已确认的事实：全局 `.nv.info` 恒 36 字节（3×12），`.nv.info.k` 每多一个参数 +16 字节（KPARAM）。
+
 ### Notes
 
 - **反向验证**（AGENTS 纪律 ②）：R1 拿掉「跳过紧邻 `.func`」→ 单元与 CLI 双红；
