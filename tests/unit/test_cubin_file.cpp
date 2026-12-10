@@ -149,6 +149,22 @@ void test_offset_mismatch_is_rejected() {
     CHECK(!cubin::find_param_cbank(blob).has_value());
 }
 
+void test_build_constant0() {
+    // `.nv.constant0.*` = `0x160 + 参数总大小` 个全零字节（实测两个样本都对上）：
+    //   empty（1 个 u64）   -> 0x168 = 360
+    //   p3（u64+u32+u32）  -> 0x170 = 368
+    const auto empty = cubin::build_constant0(8);
+    CHECK_EQ(empty.size(), 360u);
+    const auto p3 = cubin::build_constant0(16);
+    CHECK_EQ(p3.size(), 368u);
+    for (auto b : empty) {
+        CHECK_EQ(b, 0u);
+    }
+    for (auto b : p3) {
+        CHECK_EQ(b, 0u);
+    }
+}
+
 void test_sections_on_non_elf() {
     const std::vector<std::uint8_t> garbage{0x00, 0x01, 0x02, 0x03};
     CHECK(cubin::sections(garbage).empty());
@@ -166,6 +182,7 @@ int main() {
     test_missing_entry_is_nullopt();
     test_ambiguous_entry_is_nullopt();
     test_offset_mismatch_is_rejected();
+    test_build_constant0();
     test_sections_on_non_elf();
     return ctxas::test::summary("test_cubin_file");
 }

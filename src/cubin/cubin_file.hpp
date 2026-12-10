@@ -66,4 +66,12 @@ std::optional<ParamCbank> find_param_cbank(std::span<const std::uint8_t> nv_info
 // 失败（找不到条目 / 越界 / `new_size` 超出 16 位）返回 false 且**不改任何字节**。
 bool patch_param_size(std::span<std::uint8_t> nv_info, std::uint32_t new_size);
 
+// 生成 `.nv.constant0.<kernel>` 的内容。
+//
+// 实测（sm_89 / CUDA 13.4）：它是 `0x160 + 参数总大小` 个**全零**字节 ——
+// 参数由 driver 在 launch 时按 `.nv.info` 的声明填进去，cubin 里不需要预置。
+//   empty kernel（1 个 u64 参数）-> 0x168 = 360 字节，非零字节数 0
+//   p3（u64+u32+u32）            -> 0x170 = 368 字节，非零字节数 0
+std::vector<std::uint8_t> build_constant0(std::uint32_t param_size);
+
 }  // namespace ctxas::cubin

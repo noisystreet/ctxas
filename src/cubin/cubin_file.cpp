@@ -228,4 +228,8 @@ bool patch_param_size(std::span<std::uint8_t> nv_info, std::uint32_t new_size) {
     return true;
 }
 
+std::vector<std::uint8_t> build_constant0(std::uint32_t param_size) {
+    return std::vector<std::uint8_t>(kParamOffset + param_size, 0);
+}
+
 }  // namespace ctxas::cubin
