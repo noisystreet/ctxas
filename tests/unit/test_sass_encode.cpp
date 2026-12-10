@@ -58,7 +58,15 @@ std::vector<GoldenRow> read_golden_file(const std::string& path) {
 
 }  // namespace
 
+std::uint32_t word_of(const ctxas::sass::EncodeResult& r, int k) {
+    const auto* b = r.bytes.data();
+    return static_cast<std::uint32_t>(b[k * 4]) | (static_cast<std::uint32_t>(b[k * 4 + 1]) << 8) |
+           (static_cast<std::uint32_t>(b[k * 4 + 2]) << 16) |
+           (static_cast<std::uint32_t>(b[k * 4 + 3]) << 24);
+}
+
 void test_branch_parse();
+void test_isetp();
 
 int main() {
     // --- 1) golden 表驱动的双档断言 ---
@@ -253,6 +261,7 @@ int main() {
     }
 
     test_branch_parse();
+    test_isetp();
 
     return ctxas::test::summary("sass_encode");
 }
@@ -308,5 +317,80 @@ void test_branch_parse() {
             CHECK_EQ(static_cast<long long>(insns[0].pred), 0);
             CHECK(insns[0].pred_not);
         }
+    }
+}
+
+// ISETP 的字节对照：样本全部来自 spike/sass-pred 的实测（含改字节验证的比较码）。
+void test_isetp() {
+    using ctxas::sass::CmpCode;
+    using ctxas::sass::Insn;
+    using ctxas::sass::Op;
+
+    // ISETP.GE.U32.AND P0, PT, R0, R3, PT
+    //   实测 w0=0x0000720c w1=0x3 w2=0x03f06070 w3=0x000fe400
+    {
+        Insn i;
+        i.op = Op::IsetpReg;
+        i.cmp = CmpCode::GE;
+        i.dst = 0;       // P0
+        i.src_tail = 0;  // R0
+        i.src2_reg = 3;  // R3
+        const auto r = ctxas::sass::encode(i);
+        CHECK(r.ok());
+        CHECK_EQ(word_of(r, 0), 0x0000720cu);
+        CHECK_EQ(word_of(r, 1), 0x3u);
+        CHECK_EQ(word_of(r, 2), 0x03f06070u);
+        CHECK_EQ(word_of(r, 3), 0x000fe400u);
+        CHECK(ctxas::sass::to_string(i) == "ISETP.GE.U32.AND P0, PT, R0, R3, PT");
+    }
+
+    // 同一个比较关系换 P1：只有 word2 的 bit 17 变（谓词号 << 17）。
+    {
+        Insn i;
+        i.op = Op::IsetpReg;
+        i.cmp = CmpCode::GE;
+        i.dst = 1;
+        i.src_tail = 0;
+        i.src2_reg = 3;
+        const auto r = ctxas::sass::encode(i);
+        CHECK_EQ(word_of(r, 2), 0x03f26070u);
+    }
+
+    // 比较码：LT/EQ/LE/GT 各自只差 word2 的 bit 12..14。
+    {
+        struct Case {
+            CmpCode cmp;
+            std::uint32_t w2;
+            const char* text;
+        };
+        const Case cases[] = {
+            {CmpCode::LT, 0x03f01070u, "ISETP.LT.U32.AND P0, PT, R0, R3, PT"},
+            {CmpCode::EQ, 0x03f02070u, "ISETP.EQ.U32.AND P0, PT, R0, R3, PT"},
+            {CmpCode::LE, 0x03f03070u, "ISETP.LE.U32.AND P0, PT, R0, R3, PT"},
+            {CmpCode::GT, 0x03f04070u, "ISETP.GT.U32.AND P0, PT, R0, R3, PT"},
+        };
+        for (const Case& c : cases) {
+            Insn i;
+            i.op = Op::IsetpReg;
+            i.cmp = c.cmp;
+            i.dst = 0;
+            i.src_tail = 0;
+            i.src2_reg = 3;
+            const auto r = ctxas::sass::encode(i);
+            CHECK_EQ(word_of(r, 2), c.w2);
+            CHECK(ctxas::sass::to_string(i) == c.text);
+        }
+    }
+
+    // 第一源在 word0 的 byte3（改字节实测：byte3=5 -> Ra 变成 R5）。
+    {
+        Insn i;
+        i.op = Op::IsetpReg;
+        i.cmp = CmpCode::GE;
+        i.dst = 0;
+        i.src_tail = 5;
+        i.src2_reg = 3;
+        const auto r = ctxas::sass::encode(i);
+        CHECK_EQ(word_of(r, 0), 0x0500720cu);
     }
 }

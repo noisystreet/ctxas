@@ -119,6 +119,11 @@ std::uint32_t word0_for(const Insn& insn) {
         // 目标是 uniform register（URn），同样占 byte2；没有 byte3 源。
         return opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
     }
+    if (is_isetp(insn.op)) {
+        // 第一源在 byte3；byte2 恒为 0 —— 目标谓词不在 word0 里（在 word2 的 bit 17..19）。
+        // **不走** apply_src_type_bits：寄存器源/立即数源是两个不同的 opcode，已经区分过了。
+        return opcode | (static_cast<std::uint32_t>(insn.src_tail) << 24);
+    }
     if (is_mem(insn.op)) {
         // STG 的 word0 byte2 观测恒为 0；LDG 放目的寄存器。
         const std::uint32_t mid = insn.op == Op::LdgE ? static_cast<std::uint32_t>(insn.dst) : 0u;
@@ -189,11 +194,26 @@ std::uint32_t word2_of_mem(const Insn& insn) {
     return insn.width == MemWidth::U8 ? 0x0c101104u : 0x0c101904u;
 }
 
+// 控制字。ISETP 实测是 0x000fe400，与其余指令共用的 kControlWord 不同 ——
+// 这一点在 spike/sass-pred 的样本里直接可见，不需要额外推测。
+std::uint32_t word3_for(const Insn& insn) {
+    if (is_isetp(insn.op)) {
+        return 0x000fe400u;
+    }
+    return kControlWord;
+}
+
 std::uint32_t word2_for(const Insn& insn) {
     // BRA 的 word2 与 EXIT 实测同值。放在这一层而不是 word2_of_reg 里，
     // 是因为后者的 switch 已经贴着 ccn 阈值了。
     if (is_branch(insn.op)) {
         return 0x03800000u;
+    }
+    if (is_isetp(insn.op)) {
+        // 骨架 0x03f00070；比较码在 bit 12..14（`code << 12`），目标谓词在 bit 17..19。
+        // 依据 spike/sass-pred/probe_cmpcode.py 的改字节实测。
+        return 0x03f00070u | (static_cast<std::uint32_t>(insn.cmp) << 12) |
+               (static_cast<std::uint32_t>(insn.dst) << 17);
     }
     return is_mem(insn.op) ? word2_of_mem(insn) : word2_of_reg(insn);
 }
@@ -288,7 +308,7 @@ EncodeResult encode(const Insn& insn) {
     }
 
     const std::uint32_t words[4] = {word0_for(insn), word1_for(insn), word2_for(insn),
-                                    kControlWord};
+                                    word3_for(insn)};
     for (std::size_t i = 0; i < 4; ++i) {
         for (std::size_t b = 0; b < 4; ++b) {
             result.bytes[i * 4 + b] = static_cast<std::uint8_t>((words[i] >> (b * 8)) & 0xff);
@@ -327,7 +347,45 @@ std::string format_bra(const Insn& insn) {
     return out;
 }
 
+const char* cmp_name(CmpCode cmp) {
+    switch (cmp) {
+        case CmpCode::F:
+            return "F";
+        case CmpCode::LT:
+            return "LT";
+        case CmpCode::EQ:
+            return "EQ";
+        case CmpCode::LE:
+            return "LE";
+        case CmpCode::GT:
+            return "GT";
+        case CmpCode::NE:
+            return "NE";
+        case CmpCode::GE:
+            return "GE";
+        case CmpCode::T:
+            return "T";
+    }
+    return "?";
+}
+
+std::string format_isetp(const Insn& insn) {
+    std::string out = "ISETP.";
+    out += cmp_name(insn.cmp);
+    out += ".U32.AND P";
+    out += std::to_string(static_cast<int>(insn.dst));
+    out += ", PT, ";
+    out += reg_name(insn.src_tail);
+    out += ", ";
+    out += src_of(insn);
+    out += ", PT";
+    return out;
+}
+
 std::string to_string(const Insn& insn) {
+    if (is_isetp(insn.op)) {
+        return format_isetp(insn);
+    }
     if (insn.op == Op::Bra) {
         return format_bra(insn);
     }

@@ -74,10 +74,25 @@ emit-text 解析:   第一遍收标签 -> 指令索引
 
 ### ② `setp`（谓词设置）
 
-**配合 ①** 才有意义。`ISETP` 的编码未测，且它写的是**谓词寄存器**（P0-P7）——
-和通用寄存器是不同的字段编码，需要单独确认。
+**编码已落地**（`Op::IsetpReg` = 0x720c / `Op::IsetpImm` = 0x780c、`CmpCode` 八值）。
 
-**前置 spike**：同上，造 `setp.eq` / `setp.lt` / `setp.ge` 三个变体差分。
+| 字段 | 位置 |
+| --- | --- |
+| 第一源 Ra | word0 的 byte3（bit 24..31） |
+| 第二源 | word1（寄存器号或立即数） |
+| 比较码 | word2 的 bit 12..14（`code << 12`） |
+| 目标谓词 | word2 的 bit 17..19（`pred << 17`） |
+| word2 骨架 | `0x03f00070` |
+| 控制字 | `0x000fe400`（**不同于**其余指令的 `kControlWord`） |
+
+**比较码八个值全部实测**：`F=0 LT=1 EQ=2 LE=3 GT=4 NE=5 GE=6 T=7`。
+
+验证办法值得记一笔：**不能从 nvcc 产物反推**。ptxas 对比较做 De Morgan，
+`a < b` 一律编成 `ISETP.GE` 并把用它的地方（selp 两臂 / bra 方向）一起翻过来，
+所以产物里根本看不到 LT/LE/EQ。改成只动已编译字节、让 nvdisasm 判定之后才测到
+（`spike/sass-pred/probe_cmpcode.py`）。
+
+**还差**：`lower` 侧的 `setp` 翻译 + `@P BRA`。现在 `bra` 只有无条件的。
 
 ### ③ `f32` 参数与浮点运算
 
