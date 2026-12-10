@@ -83,13 +83,19 @@ std::vector<std::uint8_t> kparam_blob(std::uint16_t index, std::uint16_t offset,
 
 }  // namespace
 
-std::vector<std::uint8_t> build_nv_info(const std::vector<KernelParam>& params) {
+std::uint32_t param_total_size(const std::vector<KernelParam>& params) {
     const auto offs = param_offsets(params);
     std::uint32_t total = 0;
     for (std::size_t i = 0; i < params.size(); ++i) {
         const std::uint32_t size = params[i].size == 0 ? 4 : params[i].size;
         total = offs[i] + size;
     }
+    return total;
+}
+
+std::vector<std::uint8_t> build_nv_info(const std::vector<KernelParam>& params) {
+    const auto offs = param_offsets(params);
+    const std::uint32_t total = param_total_size(params);
 
     std::vector<std::uint8_t> out;
     out.reserve(64 + params.size() * 16);

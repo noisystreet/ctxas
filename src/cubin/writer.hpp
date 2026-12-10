@@ -12,6 +12,8 @@
 #include <string>
 #include <vector>
 
+#include "cubin/nv_info.hpp"
+
 namespace ctxas::cubin {
 
 // 一个要写进 cubin 的段。
@@ -51,6 +53,9 @@ struct Header {
     //   0 = 不动（沿用调用方给的字节）
     //   89 = 按 sm_89 生成（cuinfo 的 sm 字段 + tkinfo 的 `-arch sm_89` 一起改）
     std::uint16_t sm_version = 0;
+    // 非空时用 `build_nv_info` / `build_constant0` 重建 `.nv.info.*` 与 `.nv.constant0.*`。
+    // 参数顺序即声明顺序，offset 由两个生成器各自算（规则共享 `param_total_size`）。
+    std::vector<KernelParam> params;
 };
 
 // 组 cubin。

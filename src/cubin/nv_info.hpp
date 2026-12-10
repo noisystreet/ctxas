@@ -30,4 +30,7 @@ struct KernelParam {
 // **倒序**写 `EIATTR_KPARAM_INFO` 条目（index 大的在前）。
 std::vector<std::uint8_t> build_nv_info(const std::vector<KernelParam>& params);
 
+// 参数总大小（按各自大小对齐累加）。`build_constant0` 需要这个值。
+std::uint32_t param_total_size(const std::vector<KernelParam>& params);
+
 }  // namespace ctxas::cubin

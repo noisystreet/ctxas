@@ -1,6 +1,8 @@
 #include "cubin/writer.hpp"
 
+#include "cubin/cubin_file.hpp"
 #include "cubin/note.hpp"
+#include "cubin/nv_info.hpp"
 #include "cubin/symtab.hpp"
 
 #include <algorithm>
@@ -301,6 +303,26 @@ void rebuild_rel_action(std::vector<OutSection>& all) {
     }
 }
 
+// 用 `build_nv_info` / `build_constant0` 重建 kernel 元数据。
+void rebuild_meta(const std::vector<KernelParam>& params, std::vector<OutSection>& all) {
+    const auto info = build_nv_info(params);
+    const auto c0 = build_constant0(param_total_size(params));
+    for (auto& s : all) {
+        if (s.name.rfind(".nv.info.", 0) == 0) {
+            s.data = info;
+        } else if (s.name.rfind(".nv.constant0.", 0) == 0) {
+            s.data = c0;
+        }
+    }
+}
+
+// 包装：参数列表为空表示不改。
+void maybe_rebuild_meta(const Header& header, std::vector<OutSection>& all) {
+    if (!header.params.empty()) {
+        rebuild_meta(header.params, all);
+    }
+}
+
 // 包装：`sm_version == 0` 表示不改 note。
 void maybe_rebuild_notes(const Header& header, std::vector<OutSection>& all) {
     if (header.sm_version == 0) {
@@ -362,7 +384,8 @@ std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
     }
     std::vector<std::uint32_t> name_off;
     all[0].data = build_shstrtab(all, name_off);
-    // 符号表与 note 都必须在**算偏移之前**定稿：它们的长度会影响后面所有段的位置。
+    // 元数据 / 符号表 / note 都必须在**算偏移之前**定稿：长度都会影响后面所有段的位置。
+    maybe_rebuild_meta(header, all);
     maybe_rebuild_notes(header, all);
     maybe_rebuild_symbols(header, all);
 
