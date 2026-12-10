@@ -1,5 +1,6 @@
 #include "codegen/lower.hpp"
 
+#include <algorithm>
 #include <cstdio>
 #include <cstdlib>
 #include <map>
@@ -226,10 +227,100 @@ bool parse_u32(const std::string& tok, std::uint32_t& out) {
 
 // ---------------------------------------------------------------- 语句翻译
 
+// ---------------------------------------------------------------- 生命期与分配
+
+// 一个虚拟寄存器实例的生命期：从首次定义到最后一次使用（直线代码，没有 CFG 概念）。
+//
+// `key` + `index` 唯一标识 PTX 里的一个虚拟寄存器（`%rd<2>` 声明的 `%rd1` 就是 (rd,1)）。
+struct LiveRange {
+    std::string key;
+    int index = 0;
+    int bits = 32;
+    int start = -1;  // 首次出现（定义或使用）的语句号
+    int end = -1;    // 最后一次使用的语句号
+    int reg = -1;    // 分配结果（64 位记低位那个）
+};
+
+using RangeTable = std::map<std::string, LiveRange>;
+
+std::string range_key(const std::string& key, int index) {
+    return key + "#" + std::to_string(index);
+}
+
+// 从 `used[]` 里找 `width` 个连续空闲号；找不到返回 -1。
+int find_free_run(const std::vector<bool>& used, int width) {
+    int run = 0;
+    for (int reg = kFirstReg; reg < kMaxReg; ++reg) {
+        run = used[reg] ? 0 : run + 1;
+        if (run == width) {
+            return reg - width + 1;
+        }
+    }
+    return -1;
+}
+
+// 回收已经死掉的区间（end < 当前 start），把它们的号还回池子。
+void release_dead(std::vector<LiveRange*>& active, std::vector<bool>& used, int current_start) {
+    for (auto it = active.begin(); it != active.end();) {
+        if ((*it)->end >= current_start) {
+            ++it;
+            continue;
+        }
+        const int width = ((*it)->bits == 64) ? 2 : 1;
+        for (int i = 0; i < width; ++i) {
+            used[(*it)->reg + i] = false;
+        }
+        it = active.erase(it);
+    }
+}
+
+// 线性扫描：按 start 排序，遇死即回收，按需找连续空位。
+// 直线代码（无分支）下这是精确的 —— 没有 CFG，生命期就是区间。
+bool allocate_registers(RangeTable& ranges, std::string& error) {
+    std::vector<LiveRange*> order;
+    order.reserve(ranges.size());
+    for (auto& entry : ranges) {
+        order.push_back(&entry.second);
+    }
+    std::sort(order.begin(), order.end(), [](const LiveRange* a, const LiveRange* b) {
+        return a->start != b->start ? a->start < b->start : a->key < b->key;
+    });
+
+    std::vector<bool> used(kMaxReg, false);
+    std::vector<LiveRange*> active;
+    for (LiveRange* range : order) {
+        release_dead(active, used, range->start);
+        const int width = (range->bits == 64) ? 2 : 1;
+        const int reg = find_free_run(used, width);
+        if (reg < 0) {
+            error = "寄存器不够用（已用到上限）";
+            return false;
+        }
+        range->reg = reg;
+        for (int i = 0; i < width; ++i) {
+            used[reg + i] = true;
+        }
+        active.push_back(range);
+    }
+    return true;
+}
+
 class Emitter {
    public:
     Emitter(const std::map<std::string, RegInfo>& regs, const std::vector<Param>& params)
         : regs_(regs), params_(params) {}
+
+    // 收集模式：不产出 Insn，只把每个虚拟寄存器的 def/use 位置记进 `ranges`。
+    // 分配完成后再用 `set_ranges` 让它按分配结果发射。
+    void collect_into(RangeTable* ranges) {
+        ranges_ = ranges;
+        dry_run_ = true;
+    }
+    void use_ranges(const RangeTable* ranges) {
+        assigned_ = ranges;
+        dry_run_ = false;
+    }
+    void next_stmt() { ++stmt_pos_; }
 
     // 返回 false 表示这条语句不支持，`why` 给出原因。
     bool emit_stmt(const std::vector<Token>& tokens, std::size_t begin, std::size_t end,
@@ -247,10 +338,31 @@ class Emitter {
     bool emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                     std::string& why);
     int reg_of(const std::string& tok, std::string& why) const;
+    void record_live_range(const std::string& rk, const std::string& key, int index,
+                           int bits) const;
 
     const std::map<std::string, RegInfo>& regs_;
     const std::vector<Param>& params_;
+    RangeTable* ranges_ = nullptr;          // 非空时记录生命期（收集模式）
+    const RangeTable* assigned_ = nullptr;  // 非空时按分配结果取值
+    bool dry_run_ = false;
+    int stmt_pos_ = 0;
 };
+
+// 把一个「使用点」并进生命期区间：start 取最早，end 取最晚。
+void Emitter::record_live_range(const std::string& rk, const std::string& key, int index,
+                                int bits) const {
+    LiveRange& range = (*ranges_)[rk];
+    range.key = key;
+    range.index = index;
+    range.bits = bits;
+    if (range.start < 0 || stmt_pos_ < range.start) {
+        range.start = stmt_pos_;
+    }
+    if (stmt_pos_ > range.end) {
+        range.end = stmt_pos_;
+    }
+}
 
 int Emitter::reg_of(const std::string& tok, std::string& why) const {
     std::string key;
@@ -264,10 +376,24 @@ int Emitter::reg_of(const std::string& tok, std::string& why) const {
         why = "未声明的虚拟寄存器：" + tok;
         return -1;
     }
-    if (it->second.bits == 64) {
-        return it->second.base + (index - 1) * 2;
+
+    const std::string rk = range_key(key, index);
+    if (ranges_ != nullptr) {
+        record_live_range(rk, key, index, it->second.bits);
     }
-    return it->second.base + (index - 1);
+    if (dry_run_) {
+        return 0;  // 占位：这一遍只收集，不关心物理号
+    }
+    if (assigned_ != nullptr) {
+        const auto found = assigned_->find(rk);
+        if (found == assigned_->end()) {
+            why = "内部错误：未分配寄存器 " + tok;
+            return -1;
+        }
+        return found->second.reg;
+    }
+    // 没走分配（理论上不该发生）：退回按声明起点算，保证不会编出越界号。
+    return it->second.base + (it->second.bits == 64 ? (index - 1) * 2 : (index - 1));
 }
 
 // `ld.param.u64 %rd1, [k_param_0]` → 两条 MOV（低/高 32 位）。
@@ -526,6 +652,9 @@ bool translate_body(const std::vector<Token>& tokens, std::size_t begin, std::si
         if (tokens[i].text != ";") {
             continue;
         }
+        if (!is_decl(tokens, stmt_begin, i)) {
+            emitter.next_stmt();
+        }
         if (!is_decl(tokens, stmt_begin, i) && !emitter.emit_stmt(tokens, stmt_begin, i, why)) {
             why = "第 " + std::to_string(tokens[stmt_begin].line) + " 行：" + why;
             return false;
@@ -574,7 +703,20 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
         }
     }
 
+    // 第一遍：只收集每个虚拟寄存器的生命期区间（不产出指令）。
+    RangeTable ranges;
+    Emitter collector(regs, params);
+    collector.collect_into(&ranges);
+    if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, collector, result.error)) {
+        return result;
+    }
+    if (!allocate_registers(ranges, result.error)) {
+        return result;
+    }
+
+    // 第二遍：按分配结果真正发射。
     Emitter emitter(regs, params);
+    emitter.use_ranges(&ranges);
     emit_prologue(emitter.insns, needs_global_desc(tokens, loc));
     if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, emitter, result.error)) {
         return result;

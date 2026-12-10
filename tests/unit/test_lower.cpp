@@ -58,8 +58,8 @@ int main() {
             "ULDC.64 UR4, c[0x0][0x118]",             // global descriptor（缺了会 700）
             "MOV R2, c[0x0][0x160]",                  // 参数低 32 位
             "MOV R3, c[0x0][0x164]",                  // 参数高 32 位（64 位地址必须成对）
-            "IMAD.MOV.U32 R6, RZ, RZ, 0x2a",          // 42
-            "STG.E [R2.64], R6",
+            "IMAD.MOV.U32 R4, RZ, RZ, 0x2a",          // 42
+            "STG.E [R2.64], R4",
             "EXIT",
         };
         CHECK_EQ(static_cast<long long>(got.size()), static_cast<long long>(want.size()));
@@ -91,7 +91,7 @@ int main() {
         // 第 1 个参数在 0x168（0x160 起、u64 占 8 字节）
         bool found = false;
         for (const std::string& line : got) {
-            if (line == "IMAD.MOV.U32 R6, RZ, RZ, c[0x0][0x168]") {
+            if (line == "IMAD.MOV.U32 R4, RZ, RZ, c[0x0][0x168]") {
                 found = true;
             }
         }
@@ -123,12 +123,12 @@ int main() {
             "ULDC.64 UR4, c[0x0][0x118]",
             "MOV R2, c[0x0][0x160]",
             "MOV R3, c[0x0][0x164]",
-            "IMAD.MOV.U32 R6, RZ, RZ, c[0x0][0x168]",
-            "IMAD.MOV.U32 R7, RZ, RZ, c[0x0][0x16c]",
-            "IADD3 R8, R6, R7, RZ",                 // 寄存器源加法
-            "LOP3.LUT R9, R8, 0x7, RZ, 0x3c, !PT",  // 立即数源的 xor
-            "IADD3 R10, R9, -R6, RZ",               // sub = IADD3 + 取反
-            "STG.E [R2.64], R10",
+            "IMAD.MOV.U32 R4, RZ, RZ, c[0x0][0x168]",
+            "IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x16c]",
+            "IADD3 R6, R4, R5, RZ",                 // 寄存器源加法
+            "LOP3.LUT R5, R6, 0x7, RZ, 0x3c, !PT",  // 立即数源的 xor
+            "IADD3 R6, R5, -R4, RZ",                // sub = IADD3 + 取反
+            "STG.E [R2.64], R6",
             "EXIT",
         };
         CHECK_EQ(static_cast<long long>(got.size()), static_cast<long long>(want.size()));
@@ -162,14 +162,20 @@ int main() {
 }
 )PTX";
         const std::vector<std::string> got = lower_to_text(ptx);
-        // `%rd<4>` 声明 4 个 64 位（R2:R3, R4:R5, R6:R7, R8:R9），所以 `%r` 必须从 R10 起。
-        bool saw_r10 = false;
+        // 生命期复用生效时，`%rd<4>` 只用到 rd1（R2:R3），32 位从 R4 起；
+        // 整段不该出现 R10 以上（那是「不复用 + 两套映射」时的老行为）。
+        bool saw_r4 = false;
+        bool saw_high = false;
         for (const std::string& line : got) {
-            if (line.find("R10,") != std::string::npos) {
-                saw_r10 = true;
+            if (line.find("R4,") != std::string::npos) {
+                saw_r4 = true;
+            }
+            if (line.find("R10") != std::string::npos || line.find("R11") != std::string::npos) {
+                saw_high = true;
             }
         }
-        CHECK(saw_r10);  // 若还从 R6 起，这里会红
+        CHECK(saw_r4);
+        CHECK(!saw_high);
     }
 
     // --- 3) 不支持的语句必须报错，且带行号（静默产出坏代码是最坏的结果）---
