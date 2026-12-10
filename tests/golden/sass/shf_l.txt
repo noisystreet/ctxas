@@ -1,0 +1,2 @@
+# 由 spike/sass-golden/gen_golden.py 生成；格式：<SASS 文本>\t<16 字节 hex>
+SHF.L.U32 R5, R5, c[0x0][0x16c], RZ	197a0505005b0000ff06000000ca0f00

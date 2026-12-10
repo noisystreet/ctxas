@@ -171,7 +171,10 @@ LLVM 的 NVPTX 只做 **IR → PTX 输出**，不做 PTX 汇编、也不产 ELF 
 
 **若 S2/S3 也过**，按 M-a…M-d 拆：
 
-- **M-a PTX→SASS 指令选择**。规模已量化（hacc 52 个 PTX 产物统计）：约 **20～25 条 opcode**
+- 🟡 **M-a PTX→SASS 指令选择**（**第一批已落地 2026-12-09**：`src/sass/` 编码器 + `tests/golden/sass/`
+  实测字节 + `test_sass_encode` 双档断言。已覆盖 7 个编码形态：`IMAD.MOV`(imm/const) / `MOV`(const) /
+  `IADD3` / `LOP3`(3 个 LUT) / `SHF` / `EXIT`。**剩下：`LDG`/`STG`（访存 format 更复杂）、
+  指令选择器（PTX→Insn）、以及 M-b 寄存器分配**）。规模已量化（hacc 52 个 PTX 产物统计）：约 **20～25 条 opcode**
   覆盖绝大多数用例 —— `ld/st/add/mov/mul/mad/fma/cvta/setp/selp/bra/shr/shl/and/or/xor/not/cvt/
   atom/bar/shfl/sub/ret`，外加 `wmma`(19 次) 与 `cp.async`(5 次) 这类**多指令序列**（后放）。
 - **M-b 寄存器分配**（先线性扫描，不做 bank 优化；`__launch_bounds__` 显式给上限时才能对照）。

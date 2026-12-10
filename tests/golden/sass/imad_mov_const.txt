@@ -1,0 +1,3 @@
+# 由 spike/sass-golden/gen_golden.py 生成；格式：<SASS 文本>\t<16 字节 hex>
+IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]	247601ff000a0000ff008e0700e40f00
+IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x16c]	247605ff005b0000ff008e0700e20f00

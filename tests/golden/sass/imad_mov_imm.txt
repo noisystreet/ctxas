@@ -1,0 +1,2 @@
+# 由 spike/sass-golden/gen_golden.py 生成；格式：<SASS 文本>\t<16 字节 hex>
+IMAD.MOV.U32 R5, RZ, RZ, 0x1234	247405ff34120000ff008e0700e20f00

@@ -30,6 +30,15 @@
   → **M-a 不必先实现调度计算**，最大未知量从「要写全序调度器」降为「每类指令填一个常量」。
   附带证据：填固定值后依赖链仍正确，支持 Volta+ 硬件互锁之说。
 
+- **M-a 第一批：SASS 编码器**（2026-12-09）：新增 `src/sass/`（`Insn` 描述 + `encode()`），
+  覆盖 7 个编码形态：`IMAD.MOV`(imm/const) / `MOV`(const) / `IADD3` / `LOP3`(LUT 0xc0/0xfc/0x3c) /
+  `SHF` / `EXIT`。opcode 与字段位置全部来自实测，不抄社区表。
+- **golden 表**（`tests/golden/sass/`，11 条）：由 `spike/sass-golden/gen_golden.py` 从 ptxas
+  真实输出冻结，**单测不调 nvcc**（守住「不依赖 CUDA toolkit」的边界）。
+- **`test_sass_encode`**：双档断言 —— 前 12 字节逐字节等于 ptxas（形态）+ `to_string()` 复现
+  golden 文本（语义）+ word3 等于 `kControlWord`。反向验证做过：改 LOP3 opcode 只让 3 行红且
+  指向第 1 字节；改常量移位 6→7 让所有常量行红。
+
 ### Notes
 
 - **反向验证**（AGENTS 纪律 ②）：R1 拿掉「跳过紧邻 `.func`」→ 单元与 CLI 双红；

@@ -18,7 +18,7 @@
 | --- | --- | --- |
 | M0 | PTX 解析 + 语义校验 | 🟡 骨架 + **R1/R2 已实现**；R3–R6 待做（见 `docs/rules.md`） |
 | M1 | 与 hacc 质量门接线（`ptxas` 降级为可选交叉验证） | ⬜ 未开工 |
-| M2 | cubin 产出 | 🟢 **S1 + S2 均已通过**（容器可自产、字段已定位、调度字可用固定值）；M-a 可开工；S3 待做 |
+| M2 | cubin 产出 | 🟢 S1 + S2 已通过；🟡 **M-a 第一批已落地**（7 个编码形态 + golden 双档断言）；S3 待做 |
 | M3 | 借驱动 JIT + 缓存（离线 / 低时延） | ⬜ 与 M2 互斥，暂不做 |
 
 已核过的事实（都有脚本 + 实测输出，见 [`spike/`](spike/)）：
@@ -87,7 +87,8 @@ ctxas/
 │   ├── ptxas-feasibility/          ptxas 角色 / LLVM 捷径 / cubin 结构
 │   ├── cubin-s1/                   S1：自打包 cubin 的驱动接受度
 │   ├── sass-s2/                    S2：SASS 字段布局差分（opcode/寄存器/立即数/LOP3 LUT）
-│   └── word3/                      word3 调度字：固定值是否可用（结论：可用）
+│   ├── word3/                      word3 调度字：固定值是否可用（结论：可用）
+│   └── sass-golden/                ptxas 实测字节 → tests/golden/sass/（单测不调 nvcc）
 └── .github/workflows/ci.yml        CI（本仓不依赖 GPU/toolkit，故可跑全套）
 ```
 
@@ -121,6 +122,7 @@ ctxas/
 - [spike/cubin-s1/README.md](spike/cubin-s1/README.md) — S1 结果矩阵 + 最小必需段集
 - [spike/sass-s2/README.md](spike/sass-s2/README.md) — S2 字段布局 + 对 M-a 的判据
 - [spike/word3/README.md](spike/word3/README.md) — word3 固定值验证（M-a 不必先做调度）
+- [spike/sass-golden/README.md](spike/sass-golden/README.md) — golden 表怎么来的、比较口径
 - [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) ·
   [CHANGELOG.md](CHANGELOG.md)
 

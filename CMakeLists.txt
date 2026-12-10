@@ -29,7 +29,8 @@ add_library(ctxas_core STATIC
     src/ptx/source.cpp
     src/ptx/token.cpp
     src/check/extern_func.cpp
-    src/check/arch.cpp)
+    src/check/arch.cpp
+    src/sass/encode.cpp)
 target_include_directories(ctxas_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(ctxas_core PRIVATE CTXAS_VERSION_STRING="${PROJECT_VERSION}")
 target_link_libraries(ctxas_core PRIVATE ctxas_warnings)
