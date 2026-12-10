@@ -5,18 +5,25 @@
 //   ctxas check <file.ptx> [--arch=sm_XY]
 //   ctxas emit-text <spec.sass> -o <out.bin>     （SASS 文本 → .text 字节）
 //   ctxas lower <file.ptx> [-o <out.sass>]      （PTX → SASS 文本；M2 闭环的前端）
+//   ctxas patch-cubin <in.cubin> [...]          （改写容器里 .nv.info 的参数布局）
 //
 // 退出码约定（与 hacc 的诊断脚本口径一致）：
 //   0 = 通过；1 = 有诊断（PTX 有问题）；2 = 用法/IO 错误。
+#include <cstddef>
+#include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <optional>
+#include <span>
 #include <string>
+#include <string_view>
 #include <vector>
 
 #include "check/arch.hpp"
 #include "check/extern_func.hpp"
 #include "codegen/lower.hpp"
+#include "cubin/cubin_file.hpp"
 #include "ptx/source.hpp"
 #include "ptx/token.hpp"
 #include "sass/encode.hpp"
@@ -34,6 +41,7 @@ constexpr const char* kUsage =
     "  ctxas check <file.ptx> [--arch=sm_XY]\n"
     "  ctxas emit-text <spec.sass> -o <out.bin>\n"
     "  ctxas lower <file.ptx> [-o <out.sass>]\n"
+    "  ctxas patch-cubin <in.cubin> [-o <out.cubin>] [--param-size=N] [--kernel=NAME]\n"
     "\n"
     "退出码：0 通过 / 1 有诊断 / 2 用法或 IO 错误\n";
 
@@ -304,6 +312,163 @@ int cmd_lower(int argc, char** argv) {
     return run_lower(opts);
 }
 
+// ---------------------------------------------------------------- patch-cubin
+
+// 改写 cubin 容器里 `.nv.info.<kernel>` 的参数布局（只动 `EIATTR_PARAM_CBANK` 的 size）。
+//
+// 为什么是「改」而不是「造」：那个容器我们没法从零生成（`.nv.info` 的条目切分格式
+// 还没完全解开，见 `spike/nv-info/README.md`），但**改其中一个字段**是稳的 ——
+// `EIATTR_PARAM_CBANK`（attr `0x0a`）的 size 就是参数总大小，靠 empty(8) vs p3(16)
+// 两组 cubin 的 diff 交叉验证过。容器里参数区就按这个值布置，改错会直接 715。
+//
+// 不给 `--param-size` 时只**打印**现状（探针模式），不写文件。
+struct PatchCubinOptions {
+    std::string in_path;
+    std::string out_path;
+    std::string kernel;  // 空 = 自动找唯一一个 `.nv.info.<name>`
+    std::uint32_t param_size = 0;
+    bool has_param_size = false;
+};
+
+// 从 `--name=value` 里取值；前缀不匹配返回 nullopt。
+std::optional<std::string> option_value(const std::string& arg, std::string_view prefix) {
+    if (arg.rfind(prefix, 0) != 0) {
+        return std::nullopt;
+    }
+    return arg.substr(prefix.size());
+}
+
+// 必填项校验单独放：`-o` 只在真要写盘时才必需。
+bool validate_patch_opts(const PatchCubinOptions& out, std::string* error) {
+    if (out.in_path.empty()) {
+        *error = "缺少输入 cubin";
+        return false;
+    }
+    if (out.has_param_size && out.out_path.empty()) {
+        *error = "给了 --param-size 就必须给 -o（不原地改）";
+        return false;
+    }
+    return true;
+}
+
+bool parse_patch_cubin_args(int argc, char** argv, PatchCubinOptions& out, std::string* error) {
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "-o") {
+            if (i + 1 >= argc) {
+                *error = "-o 需要跟一个输出路径";
+                return false;
+            }
+            out.out_path = argv[++i];
+            continue;
+        }
+        if (auto value = option_value(arg, "--param-size=")) {
+            try {
+                out.param_size = static_cast<std::uint32_t>(std::stoul(*value));
+            } catch (const std::exception&) {
+                *error = "--param-size 不是合法数字：" + *value;
+                return false;
+            }
+            out.has_param_size = true;
+            continue;
+        }
+        if (auto value = option_value(arg, "--kernel=")) {
+            out.kernel = *value;
+            continue;
+        }
+        if (!arg.empty() && arg[0] == '-') {
+            *error = "未知选项 " + arg;
+            return false;
+        }
+        if (!out.in_path.empty()) {
+            *error = "只接受一个输入文件（多余的：" + arg + "）";
+            return false;
+        }
+        out.in_path = arg;
+    }
+    return validate_patch_opts(out, error);
+}
+
+// 找 `.nv.info.<kernel>`：给了 --kernel 就精确找，否则要求全文件只有一个。
+std::optional<ctxas::cubin::Section> locate_kernel_nv_info(
+    const std::vector<ctxas::cubin::Section>& all, const std::string& kernel, std::string* error) {
+    constexpr std::string_view kPrefix = ".nv.info.";
+    std::optional<ctxas::cubin::Section> found;
+    for (const auto& sec : all) {
+        if (sec.name.rfind(kPrefix, 0) != 0 || sec.name == ".nv.info") {
+            continue;
+        }
+        if (!kernel.empty() && sec.name.substr(kPrefix.size()) != kernel) {
+            continue;
+        }
+        if (found) {
+            *error = "有多个 kernel 元数据段，请用 --kernel= 指定（已见 " +
+                     std::string(found->name) + " 与 " + std::string(sec.name) + "）";
+            return std::nullopt;
+        }
+        found = sec;
+    }
+    if (!found) {
+        *error = kernel.empty() ? "没找到任何 .nv.info.<kernel> 段" : "没找到 .nv.info." + kernel;
+    }
+    return found;
+}
+
+int run_patch_cubin(const PatchCubinOptions& opts) {
+    std::string raw;
+    std::string error;
+    if (!read_file(opts.in_path, raw, &error)) {
+        std::fprintf(stderr, "ctxas: %s\n", error.c_str());
+        return 2;
+    }
+    // 用可变拷贝：patch 要就地改字节。
+    std::vector<std::uint8_t> bytes(raw.begin(), raw.end());
+
+    const auto sec = locate_kernel_nv_info(ctxas::cubin::sections(bytes), opts.kernel, &error);
+    if (!sec) {
+        std::fprintf(stderr, "ctxas: %s: %s\n", opts.in_path.c_str(), error.c_str());
+        return 1;
+    }
+    auto nv =
+        std::span<std::uint8_t>(bytes.data() + sec->offset, static_cast<std::size_t>(sec->size));
+    const auto before = ctxas::cubin::find_param_cbank(nv);
+    if (!before) {
+        std::fprintf(stderr, "ctxas: %s: %s 里没定位到 EIATTR_PARAM_CBANK\n", opts.in_path.c_str(),
+                     std::string(sec->name).c_str());
+        return 1;
+    }
+    std::printf("ctxas: %s: bank=%u offset=0x%x size=%u 字节\n", std::string(sec->name).c_str(),
+                before->bank, before->offset, before->size);
+
+    if (!opts.has_param_size) {
+        std::printf("ctxas: 探针模式（未给 --param-size），不写文件\n");
+        return 0;
+    }
+    if (!ctxas::cubin::patch_param_size(nv, opts.param_size)) {
+        std::fprintf(stderr, "ctxas: 改写失败（目标 %u 字节超出范围？）\n", opts.param_size);
+        return 1;
+    }
+    std::ofstream out(opts.out_path, std::ios::binary);
+    if (!out) {
+        std::fprintf(stderr, "ctxas: 无法写入 %s\n", opts.out_path.c_str());
+        return 2;
+    }
+    out.write(reinterpret_cast<const char*>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
+    std::printf("ctxas: size %u -> %u 字节，已写 %s\n", before->size, opts.param_size,
+                opts.out_path.c_str());
+    return 0;
+}
+
+int cmd_patch_cubin(int argc, char** argv) {
+    PatchCubinOptions opts;
+    std::string error;
+    if (!parse_patch_cubin_args(argc, argv, opts, &error)) {
+        return usage_error(error);
+    }
+    return run_patch_cubin(opts);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -327,6 +492,9 @@ int main(int argc, char** argv) {
     }
     if (command == "lower") {
         return cmd_lower(argc, argv);
+    }
+    if (command == "patch-cubin") {
+        return cmd_patch_cubin(argc, argv);
     }
     return usage_error("未知子命令 " + command);
 }

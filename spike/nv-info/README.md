@@ -49,9 +49,12 @@
 | `EIATTR_PARAM_CBANK` | `0x0a` | 8B：`bank` + `size<<16 \| offset` | 文档例 `0x4 0x1c0160`；我的 `bank=4, 0x0008:0x0160` |
 | `EIATTR_KPARAM_INFO` | `0x17` | 每参数 16 字节（含头） | 解释了「每多一个参数 +16 字节」 |
 | `EIATTR_MAXREG_COUNT` | `0x1b` | 4B，寄存器上限 | `-maxrregcount` diff 实测（`ff`→`18`=24） |
-| `EIATTR_CBANK_PARAM_SIZE` | `0x1c` | 4B，参数总大小 | **p3 变体 = `0x10` = 16 字节** ✓（u64+u32+u32） |
+| `EIATTR_CBANK_PARAM_SIZE`? | `0x1c` | 4B，值随 kernel 变（empty=16 / p3=112） | **存疑**：它不随「参数总大小 8→16」变，两次都对不上，故**不是**参数总大小 |
 
 未定：`0x66` / `0x37` / `0x5f` / `0x19`（文档没列，也没测出来）。
+
+**参数总大小只认 `0x0a` 的 size 字段**（低 16 位 = offset、高 16 位 = size，与文档 `0x1c0160` 同构）：
+empty(1 个 u64) = 8、p3(u64+u32+u32) = 16 —— 两次都精确吻合，这是唯一被两组样本同时钉住的值。
 
 **这条路径是通的**：文档给语义、`-maxrregcount` 之类的编译选项给「只差一项」的对比样本、
 diff 字节给位置。三样凑齐就能定位一个属性，不必先完全解开条目切分格式。

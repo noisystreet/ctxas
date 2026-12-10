@@ -157,7 +157,10 @@ LLVM 的 NVPTX 只做 **IR → PTX 输出**，不做 PTX 汇编、也不产 ELF 
 | # | Spike | 要回答 | 判据 |
 | --- | --- | --- | --- |
 | S1 | 最小 cubin 能否被驱动接受 | 手拼 ELF 装空 kernel，`cuModuleLoadData` 是否接受 | ✅ **已通过（2026-12-09）**：见 [`../spike/cubin-s1/README.md`](../spike/cubin-s1/README.md)。最小必需内容集 = `.text.<k>` / `.note.nv.{tkinfo,cuinfo}` / `.nv.rel.action` / `.nv.constant0.<k>` / `.symtab`（+ strtab/shstrtab）；`.nv.info*` / `.nv.callgraph` / `.debug_frame` 对空 kernel 可空但段表项要留 |
-| S2 | SASS 编码来源 | 差分法能否定位字段并枚举 opcode？ | ✅ **通过（2026-12-09）**：见 [`../spike/sass-s2/README.md`](../spike/sass-s2/README.md)。已定位 opcode（word0 bit 0..15）、目标寄存器（bit 16..23）、立即数（word1）、常量偏移 `<<6` 与 bit9 标记、LOP3 的 LUT（bit 72..79）、IADD3 取反（bit 63）。**关键发现：位运算三条 PTX 共用一个 LOP3 编码（只差 LUT），sub 复用 add 的编码（差取反位）** —— 枚举量大幅低于预估。调度位（word3）也已验证：填 `0x000fc000` 通用可用、填 `0` 会 hang（`spike/word3/`）—— **不必先做调度计算** |
+| S2 | SASS 编码来源 | 差分法能否定位字段并枚举 opcode？ | ✅ **通过（2026-12-09）**：见 [`../spike/sass-s2/README.md`](../spike/sass-s2/README.md)。已定位 opcode（word0 bit 0..15）、目标寄存器（bit 16..23）、立即数（word1）、常量偏移 `<<6` 与 bit9 标记、LOP3 的 LUT（bit 72..79）、IADD3 取反（bit 63）。**关键发现：位运算三条 PTX 共用一个 LOP3 编码（只差 LUT），sub 复用 add 的编码（差取反位）** —— 枚举量大幅低于预估。调度位（word3）也已验证：填 `0x000fc000` 通用可用、填 `0` 会 hang（`spike/word3/`）—— **不必先做调度计算**。
+  容器侧也已打通「定位-改写」：`ctxas patch-cubin` 能按 kernel 改 `.nv.info` 里的参数总大小
+  （`EIATTR_PARAM_CBANK`，attr `0x0a`，靠 empty(8) vs p3(16) 两组样本交叉验证），
+  见 [`../spike/nv-info/README.md`](../spike/nv-info/README.md) |
 | S3 | 性能差多少 | 同一 PTX 用 `ptxas -O0` vs `-O3`，量化朴素实现的落后倍数 | 落后 >10× → 明确只作教学/离线用途 |
 
 **S1 得出的三条硬约束（M-c 直接照此实现）**：
