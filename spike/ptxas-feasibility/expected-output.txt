@@ -6,9 +6,9 @@ cubin 大小: 3368 字节
 7] .nv.info 00000434
 8] .nv.info.k 00000458
 9] .nv.callgraph 000004cc
-.nv.rel.action LOPROC+0xb 
-.nv.constant0.k PROGBITS 
-.text.k PROGBITS 
+.nv.rel.action LOPROC+0xb
+.nv.constant0.k PROGBITS
+.text.k PROGBITS
 --- 开头 8 条 SASS
         /*0000*/                   MOV R1, c[0x0][0x28] ;
         /*0010*/                   S2R R6, SR_CTAID.X ;

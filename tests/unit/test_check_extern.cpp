@@ -28,8 +28,8 @@ int main() {
 .visible .entry k(
 )
 {
-	call.uni (retval0), 
-sqrtx, 
+	call.uni (retval0),
+sqrtx,
 (
 	3
 );
@@ -62,8 +62,8 @@ sqrtx,
 .visible .entry k(
 )
 {
-	call.uni (retval0), 
-sqrtx, 
+	call.uni (retval0),
+sqrtx,
 (
 	3
 );
@@ -102,8 +102,8 @@ sqrtx,
 .visible .entry k(
 )
 {
-	call.uni (retval0), 
-add2, 
+	call.uni (retval0),
+add2,
 (
 	1
 );

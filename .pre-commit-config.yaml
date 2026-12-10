@@ -2,8 +2,14 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v5.0.0
     hooks:
+      # tests/cases/ 里是**待测输入**：正例是 hacc 真实产物快照（要求逐字节相同，
+      # 见 tests/cases/README.md），负例是人工注入样本。通用「修剪空白 / 补末行换行」
+      # 会改写它们，把「快照」变成「快照+格式化」—— 实测就把 hacc_device_call.ptx 的
+      # md5 从 8ef4e68 改成了 1ab5f51。故对用例目录整体豁免这两个钩子。
       - id: trailing-whitespace
+        exclude: ^tests/cases/
       - id: end-of-file-fixer
+        exclude: ^tests/cases/
       - id: check-yaml
       - id: check-added-large-files
       - id: detect-private-key
