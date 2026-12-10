@@ -15,8 +15,13 @@ using sass::Op;
 //   * 64 位虚拟寄存器 → 一对 (R2,R3)、(R4,R5) …（地址必须连续，见 spike/e2e-simple 的 700 教训）
 //   * 32 位虚拟寄存器 → R6 起的单个寄存器
 //   * R0/R1 留给样板（R1 = stack pointer），UR4 = global descriptor
-constexpr int kPairBase = 2;    // 64 位从 R2 开始
-constexpr int kScalarBase = 6;  // 32 位从 R6 开始
+// 寄存器分配：**统一一个池**，从 R2 起按声明顺序发。R0/R1 留给样板
+// （R1 = stack pointer），UR4 = global descriptor。
+//
+// 早期版本是「64 位从 R2 起、32 位从 R6 起」两套独立映射 —— 那会撞车：
+// 声明 `%rd<4>` 就占 R2:R3 与 R4:R5，再来 `%rd<3>` 就占到 R6:R7，而 `%r<2>` 也从 R6 起。
+constexpr int kFirstReg = 2;
+constexpr int kMaxReg = 256;
 constexpr int kGlobalDescUr = 4;
 
 struct Param {
@@ -27,6 +32,7 @@ struct Param {
 
 struct RegInfo {
     int bits = 32;
+    int base = kFirstReg;  // 该声明里第 1 个实例的物理寄存器号
 };
 
 // ---------------------------------------------------------------- 定位
@@ -101,31 +107,60 @@ int bits_of_type(const std::string& type) {
     return 0;
 }
 
-// `%rd<2>` → `rd`；`%r1` → `r`。统一成「同一声明的前缀」。
-std::string reg_key(const std::string& name) {
-    std::string key = name.substr(1);
-    const std::size_t lt = key.find('<');
+// `%rd<2>` → (key="rd", count=2)；`%r1` → (key="r", count=1)。
+// count 决定要占几个名额 —— 分配器靠它算「下一个声明的起点」。
+struct RegDecl {
+    std::string key;
+    int count = 1;
+};
+
+bool parse_reg_decl(const std::string& name, RegDecl& out) {
+    if (name.size() < 2 || name[0] != '%') {
+        return false;
+    }
+    std::string body = name.substr(1);
+    const std::size_t lt = body.find('<');
     if (lt != std::string::npos) {
-        return key.substr(0, lt);
+        const std::size_t gt = body.find('>');
+        if (gt == std::string::npos) {
+            return false;
+        }
+        out.count = std::atoi(body.substr(lt + 1, gt - lt - 1).c_str());
+        out.key = body.substr(0, lt);
+    } else {
+        std::size_t pos = body.size();
+        while (pos > 0 && body[pos - 1] >= '0' && body[pos - 1] <= '9') {
+            --pos;
+        }
+        out.count = 1;
+        out.key = body.substr(0, pos);
     }
-    while (!key.empty() && key.back() >= '0' && key.back() <= '9') {
-        key.pop_back();
-    }
-    return key;
+    return !out.key.empty() && out.count > 0;
 }
 
-void record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
-                     std::map<std::string, RegInfo>& regs) {
+// 按声明顺序从统一池里发寄存器；`next` 是下一次可用号。
+// 返回 false 表示寄存器用超了（必须报错，不能静默回绕）。
+bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
+                     std::map<std::string, RegInfo>& regs, int& next) {
     // tokens[i] == ".reg"，tokens[i+1] == ".b64" 之类，tokens[i+2] == "%rd<2>"
     if (i + 2 >= tokens.size()) {
-        return;
+        return true;
     }
     const int bits = bits_of_type(tokens[i + 1].text);
-    const std::string& name = tokens[i + 2].text;
-    if (bits == 0 || name.size() < 2 || name[0] != '%') {
-        return;
+    RegDecl decl;
+    if (bits == 0 || !parse_reg_decl(tokens[i + 2].text, decl)) {
+        return true;
     }
-    regs[reg_key(name)] = RegInfo{bits};
+    if (regs.count(decl.key) != 0) {
+        return true;  // 同一声明写两次，以第一次为准
+    }
+    const int width = (bits == 64) ? 2 : 1;
+    if (next + width * decl.count > kMaxReg) {
+        return false;
+    }
+    regs[decl.key] = RegInfo{bits, next};
+    next += width * decl.count;
+    return true;
 }
 
 std::vector<Param> collect_params(const std::vector<Token>& tokens, std::size_t begin,
@@ -230,9 +265,9 @@ int Emitter::reg_of(const std::string& tok, std::string& why) const {
         return -1;
     }
     if (it->second.bits == 64) {
-        return kPairBase + (index - 1) * 2;
+        return it->second.base + (index - 1) * 2;
     }
-    return kScalarBase + (index - 1);
+    return it->second.base + (index - 1);
 }
 
 // `ld.param.u64 %rd1, [k_param_0]` → 两条 MOV（低/高 32 位）。
@@ -530,9 +565,12 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
     }
 
     std::map<std::string, RegInfo> regs;
+    int next_reg = kFirstReg;
     for (std::size_t i = loc.body; i < loc.body_end; ++i) {
-        if (tokens[i].text == ".reg") {
-            record_reg_decl(tokens, i, regs);
+        if (tokens[i].text == ".reg" && !record_reg_decl(tokens, i, regs, next_reg)) {
+            result.error =
+                "第 " + std::to_string(tokens[i].line) + " 行：寄存器不够用（超过 256 个）";
+            return result;
         }
     }
 

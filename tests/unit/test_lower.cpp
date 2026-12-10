@@ -141,6 +141,37 @@ int main() {
         }
     }
 
+    // --- 2c) 寄存器分配：64 位与 32 位共用同一个池，不许撞车 ---
+    //
+    // 早期是两套独立映射（64 位从 R2、32 位从 R6），`%rd<4>` 一多就会占到 R6:R7
+    // 而 `%r` 也从 R6 起 —— 撞车且**不报错**。这里把「不相交」钉死。
+    {
+        const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.visible .entry k(.param .u64 p0, .param .u32 p1, .param .u32 p2)
+{
+    .reg .b64 %rd<4>;
+    .reg .b32 %r<4>;
+    ld.param.u64 %rd1, [p0];
+    ld.param.u32 %r1, [p1];
+    ld.param.u32 %r2, [p2];
+    add.u32 %r3, %r1, %r2;
+    st.global.u32 [%rd1], %r3;
+    ret;
+}
+)PTX";
+        const std::vector<std::string> got = lower_to_text(ptx);
+        // `%rd<4>` 声明 4 个 64 位（R2:R3, R4:R5, R6:R7, R8:R9），所以 `%r` 必须从 R10 起。
+        bool saw_r10 = false;
+        for (const std::string& line : got) {
+            if (line.find("R10,") != std::string::npos) {
+                saw_r10 = true;
+            }
+        }
+        CHECK(saw_r10);  // 若还从 R6 起，这里会红
+    }
+
     // --- 3) 不支持的语句必须报错，且带行号（静默产出坏代码是最坏的结果）---
     {
         const std::string ptx = R"PTX(
