@@ -18,16 +18,51 @@
 
 **价值最高**：没有它，任何带 `if` / `for` 的 kernel 都编译不了。现有的 5 个用例全是直线代码。
 
-**难点不在编码，在结构**：
-- `lower` 现在是单遍、边解析边出 SASS 文本。分支需要一个**两遍**结构：先收齐标签 → 再解析。
-- `BRA` 的 SASS 编码还没测过：opcode 未知、目标偏移的编码方式未知（相对/绝对、以指令为单位还是字节）。
+### 状态：编码已完成，剩下的是结构改造
 
-**前置 spike**（可以很快做）：
-```bash
-# 造一个带 if 的 .cu，ptxas 出 cubin，nvdisasm 看 BRA 的 SASS 文本
-# 然后差分：改分支距离，看哪几个 bit 变
+`spike/mb-branch/` 把编码全测出来了，并且已经落进 `src/sass/`：
+
 ```
-结论写进本节，再动手。
+Op::Bra = 0x0947            Insn 加 pred(0..7) + pred_not
+word0 = base | (pred<<12) | (pred_not ? 0x8000 : 0)
+word1 = 目标 - 自身 - 16     （有符号字节偏移）
+word2 = 0x03800000           （与 EXIT 同值）
+```
+
+单测覆盖 5 种谓词 + 负偏移，`make check` 全绿。
+
+**但 `lower` 还不会产出 BRA** —— 这是剩下的一半，且要动三个文件。
+
+### 设计：偏移的「谁算」定在 `emit-text` 侧
+
+最直接的想法是 `lower` 自己算偏移。但那样要改 `Emitter` 的产出方式
+（现在是边解析边往 `std::string` 里追加文本，没有「先出全部指令、再回填」的阶段）。
+
+**换个切法**：让 `lower` 只输出**标签名**，偏移留给 `emit-text` 算 ——
+
+```
+lower 输出:       .L_x_0:
+                  BRA .L_x_0
+emit-text 解析:   第一遍收标签 -> 指令索引
+                  第二遍遇到 BRA .L_x_N 时算 (label_idx - cur_idx) * 16 - 16
+```
+
+这样两处改动都小：
+
+| 文件 | 改动 |
+| --- | --- |
+| `src/codegen/lower.cpp` | 识别 `L1:` 行（输出 `.L_x_N:`）；`bra L1` → `BRA .L_x_N` |
+| `src/sass/parse.hpp` | `ParseResult` 加 `std::string branch_target` |
+| `src/sass/parse.cpp` | `parse_insn` 认 `BRA <非数字>`；`parse_text` 改两遍 |
+
+**为什么偏移放 `emit-text` 而不是 `lower`**：
+- `lower` 输出的是**文本**，文本里出现的指令条数不一定等于 PTX 语句数
+  （一条 PTX 可能展开成多条 SASS，比如 `shl` → `SHF.L`），所以 `lower` 侧算偏移
+  也得先攒完所有指令 —— 那才是真正的两遍改造，改动更大；
+- `emit-text` 的输入**就是**指令序列，一行一条，索引天然可得，两遍几乎是白送。
+
+**风险**：`parse_text` 的 CCN 会涨（两遍 + 标签查表），需要拆成
+`collect_labels()` + `resolve_branches()` 两个函数。
 
 ### ② `setp`（谓词设置）
 
