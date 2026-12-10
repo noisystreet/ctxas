@@ -322,6 +322,23 @@ class Emitter {
     }
     void next_stmt() { ++stmt_pos_; }
 
+    // 记下标签落在第几条指令上。偏移要等全部指令发完才能算，
+    // 因为一条 PTX 可能展开成多条 SASS。
+    void note_label(const std::string& name) { labels_[name] = insns.size(); }
+
+    bool resolve_branches(std::string& why) {
+        for (const auto& [idx, target] : pending_) {
+            const auto it = labels_.find(target);
+            if (it == labels_.end()) {
+                why = "未知标签：" + target;
+                return false;
+            }
+            const auto delta = static_cast<long long>(it->second) - static_cast<long long>(idx);
+            insns[idx].imm = static_cast<std::uint32_t>(delta * 16 - 16);
+        }
+        return true;
+    }
+
     // 返回 false 表示这条语句不支持，`why` 给出原因。
     bool emit_stmt(const std::vector<Token>& tokens, std::size_t begin, std::size_t end,
                    std::string& why);
@@ -337,6 +354,11 @@ class Emitter {
                         std::string& why);
     bool emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                     std::string& why);
+    bool emit_bra(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                  std::string& why);
+
+    std::map<std::string, std::size_t> labels_;
+    std::vector<std::pair<std::size_t, std::string>> pending_;
     int reg_of(const std::string& tok, std::string& why) const;
     void record_live_range(const std::string& rk, const std::string& key, int index,
                            int bits) const;
@@ -579,6 +601,21 @@ bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::si
     return true;
 }
 
+// `bra L1;` / `bra.uni L1;` —— 目标先记名字，偏移由 resolve_branches 统一回填。
+bool Emitter::emit_bra(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why) {
+    if (end - begin != 2) {
+        why = "bra 只支持单目标（带谓词的 @P bra 还没接）";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::Bra;
+    insn.pred = 7;  // 7 = 无条件
+    insns.push_back(insn);
+    pending_.emplace_back(insns.size() - 1, t[begin + 1].text);
+    return true;
+}
+
 bool Emitter::emit_stmt(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why) {
     if (begin >= end) {
@@ -602,6 +639,9 @@ bool Emitter::emit_stmt(const std::vector<Token>& t, std::size_t begin, std::siz
     }
     if (is_arith(head)) {
         return emit_arith(t, begin, end, why);
+    }
+    if (head == "bra" || head.rfind("bra.", 0) == 0) {
+        return emit_bra(t, begin, end, why);
     }
     why = "不支持的语句：" + head;
     return false;
@@ -651,6 +691,16 @@ bool translate_body(const std::vector<Token>& tokens, std::size_t begin, std::si
     for (std::size_t i = begin; i < end; ++i) {
         if (tokens[i].text != ";") {
             continue;
+        }
+        // 剥开头的标签。tokenizer 把 `L1:` 整个切成一个 token（不单切冒号），
+        // 所以按「以 `:` 结尾」认，不受 `L1: mov ...;` 是否分行影响。
+        while (stmt_begin < i) {
+            const std::string& head = tokens[stmt_begin].text;
+            if (head.size() < 2 || head.back() != ':') {
+                break;
+            }
+            emitter.note_label(head.substr(0, head.size() - 1));
+            ++stmt_begin;
         }
         if (!is_decl(tokens, stmt_begin, i)) {
             emitter.next_stmt();
@@ -719,6 +769,9 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
     emitter.use_ranges(&ranges);
     emit_prologue(emitter.insns, needs_global_desc(tokens, loc));
     if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, emitter, result.error)) {
+        return result;
+    }
+    if (!emitter.resolve_branches(result.error)) {
         return result;
     }
 

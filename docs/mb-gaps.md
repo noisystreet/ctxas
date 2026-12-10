@@ -34,7 +34,12 @@ word2 = 0x03800000           （与 EXIT 同值）
 **`emit-text` 侧已经做完**（`parse.hpp` / `parse.cpp`）：认标签、认 `BRA <标签>`、
 认谓词前缀 `@P0` / `@!P0`，`parse_text` 改两遍算偏移。单测覆盖前向 / 后向 / 谓词三种。
 
-**还剩 `lower.cpp`**：让它输出 `.L_x_N:` 和 `BRA .L_x_N`。
+**`lower.cpp` 也接上了**：认 `L1:`（tokenizer 把冒号一起切成一个 token）、
+`bra` / `bra.uni` → `Op::Bra`，偏移由 `resolve_branches()` 在全部指令发完后统一回填。
+`to_string(Bra)` 输出 `BRA <有符号偏移>`。
+
+现在 ① 已经能跑通「PTX 带标签 → SASS 带 BRA」，单测 + 反向验证据过。
+**还差**：`setp` + `@P BRA`（②），没有它 `bra` 只能无条件跳，写不出真正的 `if`。
 
 ### 设计：偏移的「谁算」定在 `emit-text` 侧
 

@@ -2,6 +2,7 @@
 //
 // 断言的是**渲染后的文本序列**（不是字节）：这一层的职责是「选哪条指令、用哪个寄存器」，
 // 字节对不对由 `test_sass_encode` 的 golden 管。两层分开测，坏了能立刻分清是哪层。
+#include <cstdio>
 #include <string>
 #include <vector>
 
@@ -42,6 +43,29 @@ const char* kStore42 = R"PTX(
 
     ld.param.u64 %rd1, [k_param_0];
     mov.u32 %r1, 42;
+    st.global.u32 [%rd1], %r1;
+    ret;
+}
+)PTX";
+
+// 带一个回边循环的最小 kernel：验证标签与 bra 能落到指令序列里。
+const char* kLoop = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0
+)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<2>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, 0;
+L1:
+    add.u32 %r1, %r1, 1;
+    bra.uni L1;
     st.global.u32 [%rd1], %r1;
     ret;
 }
@@ -209,6 +233,24 @@ int main() {
         const std::vector<std::string> got = lower_to_text(ptx);
         CHECK(!got.empty());
         CHECK(got[0].find("<ERROR>") == 0);
+    }
+
+    // --- 循环：`L1:` 标签 + `bra.uni L1` ---
+    // add 展开成 1 条 IADD3，bra 紧跟其后：偏移 = (5 - 6) * 16 - 16 = -32。
+    {
+        const std::vector<std::string> got = lower_to_text(kLoop);
+        bool found = false;
+        for (const std::string& line : got) {
+            if (line == "BRA -32") {
+                found = true;
+            }
+        }
+        CHECK(found);
+        if (!found) {
+            for (const std::string& line : got) {
+                std::printf("  got: %s\n", line.c_str());
+            }
+        }
     }
 
     return ctxas::test::summary("lower");

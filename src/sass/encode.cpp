@@ -7,6 +7,8 @@
 //                     LDG: 0x04(bit0..7)     | 偏移<<8
 //   word2: 各 op 自己的修饰域（LOP3 的 LUT 在 bit 72..79 即 word2 的 byte1）
 //   word3: 控制字（统一填 kControlWord，不做调度）
+#include <cstdint>
+
 #include "sass/encode.hpp"
 
 #include <cstdio>
@@ -309,7 +311,26 @@ const char* to_string(EncodeError error) {
     return "unknown";
 }
 
+// BRA 的目标是字节偏移（负数表示往回跳）。渲染成 `BRA -32` / `@!P0 BRA -32`，
+// emit-text 的 parse_text 认得数字形式，标签形式由它自己两遍回填。
+std::string format_bra(const Insn& insn) {
+    std::string out;
+    if (insn.pred != 7) {
+        out += "@";
+        if (insn.pred_not) {
+            out += "!";
+        }
+        out += "P" + std::to_string(static_cast<int>(insn.pred)) + " ";
+    }
+    out += "BRA ";
+    out += std::to_string(static_cast<std::int32_t>(insn.imm));
+    return out;
+}
+
 std::string to_string(const Insn& insn) {
+    if (insn.op == Op::Bra) {
+        return format_bra(insn);
+    }
     if (is_mem(insn.op)) {
         return format_mem_insn(insn);
     }
