@@ -123,3 +123,43 @@
 
 **教训**："结构对了就能跑" 这个直觉在 cubin 上不成立。driver 对布局有未文档化的约束，
 必须用「只改一个维度」的实验去逼近，不能靠字段推断。
+
+---
+
+## 第三轮：找到缺失的一环 —— **program header 表**
+
+用 writer 重建的 cubin 与原文件 `cmp` 后**只剩 7 个字节不同**：
+
+```
+偏移  原值  重建
+0x22   0x13  0      ← e_phoff 的第 3 字节
+0x36   0x38  0      ← e_phentsize = 56
+0x38   0x03  0      ← e_phnum = 3
+...（另有 4 处，都在 program header 里）
+```
+
+**原文件有 3 个 program header**（`PT_LOAD` 一类），`e_phoff` 指向段表之后的 168 字节 ——
+正好是 `3 × 56 = 168`。我之前一直把它当成"尾部垃圾"，其实那是 **program header table**。
+
+这也解释了第二轮的两个实验：
+
+- 整体后移 64 字节仍能跑：段偏移变了，但 **program header 描述的内容没被破坏**（它只描述
+  哪段映射到哪，偏移是相对的）。
+- 后移 256 字节就 `CUresult=500`：program header 里的 `p_offset` 对不上了。
+
+### 结论
+
+`writer` 缺的不是"某个神秘字节"，而是**整个 program header 表**。要补的是：
+
+1. `Header` 加 `e_phoff` / `e_phentsize` / `e_phnum`；
+2. 按段生成 `PT_LOAD`（至少覆盖 `.text` 与 `.nv.constant0`，flags 要含 `R|X`）；
+3. 表放在段表**之后**（`0xB00` 那个位置）。
+
+### 这轮没做完的部分
+
+手工把 `e_phoff`/`e_phentsize`/`e_phnum` 与末尾 168 字节抄回重建文件**仍然崩** ——
+说明那 168 字节里的 `p_offset` 必须与新布局**自洽**，不能照抄。所以下一步是「自己算 phdr」，
+而不是「抄 phdr」。
+
+**教训（第二次同类）**：`cmp` 只剩 7 字节差异时，不要假设「差异小 = 差异无关紧要」。
+ELF 头的 `e_phnum` 一个字段就能让整个文件从「能跑」变成「driver 崩」。
