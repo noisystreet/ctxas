@@ -21,6 +21,12 @@ namespace {
 constexpr std::uint32_t kConstShift = 6;
 constexpr std::uint32_t kConstOffsetMax = 1u << 26;  // 26 位可表示
 constexpr std::uint32_t kNegateBit = 0x80000000u;    // word1 的 bit31（整条指令的 bit 63）
+// opcode 的 bit 11：置位表示 word1 是**常量 bank / 立即数**。
+// 寄存器源的形态是把它**清掉**：常量 `SHF.L.U32 Rd, Ra, c[...], RZ` 是 0x7a19（bit11=1），
+// 而 `SHF.L.U32 R5, R0, R5, RZ` 是 0x7219（bit11=0）。
+// 注意方向：一开始我按「置位=寄存器」写，编出来的字节解码后仍是常量形态 —— 因为没先
+// 确认基线（常量形态）那一位本来就是 1。
+constexpr std::uint32_t kConstOrImmSrc2Bit = 0x0800;
 
 // 访存偏移占 word1 的 bit 8..31，共 24 位，**存原值不 <<6**（实测 0x10 → 0x10）。
 constexpr std::uint32_t kMemOffsetShift = 8;
@@ -34,13 +40,22 @@ bool valid_reg(int reg) {
     return reg >= 0 && reg <= 255;
 }
 
-// 参数校验。拆出来是为了让 `encode` 本体只做「拼字」，CCN 压在门槛内。
-EncodeError validate(const Insn& insn) {
+EncodeError validate_regs(const Insn& insn) {
     if (has_no_operands(insn.op)) {
         return EncodeError::None;
     }
     if (!valid_reg(insn.dst) || !valid_reg(insn.src_tail) || !valid_reg(insn.addr_reg)) {
         return EncodeError::BadRegister;
+    }
+    if (insn.src2_reg >= 0 && !valid_reg(insn.src2_reg)) {
+        return EncodeError::BadRegister;
+    }
+    return EncodeError::None;
+}
+
+EncodeError validate_operand(const Insn& insn) {
+    if (has_no_operands(insn.op)) {
+        return EncodeError::None;
     }
     if (is_mem(insn.op)) {
         return insn.imm < kMemOffsetMax ? EncodeError::None : EncodeError::BadMemOffset;
@@ -53,6 +68,15 @@ EncodeError validate(const Insn& insn) {
         return EncodeError::BadConstOffset;
     }
     return EncodeError::None;
+}
+
+// 参数校验。拆出来是为了让 `encode` 本体只做「拼字」，CCN 压在门槛内。
+EncodeError validate(const Insn& insn) {
+    const EncodeError reg_error = validate_regs(insn);
+    if (reg_error != EncodeError::None) {
+        return reg_error;
+    }
+    return validate_operand(insn);
 }
 
 std::uint32_t word0_for(const Insn& insn) {
@@ -69,7 +93,11 @@ std::uint32_t word0_for(const Insn& insn) {
         const std::uint32_t mid = insn.op == Op::LdgE ? static_cast<std::uint32_t>(insn.dst) : 0u;
         return opcode | (mid << 16) | (static_cast<std::uint32_t>(insn.addr_reg) << 24);
     }
-    return opcode | (static_cast<std::uint32_t>(insn.dst) << 16) |
+    std::uint32_t w0 = opcode;
+    if (insn.src2_reg >= 0) {
+        w0 &= ~kConstOrImmSrc2Bit;  // 寄存器源：清掉「常量/立即数」标志
+    }
+    return w0 | (static_cast<std::uint32_t>(insn.dst) << 16) |
            (static_cast<std::uint32_t>(insn.src_tail) << 24);
 }
 
@@ -81,6 +109,9 @@ std::uint32_t word1_for(const Insn& insn) {
         const std::uint32_t low =
             insn.op == Op::StgE ? static_cast<std::uint32_t>(insn.dst) : kLdgWord1Low;
         return low | (insn.imm << kMemOffsetShift);
+    }
+    if (insn.src2_reg >= 0) {
+        return static_cast<std::uint32_t>(insn.src2_reg);
     }
     std::uint32_t word = insn.imm_is_const ? (insn.imm << kConstShift) : insn.imm;
     // `sub` 不换 opcode，而是把第三源取反（实测 bit 63）。
@@ -140,6 +171,9 @@ std::string reg_name(int reg) {
 }
 
 std::string src_of(const Insn& insn) {
+    if (insn.src2_reg >= 0) {
+        return reg_name(insn.src2_reg);
+    }
     char buf[32];
     if (insn.imm_is_const) {
         std::snprintf(buf, sizeof(buf), "c[0x0][0x%x]", insn.imm);

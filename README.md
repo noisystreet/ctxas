@@ -90,7 +90,8 @@ ctxas/
 │   ├── word3/                      word3 调度字：固定值是否可用（结论：可用）
 │   ├── sass-golden/                ptxas 实测字节 → tests/golden/sass/（单测不调 nvcc）
 │   ├── sass-mem/                   LDG/STG 字段定位（STG 与 LDG 的字段位置不同）
-│   └── e2e-simple/                 我们编的 .text 塞进真实容器、跑驱动（数值正确）
+│   ├── e2e-simple/                 我们编的 .text 塞进真实容器、跑驱动（数值正确）
+│   └── sass-regop/                 寄存器源编码 + round-trip 验证（编→nvdisasm 解）
 └── .github/workflows/ci.yml        CI（本仓不依赖 GPU/toolkit，故可跑全套）
 ```
 
@@ -126,7 +127,8 @@ ctxas/
 - [spike/word3/README.md](spike/word3/README.md) — word3 固定值验证（M-a 不必先做调度）
 - [spike/sass-golden/README.md](spike/sass-golden/README.md) — golden 表怎么来的、比较口径
 - [spike/sass-mem/README.md](spike/sass-mem/README.md) — 访存字段（含 STG/LDG 的非对称性）
-- [spike/e2e-simple/README.md](spike/e2e-simple/README.md) — 自产 .text 的 e2e（含两条 700 陷阱）
+- [spike/e2e-simple/README.md](spike/e2e-simple/README.md) — 自产 .text 的 e2e（含 700 陷阱与一次错误归因的更正）
+- [spike/sass-regop/README.md](spike/sass-regop/README.md) — 寄存器源编码 + round-trip 验证手段
 - [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) ·
   [CHANGELOG.md](CHANGELOG.md)
 

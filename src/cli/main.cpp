@@ -109,6 +109,7 @@ int run_check(const CheckOptions& opts) {
 struct EmitOptions {
     std::string spec_path;
     std::string out_path;
+    bool verbose = false;  // 每条都打一行，核对 spec 时用
 };
 
 bool parse_emit_args(int argc, char** argv, EmitOptions& out, std::string* error) {
@@ -120,6 +121,10 @@ bool parse_emit_args(int argc, char** argv, EmitOptions& out, std::string* error
                 return false;
             }
             out.out_path = argv[++i];
+            continue;
+        }
+        if (arg == "-v") {
+            out.verbose = true;
             continue;
         }
         if (!arg.empty() && arg[0] == '-') {
@@ -179,6 +184,12 @@ int run_emit_text(const EmitOptions& opts) {
             return 1;
         }
         bytes.insert(bytes.end(), encoded.bytes.begin(), encoded.bytes.end());
+        if (opts.verbose) {
+            std::fprintf(stderr, "  [%02zu] %-40s w0=0x%02x%02x%02x%02x w1=0x%02x%02x%02x%02x\n", i,
+                         ctxas::sass::to_string(insns[i]).c_str(), encoded.bytes[3],
+                         encoded.bytes[2], encoded.bytes[1], encoded.bytes[0], encoded.bytes[7],
+                         encoded.bytes[6], encoded.bytes[5], encoded.bytes[4]);
+        }
     }
 
     std::ofstream out(opts.out_path, std::ios::binary);

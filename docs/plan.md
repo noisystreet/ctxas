@@ -178,9 +178,13 @@ LLVM 的 NVPTX 只做 **IR → PTX 输出**，不做 PTX 汇编、也不产 ELF 
   word1、`LDG` 的在 word0，且内存偏移**不 <<6**）。
   **e2e 已通（2026-12-09）**：`ctxas emit-text` 产的 `.text` 塞进真实 cubin 容器，驱动
   load+launch+sync 成功、`out[0] == 42`（[`../spike/e2e-simple/`](../spike/e2e-simple/README.md)）。
-  期间发现两条「只给 700 不报错」的硬约束：访存必须自带 `ULDC.64 UR4, c[0x0][0x118]`
-  （global descriptor），且 `[R2.64]` 的地址高 32 位要显式装进 R3。
-  **剩下：指令选择器（PTX→Insn）、M-b 寄存器分配**）。规模已量化（hacc 52 个 PTX 产物统计）：约 **20～25 条 opcode**
+  期间发现一条「只给 700 不报错」的硬约束：`[R2.64]` 的地址高 32 位必须显式装进 R3
+  （只装低半 → 野地址）。`ULDC.64 UR4` 经单变量隔离后确认**本例非必需**（去掉仍跑出 42），
+  保守保留但不算结论。
+  **剩下：M-b 寄存器分配、控制流（ISETP/BRA）**）。
+  寄存器源（reg-reg）编码也已落地（[`../spike/sass-regop/`](../spike/sass-regop/README.md)）：
+  opcode bit11 清掉 = word1 放寄存器号；`IADD3/LOP3/SHF` 的 reg-reg 形态经 round-trip 验证。
+  规模已量化（hacc 52 个 PTX 产物统计）：约 **20～25 条 opcode**
   覆盖绝大多数用例 —— `ld/st/add/mov/mul/mad/fma/cvta/setp/selp/bra/shr/shl/and/or/xor/not/cvt/
   atom/bar/shfl/sub/ret`，外加 `wmma`(19 次) 与 `cp.async`(5 次) 这类**多指令序列**（后放）。
 - **M-b 寄存器分配**（先线性扫描，不做 bank 优化；`__launch_bounds__` 显式给上限时才能对照）。

@@ -136,6 +136,35 @@ int main() {
         CHECK(error.find("第 2 行") != std::string::npos);
     }
 
+    // --- 2b) 寄存器源（reg-reg 形态）---
+    //
+    // 这两条的字节来自两条独立证据：
+    //   * `SHF.L.U32 R5, R0, R5, RZ`：与 ptxas 实测字节完全一致（spike/sass-regop）；
+    //   * `IADD3 R5, R0, R6, RZ`：拿不到 ptxas 样本（编译器对 a+b 一律用 IMAD.IADD），
+    //     改用 round-trip 验证 —— 我们的字节喂给 nvdisasm 解出来就是这条指令
+    //     （spike/sass-regop/verify.py）。
+    {
+        const auto shf = ctxas::sass::parse_insn("SHF.L.U32 R5, R0, R5, RZ");
+        CHECK(shf.ok);
+        const auto bytes = ctxas::sass::encode(shf.insn).bytes;
+        // word0 = 0x00057219：注意 bit 11 是**清掉**的（常量形态是 0x7a19）
+        CHECK_EQ(static_cast<long long>(bytes[0]), 0x19);
+        CHECK_EQ(static_cast<long long>(bytes[1]), 0x72);
+        CHECK_EQ(static_cast<long long>(bytes[2]), 0x05);  // dst = R5
+        CHECK_EQ(static_cast<long long>(bytes[3]), 0x00);  // 第一源 = R0
+        CHECK_EQ(static_cast<long long>(bytes[4]), 0x05);  // 第二源 = R5（word1）
+
+        const auto iadd = ctxas::sass::parse_insn("IADD3 R5, R0, R6, RZ");
+        CHECK(iadd.ok);
+        const auto iadd_bytes = ctxas::sass::encode(iadd.insn).bytes;
+        CHECK_EQ(static_cast<long long>(iadd_bytes[0]), 0x10);
+        CHECK_EQ(static_cast<long long>(iadd_bytes[1]), 0x72);  // 0x7210（bit11 清）
+        CHECK_EQ(static_cast<long long>(iadd_bytes[4]), 0x06);  // 第二源 = R6
+        // 渲染要能还原出原文本（语义档）
+        CHECK(ctxas::sass::to_string(iadd.insn) == "IADD3 R5, R0, R6, RZ");
+        CHECK(ctxas::sass::to_string(shf.insn) == "SHF.L.U32 R5, R0, R5, RZ");
+    }
+
     // --- 3) 编码器的边界：非法输入必须报错，而不是编出垃圾字节 ---
     {
         Insn insn;

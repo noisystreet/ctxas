@@ -69,6 +69,11 @@ struct Insn {
     //   访存                     → 内存偏移（字节，原值，不 <<6）
     std::uint32_t imm = 0;
     bool imm_is_const = false;
+    // 第二源是**寄存器**时的寄存器号（>= 0 生效）；与 imm 互斥。
+    // 编码上由 opcode 的 bit 11 标记（`SHF.L.U32` 0x7a19 → 0x7219），
+    // 此时 word1 直接放寄存器号而不是偏移/立即数。
+    // 依据：spike/sass-regop/ 里 `SHF.L.U32 R5, R0, R5, RZ` = w0=0x00057219 w1=0x5。
+    int src2_reg = -1;
     std::uint8_t lut = 0;            // 仅 Lop3：三输入真值表（AND=0xc0 / OR=0xfc / XOR=0x3c）
     bool negate = false;             // 仅 Iadd3：第三源取反（= 减法，不单独占 opcode）
     MemWidth width = MemWidth::U32;  // 仅访存

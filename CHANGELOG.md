@@ -56,6 +56,14 @@
   （`ULDC.64 UR4` 原先也被当成必需，**单变量隔离后证伪**：去掉仍跑出 42；保留但不算结论。）
 - 反向验证：`STG` 偏移改 `+0x4` → 数值错（实得 0）；`kControlWord = 0` → 挂住（rc=124）；回滚复绿。
 
+- **寄存器源（reg-reg）编码**（2026-12-09）：`src/sass/` 支持第二源为寄存器。
+  规则：opcode 的 **bit 11 置位 = word1 是常量/立即数**，清掉即寄存器号（`0x7a19` vs `0x7219`）。
+  探针 `spike/sass-regop/`。
+- **新增 round-trip 验证**（`spike/sass-regop/verify.py`）：把 ctxas 编出的字节塞进容器、
+  交 `nvdisasm` 解码、比对预期文本。用于**拿不到 ptxas 样本**的形态 —— 例如 reg-reg `IADD3`，
+  编译器对 `a+b` 一律用 `IMAD.IADD`，没有可比字节。`SHF.L`/`IADD3`/`LOP3` 三条已验证通过。
+- `ctxas emit-text` 加 `-v`：逐条打印解析结果与 w0/w1，核对 spec 用。
+
 ### Notes
 
 - **反向验证**（AGENTS 纪律 ②）：R1 拿掉「跳过紧邻 `.func`」→ 单元与 CLI 双红；
