@@ -35,6 +35,16 @@ CASES = {
 # 0x01 → 1 字节…但实测里常见 0x02/0x03/0x04，先按「0x03 = 4 字节」验证。
 FORMAT_SIZES = {0x01: 1, 0x02: 2, 0x03: 4, 0x04: 8}
 
+# 已交叉验证的属性编号（见 README）。语义来自本地文档
+# /home/gzz/deepbooks/deep_dive_into_cuda/source/chapter_01_compilation/03_fatbinary.rst，
+# 字节位置靠 `-maxrregcount` 之类的「只差一项」样本 diff 出来。
+ATTR_NAMES = {
+    0x0A: "EIATTR_PARAM_CBANK",
+    0x17: "EIATTR_KPARAM_INFO",
+    0x1B: "EIATTR_MAXREG_COUNT",
+    0x1C: "EIATTR_CBANK_PARAM_SIZE",
+}
+
 
 def find_sections(cubin: Path) -> dict[str, bytes]:
     data = cubin.read_bytes()
@@ -102,7 +112,8 @@ def main() -> int:
                 print(f"  {sec_name}: {len(blob)} 字节")
                 for fmt, attr, data in parse_entries(blob):
                     hexdata = " ".join(f"{b:02x}" for b in data)
-                    print(f"    fmt=0x{fmt:02x} attr=0x{attr:04x} data=[{hexdata}]")
+                    name = ATTR_NAMES.get(attr, "?")
+                    print(f"    fmt=0x{fmt:02x} attr=0x{attr:04x} {name:24s} data=[{hexdata}]")
     return 0
 
 
