@@ -270,6 +270,90 @@ bool parse_pred(const std::string& tok, std::uint8_t& pred, bool& pred_not) {
     return at + 2 == tok.size();
 }
 
+// `LT` / `GE` … -> CmpCode。八个值都能认（含 F/T，它们编码上存在但 ptxas 不用）。
+bool rel_to_cmp(const std::string& rel, CmpCode& out) {
+    static const std::pair<const char*, CmpCode> kMap[] = {
+        {"F", CmpCode::F},   {"LT", CmpCode::LT}, {"EQ", CmpCode::EQ}, {"LE", CmpCode::LE},
+        {"GT", CmpCode::GT}, {"NE", CmpCode::NE}, {"GE", CmpCode::GE}, {"T", CmpCode::T},
+    };
+    for (const auto& [name, code] : kMap) {
+        if (rel == name) {
+            out = code;
+            return true;
+        }
+    }
+    return false;
+}
+
+// `ISETP.<rel>.U32.AND P0, PT, R0, R3, PT`
+// 中间那个 PT（第二个谓词源）固定忽略 —— 目前只支持 PT。
+// `P0, PT, R0, R3, PT` -> 填进 insn。失败返回 false。
+bool parse_isetp_ops(const std::vector<std::string>& ops, Insn& insn) {
+    if (ops.size() != 5 || ops[0].size() < 2 || ops[0][0] != 'P' || ops[1] != "PT" ||
+        ops[4] != "PT") {
+        return false;
+    }
+    insn.dst = std::atoi(ops[0].c_str() + 1);  // 目标谓词号
+    insn.src_tail = parse_reg(ops[2]);         // 第一源
+    if (insn.src_tail < 0) {
+        return false;
+    }
+    const int src2 = parse_reg(ops[3]);
+    if (src2 >= 0) {
+        insn.op = Op::IsetpReg;
+        insn.src2_reg = src2;
+        return true;
+    }
+    std::uint32_t imm = 0;
+    if (!parse_hex(ops[3], imm)) {
+        return false;
+    }
+    insn.op = Op::IsetpImm;
+    insn.imm = imm;
+    return true;
+}
+
+// 助记符分类。抽成函数是为了让 parse_insn_body 的 CCN 只算一次分支。
+bool is_mem_mnemonic(const std::string& m) {
+    return m.rfind("STG", 0) == 0 || m.rfind("LDG", 0) == 0;
+}
+
+bool is_control_mnemonic(const std::string& m) {
+    return m == "BRA" || m.rfind("ISETP", 0) == 0;
+}
+
+ParseResult parse_bra(const std::string& operands);
+ParseResult parse_isetp(const std::string& mnemonic, const std::string& operands);
+
+// 控制类（BRA / ISETP）合一个入口，省 parse_insn_body 的分派分支。
+ParseResult parse_control(const std::string& mnemonic, const std::string& operands) {
+    if (mnemonic == "BRA") {
+        return parse_bra(operands);
+    }
+    return parse_isetp(mnemonic, operands);
+}
+
+ParseResult parse_isetp(const std::string& mnemonic, const std::string& operands) {
+    ParseResult result;
+    const std::size_t first = mnemonic.find('.');
+    if (first == std::string::npos) {
+        return result;
+    }
+    const std::size_t second = mnemonic.find('.', first + 1);
+    const std::string rel = mnemonic.substr(
+        first + 1, (second == std::string::npos ? mnemonic.size() : second) - first - 1);
+    Insn insn;
+    if (!rel_to_cmp(rel, insn.cmp)) {
+        return result;
+    }
+    if (!parse_isetp_ops(split_operands(operands), insn)) {
+        return result;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
 // `BRA <tok>`：tok 是数字就当偏移，否则当标签名（偏移由 parse_text 两遍回填）。
 ParseResult parse_bra(const std::string& operands) {
     ParseResult result;
@@ -330,14 +414,14 @@ ParseResult parse_insn_body(const std::string& text) {
     const std::string operands = text.substr(space + 1);
     // 按助记符分派：**不能看有没有方括号** —— `c[0x0][0x28]` 里也有，
     // 那会把常量引用的寄存器型指令误判成访存。
-    if (mnemonic.rfind("STG", 0) == 0 || mnemonic.rfind("LDG", 0) == 0) {
+    if (is_mem_mnemonic(mnemonic)) {
         return parse_mem_insn(mnemonic, operands);
     }
     if (mnemonic.rfind("ULDC", 0) == 0) {
         return parse_uldc_insn(operands);
     }
-    if (mnemonic == "BRA") {
-        return parse_bra(operands);
+    if (is_control_mnemonic(mnemonic)) {
+        return parse_control(mnemonic, operands);
     }
     return parse_reg_insn(mnemonic, operands);
 }

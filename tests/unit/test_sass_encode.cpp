@@ -65,17 +65,50 @@ std::uint32_t word_of(const ctxas::sass::EncodeResult& r, int k) {
            (static_cast<std::uint32_t>(b[k * 4 + 3]) << 24);
 }
 
+// 期望的 word3（小端 hex）：按 op 取我们声明过的控制字。
+// 这一层不做调度，所以 word3 是简化值 —— 不对照 ptxas，但也不许悄悄漂。
+std::string want_word3_hex(ctxas::sass::Op op) {
+    std::uint32_t w = ctxas::sass::kControlWord;
+    if (op == ctxas::sass::Op::Bra) {
+        w = 0x0fc00000u;
+    } else if (ctxas::sass::is_isetp(op)) {
+        w = 0x000fe400u;
+    }
+    char buf[9];
+    std::snprintf(buf, sizeof(buf), "%02x%02x%02x%02x", w & 0xff, (w >> 8) & 0xff, (w >> 16) & 0xff,
+                  (w >> 24) & 0xff);
+    return buf;
+}
+
 void test_branch_parse();
 void test_isetp();
 
 // golden 表清单（M-a 的寄存器型/访存型）。main 长度已经贴着阈值，放外面省地方。
 const char* const kGoldenFiles[] = {
-    "imad_mov_imm",     "imad_mov_imm_small", "imad_mov_const",
-    "mov_const",        "iadd3_reg",          "lop3_and",
-    "lop3_or",          "lop3_xor",           "shf_l",
-    "uldc64",           "stg_e_u32_off0",     "stg_e_u32_off16",
-    "stg_e_u32_off400", "stg_e_u8_off0",      "ldg_e_u32_off0",
+    "imad_mov_imm",
+    "imad_mov_imm_small",
+    "imad_mov_const",
+    "mov_const",
+    "iadd3_reg",
+    "lop3_and",
+    "lop3_or",
+    "lop3_xor",
+    "shf_l",
+    "uldc64",
+    "stg_e_u32_off0",
+    "stg_e_u32_off16",
+    "stg_e_u32_off400",
+    "stg_e_u8_off0",
+    "ldg_e_u32_off0",
     "ldg_e_u32_off16",
+    // 控制流（M-c）：ISETP 六个比较码。GE/GT/NE 是 ptxas 真实产物，
+    // LT/LE/EQ 是改字节后由 nvdisasm 判定 —— 见 spike/sass-pred/README.md
+    "isetp_lt",
+    "isetp_le",
+    "isetp_eq",
+    "isetp_gt",
+    "isetp_ne",
+    "isetp_ge",
 };
 
 int main() {
@@ -111,13 +144,20 @@ int main() {
                              got.c_str(), row.hex.substr(0, 24).c_str());
                 ++ctxas::test::failures();
             }
-            // word3：必须是我们声明的固定控制字。
-            const std::uint32_t word3 = static_cast<std::uint32_t>(encoded.bytes[12]) |
-                                        (static_cast<std::uint32_t>(encoded.bytes[13]) << 8) |
-                                        (static_cast<std::uint32_t>(encoded.bytes[14]) << 16) |
-                                        (static_cast<std::uint32_t>(encoded.bytes[15]) << 24);
-            CHECK_EQ(static_cast<long long>(word3),
-                     static_cast<long long>(ctxas::sass::kControlWord));
+            // word3（控制字）**故意不对照 golden**：这一层不做调度，用的是简化值
+            // （见 encode.hpp 的边界说明）。拿它对 ptxas 会全红，那不是 bug。
+            // 但要守住：必须是「我们声明过的那个值」，不能悄悄漂。
+            // 按 op 区分，是因为 BRA 与 ISETP 的控制字和其余指令不同。
+            char buf3[9];
+            std::snprintf(buf3, sizeof(buf3), "%02x%02x%02x%02x", encoded.bytes[12],
+                          encoded.bytes[13], encoded.bytes[14], encoded.bytes[15]);
+            const std::string got3(buf3);
+            const std::string want3 = want_word3_hex(parsed.insn.op);
+            if (got3 != want3) {
+                std::fprintf(stderr, "FAILED(word3): %s\n  got  %s\n  want %s\n", row.text.c_str(),
+                             got3.c_str(), want3.c_str());
+                ++ctxas::test::failures();
+            }
             // 语义档：to_string 必须复现 golden 的文本。
             const std::string rendered = ctxas::sass::to_string(parsed.insn);
             if (rendered != row.text) {
