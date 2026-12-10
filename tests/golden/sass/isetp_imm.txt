@@ -1,0 +1,3 @@
+# 由 spike/sass-pred/gen_control2.py 生成（立即数源，opcode 0x780c）
+# 格式：<SASS 文本>	<16 字节 hex>
+ISETP.GE.U32.AND P1, PT, R2, 0x3, PT	0c780002030000007060f20300e40f00

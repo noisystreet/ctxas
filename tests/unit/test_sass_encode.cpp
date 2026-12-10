@@ -69,9 +69,7 @@ std::uint32_t word_of(const ctxas::sass::EncodeResult& r, int k) {
 // 这一层不做调度，所以 word3 是简化值 —— 不对照 ptxas，但也不许悄悄漂。
 std::string want_word3_hex(ctxas::sass::Op op) {
     std::uint32_t w = ctxas::sass::kControlWord;
-    if (op == ctxas::sass::Op::Bra) {
-        w = 0x0fc00000u;
-    } else if (ctxas::sass::is_isetp(op)) {
+    if (ctxas::sass::is_isetp(op)) {
         w = 0x000fe400u;
     }
     char buf[9];
@@ -109,6 +107,7 @@ const char* const kGoldenFiles[] = {
     "isetp_gt",
     "isetp_ne",
     "isetp_ge",
+    "isetp_imm",
 };
 
 int main() {
@@ -285,12 +284,12 @@ int main() {
             const auto bytes = ctxas::sass::encode(bra).bytes;
             const long long w0 = bytes[0] | (bytes[1] << 8);
             CHECK_EQ(w0, c.want);
-            // word2 = 0x0383ffff（小端 ff ff 83 03）。
-            // **早先这里写的是 0x03800000**（照抄 EXIT）—— 那是错的：
-            // spike/mb-branch 只测了 word0/word1，没测 word2。golden 对照才发现。
-            CHECK_EQ(static_cast<long long>(bytes[8]), 0xFF);
-            CHECK_EQ(static_cast<long long>(bytes[9]), 0xFF);
-            CHECK_EQ(static_cast<long long>(bytes[10]), 0x83);
+            // word2 = 0x03800000（小端 00 00 80 03）—— 与 EXIT 同值。
+            // 中途曾改成 0x0383ffff，那是拿「跳到自己」的死代码 BRA 当样本得来的，
+            // 两条真条件分支都是 0x03800000，已回退。
+            CHECK_EQ(static_cast<long long>(bytes[8]), 0x00);
+            CHECK_EQ(static_cast<long long>(bytes[9]), 0x00);
+            CHECK_EQ(static_cast<long long>(bytes[10]), 0x80);
             CHECK_EQ(static_cast<long long>(bytes[11]), 0x03);
         }
 

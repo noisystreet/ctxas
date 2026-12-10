@@ -1,3 +1,4 @@
-# 由 spike/sass-pred/gen_control.py 生成（ptxas 真实产物）
-# 格式：<SASS 文本>\t<16 字节 hex>
-BRA `(.L_x_0)	47790000f0ffffffffff830300c00f00
+# 由 spike/sass-pred/gen_control2.py 生成（循环里的真条件分支）
+# 格式：<SASS 文本>	<16 字节 hex>
+@!P0 BRA `(.L_x_0)	47890000200200000000800300ea0f00
+@!P1 BRA `(.L_x_1)	47990000200100000000800300ea0f00
