@@ -17,10 +17,20 @@
 
 #include <cstdint>
 #include <optional>
+#include <span>
 #include <string>
 #include <vector>
 
 namespace ctxas::cubin {
+
+// 从 note 段里解出来的内容。
+struct ParsedNote {
+    std::uint32_t type = 0;
+    std::vector<std::uint8_t> desc;
+};
+
+// 解析一个 note 段。布局不符（namesz/descsz 越界）返回 nullopt。
+std::optional<ParsedNote> parse_note(std::span<const std::uint8_t> blob);
 
 // ELF note 里的 name 字段，两个段都是它。
 inline constexpr char kNoteName[] = "NVIDIA Corp";

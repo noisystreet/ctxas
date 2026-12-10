@@ -240,3 +240,45 @@ ptxas 只给部分段产。多出来的符号不影响加载。
 
 后来靠 `grep` 确认才发现。**改完必须用 grep/编译验证改动真的落盘了**，
 不能只看脚本的 print。
+
+---
+
+## 第六轮：note 也自产了（arch 可换）
+
+`rebuild-cubin --sm=N` 用 `note` 模块重新生成两个 `.note.nv.*` 段。
+
+### 最强的一条验证
+
+`--sm=89` 时，生成的 note 与 ptxas 产物**逐字节相同**：
+
+```
+.note.nv.cuinfo: 原 32 字节 / 重建 32 字节  ✓ 逐字节相同
+.note.nv.tkinfo: 原 164 字节 / 重建 164 字节  ✓ 逐字节相同
+```
+
+这不是「差不多」——是逐字节。说明 cuinfo 的格式完全解对了，tkinfo 的 arch 替换也没破坏别的字节。
+
+### 换 arch 真的生效
+
+`--sm=80`：
+
+```
+.note.nv.tkinfo: arch 串 = b'-arch sm_80 -m 64 '
+.note.nv.cuinfo: sm 字段 = 0x50 (80)
+load -> ✅ load + launch + sync 全通过
+```
+
+（sm_80 的 cubin 在 sm_89 卡上向后兼容，所以能跑。）
+
+### 三种组合都通过
+
+| 参数 | 大小 | 结果 |
+| --- | --- | --- |
+| （默认，4 段占位） | 2728 | ✅ |
+| `--keep-debug` | 2856 | ✅ |
+| `--keep-debug --self-symtab --sm=89` | 2856 | ✅ |
+
+### 剩下的
+
+只有 `.nv.rel.action` 那 16 字节仍是照抄的（含义未解）。其余全部自产：
+ELF 头、段表、偏移、对齐、`.shstrtab`、`.symtab`/`.strtab`、两个 `.note.nv.*`、program header。

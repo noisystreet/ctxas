@@ -1,5 +1,6 @@
 #include "cubin/writer.hpp"
 
+#include "cubin/note.hpp"
 #include "cubin/symtab.hpp"
 
 #include <algorithm>
@@ -267,6 +268,37 @@ void rebuild_symbols(std::vector<OutSection>& all) {
     }
 }
 
+// 用 `note` 模块重新生成两个 `.note.nv.*` 段。
+//
+// cuinfo 完全自产（格式已全解）；tkinfo 沿用原 desc、只改 arch —— 里面还有
+// ptxas 的版本串和几个未解字段，不猜。任一步失败就保持原字节不动（宁可不改，
+// 也不写半对的元数据）。
+void rebuild_notes(std::uint16_t sm, std::vector<OutSection>& all) {
+    for (auto& s : all) {
+        if (s.name == ".note.nv.cuinfo") {
+            s.data = build_cuinfo(sm);
+            continue;
+        }
+        if (s.name != ".note.nv.tkinfo") {
+            continue;
+        }
+        const auto parsed = parse_note(s.data);
+        if (!parsed) {
+            continue;
+        }
+        if (auto rebuilt = build_tkinfo(parsed->desc, sm)) {
+            s.data = std::move(*rebuilt);
+        }
+    }
+}
+
+// 包装：`sm_version == 0` 表示不改 note。
+void maybe_rebuild_notes(const Header& header, std::vector<OutSection>& all) {
+    if (header.sm_version != 0) {
+        rebuild_notes(header.sm_version, all);
+    }
+}
+
 // 包装一层：让 `build()` 的 CCN 不因这个开关增加。
 void maybe_rebuild_symbols(const Header& header, std::vector<OutSection>& all) {
     if (header.rebuild_symtab) {
@@ -319,7 +351,8 @@ std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
     }
     std::vector<std::uint32_t> name_off;
     all[0].data = build_shstrtab(all, name_off);
-    // 符号表必须在**算偏移之前**定稿：它的长度会影响后面所有段的位置。
+    // 符号表与 note 都必须在**算偏移之前**定稿：它们的长度会影响后面所有段的位置。
+    maybe_rebuild_notes(header, all);
     maybe_rebuild_symbols(header, all);
 
     // `links` 是按**传入的** sections 算的，而 `all` 前面多了一个 `.shstrtab`。

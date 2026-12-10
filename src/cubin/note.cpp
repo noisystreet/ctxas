@@ -32,6 +32,29 @@ void pad4(std::vector<std::uint8_t>& out) {
 
 }  // namespace
 
+std::optional<ParsedNote> parse_note(std::span<const std::uint8_t> blob) {
+    if (blob.size() < 12) {
+        return std::nullopt;
+    }
+    const auto rd32 = [&blob](std::size_t at) {
+        return static_cast<std::uint32_t>(blob[at]) |
+               (static_cast<std::uint32_t>(blob[at + 1]) << 8) |
+               (static_cast<std::uint32_t>(blob[at + 2]) << 16) |
+               (static_cast<std::uint32_t>(blob[at + 3]) << 24);
+    };
+    const std::uint32_t namesz = rd32(0);
+    const std::uint32_t descsz = rd32(4);
+    ParsedNote out;
+    out.type = rd32(8);
+    const std::size_t desc_off = 12 + ((static_cast<std::size_t>(namesz) + 3) / 4) * 4;
+    if (desc_off + descsz > blob.size()) {
+        return std::nullopt;
+    }
+    out.desc.assign(blob.begin() + static_cast<std::ptrdiff_t>(desc_off),
+                    blob.begin() + static_cast<std::ptrdiff_t>(desc_off + descsz));
+    return out;
+}
+
 std::vector<std::uint8_t> build_note(std::uint32_t type, const std::vector<std::uint8_t>& desc) {
     // namesz 含结尾的 `\0`：`"NVIDIA Corp"` 是 11 字节，加 `\0` = 12。
     const auto namesz = static_cast<std::uint32_t>(std::strlen(kNoteName) + 1);

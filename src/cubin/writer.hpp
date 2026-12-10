@@ -47,6 +47,10 @@ struct Header {
     // 打开后，段符号按「除 shstrtab/strtab/symtab 外的每个段」自动生成，
     // 每个 `.text.<k>` 额外产一个 GLOBAL|FUNC 符号 `<k>`。
     bool rebuild_symtab = false;
+    // 非 0 时用 `note` 模块重新生成 `.note.nv.cuinfo` / `.note.nv.tkinfo`：
+    //   0 = 不动（沿用调用方给的字节）
+    //   89 = 按 sm_89 生成（cuinfo 的 sm 字段 + tkinfo 的 `-arch sm_89` 一起改）
+    std::uint16_t sm_version = 0;
 };
 
 // 组 cubin。

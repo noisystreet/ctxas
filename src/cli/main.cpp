@@ -485,12 +485,41 @@ struct RebuildOptions {
     std::string text_path;  // 非空则替换 `.text.*` 的内容
     bool keep_debug = false;
     bool self_symtab = false;
+    std::uint16_t sm_version = 0;
 };
 
 // 减法实验的结论：这些段可以清零而不影响执行。`.shstrtab` 由 writer 自己补，也必须排掉。
 bool is_droppable(std::string_view name) {
     return name == ".shstrtab" || name == ".debug_frame" || name == ".rel.debug_frame" ||
            name == ".nv.callgraph" || name == ".nv.info";
+}
+
+// 无值开关：`--keep-debug` / `--self-symtab`。命中返回 true。
+// 抽出来是为了把 `consume_rebuild_arg` 的分支数压回 ccn 阈值内。
+bool apply_rebuild_flag(const std::string& arg, RebuildOptions& out) {
+    if (arg == "--keep-debug") {
+        out.keep_debug = true;
+        return true;
+    }
+    if (arg == "--self-symtab") {
+        out.self_symtab = true;
+        return true;
+    }
+    return false;
+}
+
+// `--sm=N`。命中返回 true。
+bool apply_rebuild_sm(const std::string& arg, RebuildOptions& out) {
+    const auto v = option_value(arg, "--sm=");
+    if (!v) {
+        return false;
+    }
+    out.sm_version = static_cast<std::uint16_t>(std::stoul(*v));
+    return true;
+}
+
+bool is_option(const std::string& arg) {
+    return !arg.empty() && arg[0] == '-';
 }
 
 // 吃一个参数。返回 false = 有错（错误信息写进 error）。
@@ -505,15 +534,10 @@ bool consume_rebuild_arg(const std::string& arg, int& i, int argc, char** argv, 
         (arg == "-o" ? out.out_path : out.text_path) = argv[++i];
         return true;
     }
-    if (arg == "--keep-debug") {
-        out.keep_debug = true;
+    if (apply_rebuild_flag(arg, out) || apply_rebuild_sm(arg, out)) {
         return true;
     }
-    if (arg == "--self-symtab") {
-        out.self_symtab = true;
-        return true;
-    }
-    if (!arg.empty() && arg[0] == '-') {
+    if (is_option(arg)) {
         *error = "未知选项 " + arg;
         return false;
     }
@@ -641,6 +665,7 @@ int run_rebuild_cubin(const RebuildOptions& opts) {
 
     ctxas::cubin::Header header;
     header.rebuild_symtab = opts.self_symtab;
+    header.sm_version = opts.sm_version;
     const auto built = ctxas::cubin::build(std::move(outs), header);
     if (!built) {
         std::fprintf(stderr, "ctxas: 组装失败（段名重复或 link 指不到）\n");
