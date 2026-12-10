@@ -656,9 +656,12 @@ bool replace_text(const RebuildOptions& opts, std::vector<ctxas::cubin::OutSecti
             continue;
         }
         if (o.data.size() != text.size()) {
-            *error = "替换 .text 需同尺寸（段 " + std::to_string(o.data.size()) + " vs 文件 " +
-                     std::to_string(text.size()) + "）";
-            error->clear();  // 尺寸不符算「有诊断」而非 IO 错，调用方按 1 返回
+            // 尺寸不符算「有诊断」（返回 1）而非 IO 错（返回 2）。
+            // 调用方看到 error 非空会当成 IO 错，所以这里**自己打**再清掉 ——
+            // 早先只 clear 不打印，用户只看到一行「ctxas:」什么都没有。
+            std::fprintf(stderr, "ctxas: 替换 .text 需同尺寸（段 %zu vs 文件 %zu）\n",
+                         o.data.size(), text.size());
+            error->clear();
             return false;
         }
         o.data = text;
@@ -682,7 +685,10 @@ int run_rebuild_cubin(const RebuildOptions& opts) {
 
     auto outs = to_out_sections(raw, sections, opts);
     if (!replace_text(opts, outs, &error)) {
-        std::fprintf(stderr, "ctxas: %s\n", error.c_str());
+        // error 为空 = 已经自己打印过（尺寸不符那类「有诊断」），别再打一行空的。
+        if (!error.empty()) {
+            std::fprintf(stderr, "ctxas: %s\n", error.c_str());
+        }
         return error.empty() ? 1 : 2;
     }
 
