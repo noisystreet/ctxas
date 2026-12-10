@@ -18,6 +18,12 @@
 - **测试 9 条**：4 个单元（tokenizer / 两条规则 / 版本注入）+ 5 个 CLI 集成。
   正例用 **hacc 真实产物快照**（`tests/cases/hacc_device_call.ptx`），负例为人工注入并在文件头注明期望。
 
+- **S2 第一轮（SASS 编码差分）**（2026-12-09）：探针 `spike/sass-s2/`。用「只改内联 PTX 的一条指令」
+  的办法定位字段：opcode = word0 bit 0..15、目标寄存器 = bit 16..23、立即数 = word1、
+  常量偏移 `<<6` + bit9 标记、LOP3 的 LUT = bit 72..79、IADD3 取反 = bit 63。
+  两个关键发现：**位运算三条 PTX 共用一条 LOP3 编码（只差 LUT）**、**sub 复用 add 的编码（差取反位）**
+  —— 枚举量远低于预估。**调度位（word3）未定，是 M-a 的下一步硬门槛。**
+
 ### Notes
 
 - **反向验证**（AGENTS 纪律 ②）：R1 拿掉「跳过紧邻 `.func`」→ 单元与 CLI 双红；

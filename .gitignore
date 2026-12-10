@@ -23,6 +23,10 @@ compile_commands.json
 /*.ptx
 /*.cubin
 /*.o
+# spike 子目录里的生成物同样不入库（探针脚本用临时目录，这里是双保险）
+spike/**/*.ptx
+spike/**/*.cubin
+spike/**/*.o
 
 # Local configuration
 .env

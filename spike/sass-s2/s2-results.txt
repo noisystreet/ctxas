@@ -1,0 +1,238 @@
+arch=sm_89；基线 = mov_1，共 16 条指令（16 字节/条）
+
+=== 1) 定长与对齐
+  mov_1        16 条  OK
+  mov_2        16 条  OK
+  mov_0x1234   16 条  OK
+  mov_rr       16 条  OK
+  add          24 条  OK
+  sub          24 条  OK
+  and_b32      24 条  OK
+  or_b32       24 条  OK
+  xor_b32      24 条  OK
+  shl          24 条  OK
+  shr          24 条  OK
+
+=== 2) 与基线 mov_1 的差分（只看文本不同的指令）
+
+-- mov_2
+   —— 仅操作数不同（1 处）
+   [1] 基线: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        mov_2   : IMAD.MOV.U32 R5, RZ, RZ, 0x2
+        字节基线: 24 74 05 ff 01 00 00 00 ff 00 8e 07 00 e2 0f 00
+        字节mov_2   : 24 74 05 ff 02 00 00 00 ff 00 8e 07 00 e2 0f 00
+        差异位: bit 32..33
+
+-- mov_0x1234
+   —— 仅操作数不同（1 处）
+   [1] 基线: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        mov_0x1234: IMAD.MOV.U32 R5, RZ, RZ, 0x1234
+        字节基线: 24 74 05 ff 01 00 00 00 ff 00 8e 07 00 e2 0f 00
+        字节mov_0x1234: 24 74 05 ff 34 12 00 00 ff 00 8e 07 00 e2 0f 00
+        差异位: bit 32, bit 34, bit 36..37, bit 41, bit 44
+
+-- mov_rr
+   —— 仅操作数不同（1 处）
+   [1] 基线: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        mov_rr  : IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x168]
+        字节基线: 24 74 05 ff 01 00 00 00 ff 00 8e 07 00 e2 0f 00
+        字节mov_rr  : 24 76 05 ff 00 5a 00 00 ff 00 8e 07 00 e2 0f 00
+        差异位: bit 9, bit 32, bit 41, bit 43..44, bit 46
+
+-- add
+   —— 助记符不同（4 处）
+   [5] 基线: STG.E [R2.64], R5
+        add     : IADD3 R5, R5, c[0x0][0x16c], RZ
+        字节基线: 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        字节add     : 10 7a 05 05 00 5b 00 00 ff e0 ff 07 00 ca 0f 00
+        差异位: bit 1..2, bit 4, bit 7..9, bit 16, bit 18, bit 24..26, bit 32, bit 34, bit 40..41, bit 43..44, bit 46, bit 64..65, bit 67..72, bit 75..83, bit 85..89, bit 91, bit 107, bit 109
+   [6] 基线: EXIT
+        add     : STG.E [R2.64], R5
+        字节基线: 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        字节add     : 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        差异位: bit 0..1, bit 3, bit 6..7, bit 25, bit 32, bit 34, bit 66, bit 72, bit 75..76, bit 84, bit 87..91, bit 107
+   [7] 基线: BRA `(.L_x_0)
+        add     : EXIT
+        字节基线: 47 79 00 00 f0 ff ff ff ff ff 83 03 00 c0 0f 00
+        字节add     : 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        差异位: bit 1, bit 3, bit 36..81, bit 105, bit 107, bit 109
+   —— 仅操作数不同（1 处）
+   [1] 基线: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        add     : IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x168]
+        字节基线: 24 74 05 ff 01 00 00 00 ff 00 8e 07 00 e2 0f 00
+        字节add     : 24 76 05 ff 00 5a 00 00 ff 00 8e 07 00 e2 0f 00
+        差异位: bit 9, bit 32, bit 41, bit 43..44, bit 46
+
+-- sub
+   —— 助记符不同（4 处）
+   [5] 基线: STG.E [R2.64], R5
+        sub     : IADD3 R5, R5, -c[0x0][0x16c], RZ
+        字节基线: 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        字节sub     : 10 7a 05 05 00 5b 00 80 ff e0 ff 07 00 ca 0f 00
+        差异位: bit 1..2, bit 4, bit 7..9, bit 16, bit 18, bit 24..26, bit 32, bit 34, bit 40..41, bit 43..44, bit 46, bit 63..65, bit 67..72, bit 75..83, bit 85..89, bit 91, bit 107, bit 109
+   [6] 基线: EXIT
+        sub     : STG.E [R2.64], R5
+        字节基线: 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        字节sub     : 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        差异位: bit 0..1, bit 3, bit 6..7, bit 25, bit 32, bit 34, bit 66, bit 72, bit 75..76, bit 84, bit 87..91, bit 107
+   [7] 基线: BRA `(.L_x_0)
+        sub     : EXIT
+        字节基线: 47 79 00 00 f0 ff ff ff ff ff 83 03 00 c0 0f 00
+        字节sub     : 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        差异位: bit 1, bit 3, bit 36..81, bit 105, bit 107, bit 109
+   —— 仅操作数不同（1 处）
+   [1] 基线: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        sub     : IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x168]
+        字节基线: 24 74 05 ff 01 00 00 00 ff 00 8e 07 00 e2 0f 00
+        字节sub     : 24 76 05 ff 00 5a 00 00 ff 00 8e 07 00 e2 0f 00
+        差异位: bit 9, bit 32, bit 41, bit 43..44, bit 46
+
+-- and_b32
+   —— 助记符不同（4 处）
+   [5] 基线: STG.E [R2.64], R5
+        and_b32 : LOP3.LUT R5, R5, c[0x0][0x16c], RZ, 0xc0, !PT
+        字节基线: 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        字节and_b32 : 12 7a 05 05 00 5b 00 00 ff c0 8e 07 00 ca 0f 00
+        差异位: bit 2, bit 4, bit 7..9, bit 16, bit 18, bit 24..26, bit 32, bit 34, bit 40..41, bit 43..44, bit 46, bit 64..65, bit 67..72, bit 75..76, bit 78..79, bit 81..84, bit 87..89, bit 91, bit 107, bit 109
+   [6] 基线: EXIT
+        and_b32 : STG.E [R2.64], R5
+        字节基线: 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        字节and_b32 : 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        差异位: bit 0..1, bit 3, bit 6..7, bit 25, bit 32, bit 34, bit 66, bit 72, bit 75..76, bit 84, bit 87..91, bit 107
+   [7] 基线: BRA `(.L_x_0)
+        and_b32 : EXIT
+        字节基线: 47 79 00 00 f0 ff ff ff ff ff 83 03 00 c0 0f 00
+        字节and_b32 : 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        差异位: bit 1, bit 3, bit 36..81, bit 105, bit 107, bit 109
+   —— 仅操作数不同（1 处）
+   [1] 基线: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        and_b32 : IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x168]
+        字节基线: 24 74 05 ff 01 00 00 00 ff 00 8e 07 00 e2 0f 00
+        字节and_b32 : 24 76 05 ff 00 5a 00 00 ff 00 8e 07 00 e2 0f 00
+        差异位: bit 9, bit 32, bit 41, bit 43..44, bit 46
+
+-- or_b32
+   —— 助记符不同（4 处）
+   [5] 基线: STG.E [R2.64], R5
+        or_b32  : LOP3.LUT R5, R5, c[0x0][0x16c], RZ, 0xfc, !PT
+        字节基线: 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        字节or_b32  : 12 7a 05 05 00 5b 00 00 ff fc 8e 07 00 ca 0f 00
+        差异位: bit 2, bit 4, bit 7..9, bit 16, bit 18, bit 24..26, bit 32, bit 34, bit 40..41, bit 43..44, bit 46, bit 64..65, bit 67..72, bit 74, bit 77..79, bit 81..84, bit 87..89, bit 91, bit 107, bit 109
+   [6] 基线: EXIT
+        or_b32  : STG.E [R2.64], R5
+        字节基线: 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        字节or_b32  : 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        差异位: bit 0..1, bit 3, bit 6..7, bit 25, bit 32, bit 34, bit 66, bit 72, bit 75..76, bit 84, bit 87..91, bit 107
+   [7] 基线: BRA `(.L_x_0)
+        or_b32  : EXIT
+        字节基线: 47 79 00 00 f0 ff ff ff ff ff 83 03 00 c0 0f 00
+        字节or_b32  : 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        差异位: bit 1, bit 3, bit 36..81, bit 105, bit 107, bit 109
+   —— 仅操作数不同（1 处）
+   [1] 基线: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        or_b32  : IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x168]
+        字节基线: 24 74 05 ff 01 00 00 00 ff 00 8e 07 00 e2 0f 00
+        字节or_b32  : 24 76 05 ff 00 5a 00 00 ff 00 8e 07 00 e2 0f 00
+        差异位: bit 9, bit 32, bit 41, bit 43..44, bit 46
+
+-- xor_b32
+   —— 助记符不同（4 处）
+   [5] 基线: STG.E [R2.64], R5
+        xor_b32 : LOP3.LUT R5, R5, c[0x0][0x16c], RZ, 0x3c, !PT
+        字节基线: 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        字节xor_b32 : 12 7a 05 05 00 5b 00 00 ff 3c 8e 07 00 ca 0f 00
+        差异位: bit 2, bit 4, bit 7..9, bit 16, bit 18, bit 24..26, bit 32, bit 34, bit 40..41, bit 43..44, bit 46, bit 64..65, bit 67..72, bit 74, bit 77, bit 81..84, bit 87..89, bit 91, bit 107, bit 109
+   [6] 基线: EXIT
+        xor_b32 : STG.E [R2.64], R5
+        字节基线: 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        字节xor_b32 : 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        差异位: bit 0..1, bit 3, bit 6..7, bit 25, bit 32, bit 34, bit 66, bit 72, bit 75..76, bit 84, bit 87..91, bit 107
+   [7] 基线: BRA `(.L_x_0)
+        xor_b32 : EXIT
+        字节基线: 47 79 00 00 f0 ff ff ff ff ff 83 03 00 c0 0f 00
+        字节xor_b32 : 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        差异位: bit 1, bit 3, bit 36..81, bit 105, bit 107, bit 109
+   —— 仅操作数不同（1 处）
+   [1] 基线: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        xor_b32 : IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x168]
+        字节基线: 24 74 05 ff 01 00 00 00 ff 00 8e 07 00 e2 0f 00
+        字节xor_b32 : 24 76 05 ff 00 5a 00 00 ff 00 8e 07 00 e2 0f 00
+        差异位: bit 9, bit 32, bit 41, bit 43..44, bit 46
+
+-- shl
+   —— 助记符不同（4 处）
+   [5] 基线: STG.E [R2.64], R5
+        shl     : SHF.L.U32 R5, R5, c[0x0][0x16c], RZ
+        字节基线: 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        字节shl     : 19 7a 05 05 00 5b 00 00 ff 06 00 00 00 ca 0f 00
+        差异位: bit 0..4, bit 7..9, bit 16, bit 18, bit 24..26, bit 32, bit 34, bit 40..41, bit 43..44, bit 46, bit 64..65, bit 67..76, bit 84, bit 90..91, bit 107, bit 109
+   [6] 基线: EXIT
+        shl     : STG.E [R2.64], R5
+        字节基线: 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        字节shl     : 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        差异位: bit 0..1, bit 3, bit 6..7, bit 25, bit 32, bit 34, bit 66, bit 72, bit 75..76, bit 84, bit 87..91, bit 107
+   [7] 基线: BRA `(.L_x_0)
+        shl     : EXIT
+        字节基线: 47 79 00 00 f0 ff ff ff ff ff 83 03 00 c0 0f 00
+        字节shl     : 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        差异位: bit 1, bit 3, bit 36..81, bit 105, bit 107, bit 109
+   —— 仅操作数不同（1 处）
+   [1] 基线: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        shl     : IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x168]
+        字节基线: 24 74 05 ff 01 00 00 00 ff 00 8e 07 00 e2 0f 00
+        字节shl     : 24 76 05 ff 00 5a 00 00 ff 00 8e 07 00 e2 0f 00
+        差异位: bit 9, bit 32, bit 41, bit 43..44, bit 46
+
+-- shr
+   —— 助记符不同（4 处）
+   [5] 基线: STG.E [R2.64], R5
+        shr     : SHF.R.U32.HI R5, RZ, c[0x0][0x16c], R5
+        字节基线: 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        字节shr     : 19 7a 05 ff 00 5b 00 00 05 16 01 00 00 ca 0f 00
+        差异位: bit 0..4, bit 7..9, bit 16, bit 18, bit 24, bit 26..32, bit 34, bit 40..41, bit 43..44, bit 46, bit 64, bit 72..75, bit 80, bit 84, bit 90..91, bit 107, bit 109
+   [6] 基线: EXIT
+        shr     : STG.E [R2.64], R5
+        字节基线: 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        字节shr     : 86 79 00 02 05 00 00 00 04 19 10 0c 00 e2 0f 00
+        差异位: bit 0..1, bit 3, bit 6..7, bit 25, bit 32, bit 34, bit 66, bit 72, bit 75..76, bit 84, bit 87..91, bit 107
+   [7] 基线: BRA `(.L_x_0)
+        shr     : EXIT
+        字节基线: 47 79 00 00 f0 ff ff ff ff ff 83 03 00 c0 0f 00
+        字节shr     : 4d 79 00 00 00 00 00 00 00 00 80 03 00 ea 0f 00
+        差异位: bit 1, bit 3, bit 36..81, bit 105, bit 107, bit 109
+   —— 仅操作数不同（1 处）
+   [1] 基线: IMAD.MOV.U32 R5, RZ, RZ, 0x1
+        shr     : IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x168]
+        字节基线: 24 74 05 ff 01 00 00 00 ff 00 8e 07 00 e2 0f 00
+        字节shr     : 24 76 05 ff 00 5a 00 00 ff 00 8e 07 00 e2 0f 00
+        差异位: bit 9, bit 32, bit 41, bit 43..44, bit 46
+
+=== 3) 成对差分：同形状、只换 opcode
+
+-- and_b32  vs  or_b32
+   [5] and_b32 : LOP3.LUT R5, R5, c[0x0][0x16c], RZ, 0xc0, !PT
+        or_b32  : LOP3.LUT R5, R5, c[0x0][0x16c], RZ, 0xfc, !PT
+        字节and_b32 : 12 7a 05 05 00 5b 00 00 ff c0 8e 07 00 ca 0f 00
+        字节or_b32  : 12 7a 05 05 00 5b 00 00 ff fc 8e 07 00 ca 0f 00
+        差异位: bit 74..77
+
+-- and_b32  vs  xor_b32
+   [5] and_b32 : LOP3.LUT R5, R5, c[0x0][0x16c], RZ, 0xc0, !PT
+        xor_b32 : LOP3.LUT R5, R5, c[0x0][0x16c], RZ, 0x3c, !PT
+        字节and_b32 : 12 7a 05 05 00 5b 00 00 ff c0 8e 07 00 ca 0f 00
+        字节xor_b32 : 12 7a 05 05 00 5b 00 00 ff 3c 8e 07 00 ca 0f 00
+        差异位: bit 74..79
+
+-- add  vs  sub
+   [5] add     : IADD3 R5, R5, c[0x0][0x16c], RZ
+        sub     : IADD3 R5, R5, -c[0x0][0x16c], RZ
+        字节add     : 10 7a 05 05 00 5b 00 00 ff e0 ff 07 00 ca 0f 00
+        字节sub     : 10 7a 05 05 00 5b 00 80 ff e0 ff 07 00 ca 0f 00
+        差异位: bit 63
+
+-- shl  vs  shr
+   [5] shl     : SHF.L.U32 R5, R5, c[0x0][0x16c], RZ
+        shr     : SHF.R.U32.HI R5, RZ, c[0x0][0x16c], R5
+        字节shl     : 19 7a 05 05 00 5b 00 00 ff 06 00 00 00 ca 0f 00
+        字节shr     : 19 7a 05 ff 00 5b 00 00 05 16 01 00 00 ca 0f 00
+        差异位: bit 25, bit 27..31, bit 65, bit 67..71, bit 76, bit 80
