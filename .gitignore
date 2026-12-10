@@ -40,3 +40,7 @@ spike/**/*.o
 
 # ctest 临时产物
 Testing/
+
+# Python 字节码（spike 脚本跑出来的）
+__pycache__/
+*.pyc
