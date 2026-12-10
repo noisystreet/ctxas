@@ -19,6 +19,7 @@ ctxas_add_unit_test(test_check_arch)
 ctxas_add_unit_test(test_sass_encode)
 ctxas_add_unit_test(test_lower)
 ctxas_add_unit_test(test_cubin_file)
+ctxas_add_unit_test(test_symtab)
 # golden 表是 ptxas 实测字节的冻结快照，由 spike/sass-golden/gen_golden.py 生成；
 # 单测只读它，不调 nvcc/nvdisasm（顶层 CMakeLists 的边界）。
 target_compile_definitions(test_sass_encode PRIVATE

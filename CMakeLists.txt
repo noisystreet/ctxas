@@ -34,7 +34,8 @@ add_library(ctxas_core STATIC
     src/sass/parse.cpp
     src/codegen/lower.cpp
     src/cubin/cubin_file.cpp
-    src/cubin/writer.cpp)
+    src/cubin/writer.cpp
+    src/cubin/symtab.cpp)
 target_include_directories(ctxas_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
 target_compile_definitions(ctxas_core PRIVATE CTXAS_VERSION_STRING="${PROJECT_VERSION}")
 target_link_libraries(ctxas_core PRIVATE ctxas_warnings)
