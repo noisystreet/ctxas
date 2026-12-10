@@ -5,7 +5,7 @@
 > - **目的**：搞清楚 PTX → SASS → cubin 这条链怎么走通，以及每一步的编码细节。
 >   结论都留在 `spike/`，各带复现脚本与实测输出。
 > - **不用于生产**：没经过真实负载、边界条件、并发、长时间运行的检验。
->   已知缺口见 `docs/TODO.md` 与 `docs/mb-gaps.md`。
+>   已知缺口与未实现的部分见 `docs/mb-gaps.md`。
 > - **不保证兼容性**：CLI 参数、`Insn` 结构、golden 表格式、SASS 编码常量
 >   都可能在下一次提交里改掉，不做弃用周期，不提供迁移说明。
 >   依赖它等于接受随时跟着改。
@@ -23,16 +23,23 @@
 - 规则表：[docs/rules.md](docs/rules.md)
 - 协作约定：[AGENTS.md](AGENTS.md)
 
-## 状态（2026-12-09）
+## 状态（2026-12-10）
 
-**M0 已起步**：工程骨架 + token 流 + 两条规则可用。尚无 cubin 产出。
+**M2 主体已跑通**：PTX → SASS → cubin 全链路可用（`lower` / `emit-text` / `rebuild-cubin`）。
+带 `if` 的 kernel 能产出自产 cubin，并被 `nvdisasm` 正确反汇编。
+**尚未在 GPU 上执行验证** —— 证据只到「读得懂、标签算对」，不到「行为正确」。
 
 | 期 | 内容 | 状态 |
 | --- | --- | --- |
-| M0 | PTX 解析 + 语义校验 | 🟡 骨架 + **R1/R2 已实现**；R3–R6 待做（见 `docs/rules.md`） |
-| M1 | 与 hacc 质量门接线（`ptxas` 降级为可选交叉验证） | ⬜ 未开工 |
-| M2 | cubin 产出 | 🟢 S1+S2 通过；🟢 **M-a 编码器 + e2e 通过**（自产 .text 能跑出 42）；缺 PTX 前端 / 寄存器分配 / 自产容器 |
+| M0 | PTX 解析 + 语义校验 | 🟡 R1/R2 已实现；R3–R6 待做（见 `docs/rules.md`） |
+| M1 | 与 hacc 质量门接线 | ⬜ 未开工 |
+| M2-a | PTX→SASS 指令选择 | 🟢 寄存器型 / 访存 / 分支 / 谓词（ISETP 八码）已实现，golden 双档断言守着 |
+| M2-b | 寄存器分配 | 🟡 线性扫描已实现（`codegen/lower.cpp` 的 `allocate_registers`），未做 bank 优化 |
+| M2-c | ELF / 元数据打包 | 🟡 `rebuild-cubin` 能换 `.text`（**要求同尺寸**）；`.nv.info` 只定位了 MAXREG |
 | M3 | 借驱动 JIT + 缓存（离线 / 低时延） | ⬜ 与 M2 互斥，暂不做 |
+
+编码层已覆盖的指令见 `src/sass/instruction.hpp` 的 `Op` 枚举；缺口与已知边界见
+[docs/mb-gaps.md](docs/mb-gaps.md)。
 
 已核过的事实（都有脚本 + 实测输出，见 [`spike/`](spike/)）：
 
@@ -63,9 +70,18 @@ make lint                  # clang-tidy（未装则跳过）
 ./build/ctxas check tests/cases/hacc_device_call.ptx                 # 正例（hacc 真实产物）
 ./build/ctxas check tests/cases/hacc_device_call.ptx --arch=sm_89    # R2 负例
 ./build/ctxas check tests/cases/extern_undefined.ptx                # R1 负例
+
+# M2 链路：PTX → SASS 文本 → 字节 → 换进 cubin
+./build/ctxas lower k.ptx -o k.sass          # PTX → SASS 文本（带标签/分支偏移）
+./build/ctxas emit-text k.sass -o k.bin      # SASS 文本 → 字节
+./build/ctxas rebuild-cubin base.cubin -o out.cubin --text k.bin   # 换掉 .text（要求同尺寸）
+./build/ctxas patch-cubin in.cubin -o out.cubin --param-size=16    # 改 .nv.info 的参数大小
 ```
 
 退出码：`0` 通过 / `1` 有诊断 / `2` 用法或 IO 错误。
+
+一个完整的「带 `if` 的 kernel 走完全链路」的记录（含与 ptxas 的形态对照）在
+[`spike/e2e-if/README.md`](spike/e2e-if/README.md)。
 
 探针（不需要构建，但可能用到 nvcc/ptxas 做对照）：
 
@@ -89,9 +105,17 @@ ctxas/
 │   ├── support/version             版本串（CMake 注入）
 │   ├── ptx/source, ptx/token       读文件 → 行 → token 流（跨行安全）
 │   ├── check/extern_func, arch     一条规则一个函数，只上抛 Diagnostic
+│   ├── codegen/lower               PTX → Insn 序列：寄存器分配（线性扫描）、
+│   │                               标签收集、分支偏移回填、谓词池
+│   ├── sass/instruction, encode     Insn ↔ 16 字节（编码）
+│   ├── sass/parse                  SASS 文本 → Insn（含标签两遍回填）
+│   ├── cubin/cubin_file, note       cubin 容器：ELF 段解析 / note 段
+│   ├── cubin/nv_info, symtab        .nv.info（参数大小）/ 符号表
+│   ├── cubin/writer                按我们的布局重打 cubin
 │   └── cli/main                    参数解析 + 诊断打印 + 退出码
 ├── tests/
-│   ├── unit/                       纯逻辑单测（4 个）
+│   ├── unit/                       单测 10 个文件 / 16 个 ctest
+│   ├── golden/sass/                指令文本 ↔ 字节的冻结快照（ptxas 实测 + 改字节验证）
 │   ├── cases/                      PTX 用例（正例 = hacc 真实产物；见其 README）
 │   ├── scripts/check_cli_diag.sh   CLI 断言：退出码 + 输出正则
 │   └── support/check.hpp           极简单测宏（不引框架）
@@ -105,7 +129,10 @@ ctxas/
 │   ├── sass-mem/                   LDG/STG 字段定位（STG 与 LDG 的字段位置不同）
 │   ├── e2e-simple/                 我们编的 .text 塞进真实容器、跑驱动（数值正确）
 │   ├── sass-regop/                 寄存器源编码 + round-trip 验证（编→nvdisasm 解）
-│   ├── sass-pred/                  ISETP/谓词字段定位（第一轮，未做编码器）
+│   ├── sass-pred/                  ISETP 比较码定位（含「改字节让 nvdisasm 判定」的手法）
+│   ├── mb-branch/                  BRA 的谓词/偏移字段，以及为何要两遍改造
+│   ├── m-c-minimal/                M2-c 的最小容器实验
+│   ├── e2e-if/                     带 if 的 kernel 走完整链路（PTX → cubin → nvdisasm）
 │   └── nv-info/                    .nv.info 格式探查（MAXREG 已定位，其余未解）
 └── .github/workflows/ci.yml        CI（本仓不依赖 GPU/toolkit，故可跑全套）
 ```
@@ -128,7 +155,8 @@ ctxas/
 - 只支持 **hacc 产出的 PTX 子集**（不是通用 PTX 实现）；子集外应明确报错，不做「尽力猜」。
 - 规则目前只有 **R1（`.extern .func` 未定义）/ R2（`.target` 与 `--arch` 不一致）**；
   指令名、操作数、架构门槛、地址空间等规则待做。
-- **SASS 指令编码尚未解决**（S2）：`nvdisasm` 只反汇编、不给 opcode 数值。
+- **SASS 编码只覆盖实测过的指令**（见 `src/sass/instruction.hpp` 的 `Op`）：
+  `nvdisasm` 只反汇编、不给 opcode 数值，每条新指令都得靠差分或改字节验证，未验的不猜。
 - S1 结论只覆盖**空 kernel**；带参数 / shared / 多 kernel / `__launch_bounds__` 未验。
 
 ## 文档索引
@@ -145,6 +173,9 @@ ctxas/
 - [spike/e2e-simple/README.md](spike/e2e-simple/README.md) — 自产 .text 的 e2e（含 700 陷阱与一次错误归因的更正）
 - [spike/sass-regop/README.md](spike/sass-regop/README.md) — 寄存器源编码 + round-trip 验证手段
 - [spike/sass-pred/README.md](spike/sass-pred/README.md) — ISETP/谓词字段 + 控制流为何要独立立项
+- [spike/mb-branch/README.md](spike/mb-branch/README.md) — BRA 编码（谓词 / 偏移 / 两遍改造）
+- [spike/e2e-if/README.md](spike/e2e-if/README.md) — 带 if 的 kernel 端到端，含与 ptxas 的形态对照
+- [docs/mb-gaps.md](docs/mb-gaps.md) — 指令编码缺口（setp / f32 / 容器打包等）与已解部分
 - [spike/nv-info/README.md](spike/nv-info/README.md) — .nv.info 格式（M-c 的前置）
 - [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) ·
   [CHANGELOG.md](CHANGELOG.md)
@@ -159,6 +190,6 @@ ctxas/
 
 ## 尚未完成
 
-- **建仓决策**（独立 git 仓 / 并入 `hacc/tools/`）——当前 `ctxas/` 尚未 `git init`。
+- ~~建仓决策~~：已 `git init` 并推到 `github.com:noisystreet/ctxas`（`main`）。
 - 规则 R3–R6、M1 的 `hacc_add_ctxas_test()` 钩子、S2 差分实验、fuzz 加固。
   完整清单见 [docs/plan.md §11](docs/plan.md) 与 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 的 Open Decisions。
