@@ -46,6 +46,16 @@
   反向验证：把 STG 数据寄存器错放 word0 byte2 → 红（`867905…` vs `867900…`）；
   u32/u8 宽度互换 → 红（`0419…` vs `0411…`）。
 
+- **M-a 第三批：`emit-text` + e2e**（2026-12-09）：新增 `src/sass/parse.*`（SASS 文本 → `Insn`，
+  测试与工具共用同一实现）、CLI 子命令 `ctxas emit-text <spec> -o <out>`、`Op::Uldc64` / `Op::Nop`
+  （golden 共 18 条）。
+- **e2e 通过**（`spike/e2e-simple/`）：ctxas 自产的 256 字节 `.text` 塞进真实 cubin 容器，
+  驱动 load+launch+sync 成功、`out[0] == 42`。
+  过程中发现两条**只给 700 不报错**的硬约束：① 访存必须自带 `ULDC.64 UR4, c[0x0][0x118]`
+  （global memory descriptor）；② `[R2.64]` 是 R2:R3 拼的 64 位地址，高 32 位要显式 `MOV R3`。
+  这两条 golden 与字节比对都发现不了，只能靠 e2e。
+- 反向验证：`STG` 偏移改 `+0x4` → 数值错（实得 0）；`kControlWord = 0` → 挂住（rc=124）；回滚复绿。
+
 ### Notes
 
 - **反向验证**（AGENTS 纪律 ②）：R1 拿掉「跳过紧邻 `.func`」→ 单元与 CLI 双红；

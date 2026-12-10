@@ -27,6 +27,7 @@ VARIANTS = {
     "imad_mov_const": [],  # 由模板本身的参数加载产生（见下 expected_mnemonic）
     # MOV —— 另一种「搬常量」形态，ptxas 在上下文不同时会选它
     "mov_const": [],  # 同上
+    "uldc64": [],  # 同上：抓 ULDC.64 UR4, c[0x0][0x118]
     # IADD3 —— 加法（减法靠 negate 位，不单独占 opcode）
     "iadd3_reg": ["add.u32 %0, %1, %2;"],
     # LOP3.LUT —— and/or/xor 共用一条编码，只差 LUT
@@ -44,6 +45,7 @@ VARIANTS = {
 EXPECT = {
     "imad_mov_const": "IMAD.MOV.U32",
     "mov_const": "MOV",
+    "uldc64": "ULDC",
     "iadd3_reg": "IADD3",
     "lop3_and": "LOP3",
     "lop3_or": "LOP3",

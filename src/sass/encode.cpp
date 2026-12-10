@@ -36,7 +36,7 @@ bool valid_reg(int reg) {
 
 // 参数校验。拆出来是为了让 `encode` 本体只做「拼字」，CCN 压在门槛内。
 EncodeError validate(const Insn& insn) {
-    if (insn.op == Op::Exit) {
+    if (has_no_operands(insn.op)) {
         return EncodeError::None;
     }
     if (!valid_reg(insn.dst) || !valid_reg(insn.src_tail) || !valid_reg(insn.addr_reg)) {
@@ -57,8 +57,12 @@ EncodeError validate(const Insn& insn) {
 
 std::uint32_t word0_for(const Insn& insn) {
     const std::uint32_t opcode = static_cast<std::uint32_t>(insn.op);
-    if (insn.op == Op::Exit) {
+    if (has_no_operands(insn.op)) {
         return opcode;
+    }
+    if (insn.op == Op::Uldc64) {
+        // 目标是 uniform register（URn），同样占 byte2；没有 byte3 源。
+        return opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
     }
     if (is_mem(insn.op)) {
         // STG 的 word0 byte2 观测恒为 0；LDG 放目的寄存器。
@@ -70,7 +74,7 @@ std::uint32_t word0_for(const Insn& insn) {
 }
 
 std::uint32_t word1_for(const Insn& insn) {
-    if (insn.op == Op::Exit) {
+    if (has_no_operands(insn.op)) {
         return 0;
     }
     if (is_mem(insn.op)) {
@@ -104,6 +108,10 @@ std::uint32_t word2_of_reg(const Insn& insn) {
             return 0x000006ffu;
         case Op::Exit:
             return 0x03800000u;
+        case Op::Uldc64:
+            return 0x00000a00u;
+        case Op::Nop:
+            return 0x00000000u;  // 与实测 NOP 一致（word3 也恰好等于 kControlWord）
         default:
             break;
     }
@@ -138,6 +146,13 @@ std::string src_of(const Insn& insn) {
     } else {
         std::snprintf(buf, sizeof(buf), "0x%x", insn.imm);
     }
+    return buf;
+}
+
+// uniform register 的写法是 `URn`（与 `Rn` 是不同的寄存器堆）。
+std::string ur_name(int ur) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "UR%d", ur);
     return buf;
 }
 
@@ -176,6 +191,8 @@ std::string format_reg_insn(const Insn& insn) {
                    src_of(insn) + ", RZ";
         case Op::Exit:
             return "EXIT";
+        case Op::Nop:
+            return "NOP";
         default:
             break;
     }
@@ -224,7 +241,13 @@ const char* to_string(EncodeError error) {
 }
 
 std::string to_string(const Insn& insn) {
-    return is_mem(insn.op) ? format_mem_insn(insn) : format_reg_insn(insn);
+    if (is_mem(insn.op)) {
+        return format_mem_insn(insn);
+    }
+    if (insn.op == Op::Uldc64) {
+        return "ULDC.64 " + ur_name(insn.dst) + ", " + src_of(insn);
+    }
+    return format_reg_insn(insn);
 }
 
 }  // namespace ctxas::sass

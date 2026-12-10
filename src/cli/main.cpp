@@ -3,10 +3,13 @@
 // 用法：
 //   ctxas --version
 //   ctxas check <file.ptx> [--arch=sm_XY]
+//   ctxas emit-text <spec.sass> -o <out.bin>     （SASS 文本 → .text 字节，e2e 用）
 //
 // 退出码约定（与 hacc 的诊断脚本口径一致）：
 //   0 = 通过；1 = 有诊断（PTX 有问题）；2 = 用法/IO 错误。
 #include <cstdio>
+#include <fstream>
+#include <iterator>
 #include <string>
 #include <vector>
 
@@ -14,6 +17,9 @@
 #include "check/extern_func.hpp"
 #include "ptx/source.hpp"
 #include "ptx/token.hpp"
+#include "sass/encode.hpp"
+#include "sass/instruction.hpp"
+#include "sass/parse.hpp"
 #include "support/version.hpp"
 
 namespace {
@@ -24,6 +30,7 @@ constexpr const char* kUsage =
     "用法：\n"
     "  ctxas --version\n"
     "  ctxas check <file.ptx> [--arch=sm_XY]\n"
+    "  ctxas emit-text <spec.sass> -o <out.bin>\n"
     "\n"
     "退出码：0 通过 / 1 有诊断 / 2 用法或 IO 错误\n";
 
@@ -90,6 +97,99 @@ int run_check(const CheckOptions& opts) {
     return 0;
 }
 
+// ---------------------------------------------------------------- emit-text
+
+// 把一段 SASS 文本（每行一条，`#` 起注释）编成 `.text` 字节。
+//
+// 这是 M-a 的 e2e 入口：还没有 PTX 前端时，用它把「人写的 SASS」变成可加载的代码段，
+// 再配合真实 cubin 容器，就能验证「我们编出来的字节驱动认不认、跑得对不对」。
+struct EmitOptions {
+    std::string spec_path;
+    std::string out_path;
+};
+
+bool parse_emit_args(int argc, char** argv, EmitOptions& out, std::string* error) {
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (arg == "-o") {
+            if (i + 1 >= argc) {
+                *error = "-o 需要跟一个输出路径";
+                return false;
+            }
+            out.out_path = argv[++i];
+            continue;
+        }
+        if (!arg.empty() && arg[0] == '-') {
+            *error = "未知选项 " + arg;
+            return false;
+        }
+        if (!out.spec_path.empty()) {
+            *error = "只接受一个输入文件（多余的：" + arg + "）";
+            return false;
+        }
+        out.spec_path = arg;
+    }
+    if (out.spec_path.empty()) {
+        *error = "缺少输入文件";
+        return false;
+    }
+    if (out.out_path.empty()) {
+        *error = "缺少 -o 输出路径";
+        return false;
+    }
+    return true;
+}
+
+bool read_file(const std::string& path, std::string& out, std::string* error) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        *error = "无法打开 " + path;
+        return false;
+    }
+    out.assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return true;
+}
+
+int run_emit_text(const EmitOptions& opts) {
+    std::string text;
+    std::string error;
+    if (!read_file(opts.spec_path, text, &error)) {
+        std::fprintf(stderr, "ctxas: %s\n", error.c_str());
+        return 2;
+    }
+
+    std::vector<ctxas::sass::Insn> insns;
+    if (!ctxas::sass::parse_text(text, insns, error)) {
+        std::fprintf(stderr, "ctxas: %s: %s\n", opts.spec_path.c_str(), error.c_str());
+        return 1;
+    }
+
+    std::vector<std::uint8_t> bytes;
+    bytes.reserve(insns.size() * ctxas::sass::kInsnSize);
+    for (std::size_t i = 0; i < insns.size(); ++i) {
+        const ctxas::sass::EncodeResult encoded = ctxas::sass::encode(insns[i]);
+        if (!encoded.ok()) {
+            // 报第几条 + 那条的渲染形式，用户才定位得到。
+            std::fprintf(stderr, "ctxas: %s: 第 %zu 条编码失败（%s）：%s\n", opts.spec_path.c_str(),
+                         i + 1, ctxas::sass::to_string(encoded.error),
+                         ctxas::sass::to_string(insns[i]).c_str());
+            return 1;
+        }
+        bytes.insert(bytes.end(), encoded.bytes.begin(), encoded.bytes.end());
+    }
+
+    std::ofstream out(opts.out_path, std::ios::binary);
+    if (!out) {
+        std::fprintf(stderr, "ctxas: 无法写入 %s\n", opts.out_path.c_str());
+        return 2;
+    }
+    out.write(reinterpret_cast<const char*>(bytes.data()),
+              static_cast<std::streamsize>(bytes.size()));
+    std::printf("ctxas: %zu 条指令 → %s（%zu 字节）\n", insns.size(), opts.out_path.c_str(),
+                bytes.size());
+    return 0;
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -104,6 +204,14 @@ int main(int argc, char** argv) {
     if (command == "--help" || command == "-h") {
         std::fputs(kUsage, stdout);
         return 0;
+    }
+    if (command == "emit-text") {
+        EmitOptions opts;
+        std::string error;
+        if (!parse_emit_args(argc, argv, opts, &error)) {
+            return usage_error(error);
+        }
+        return run_emit_text(opts);
     }
     if (command != "check") {
         return usage_error("未知子命令 " + command);

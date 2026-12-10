@@ -175,8 +175,12 @@ LLVM 的 NVPTX 只做 **IR → PTX 输出**，不做 PTX 汇编、也不产 ELF 
   实测字节 + `test_sass_encode` 双档断言。已覆盖 7 个编码形态：`IMAD.MOV`(imm/const) / `MOV`(const) /
   `IADD3` / `LOP3`(3 个 LUT) / `SHF` / `EXIT`；**访存 `STG.E`/`LDG.E`（u32 + STG 的 u8）也已落地**，
   字段见 [`../spike/sass-mem/README.md`](../spike/sass-mem/README.md) —— 注意 `STG` 的数据寄存器在
-  word1、`LDG` 的在 word0，且内存偏移**不 <<6**）。**剩下：指令选择器（PTX→Insn）、
-  M-b 寄存器分配**）。规模已量化（hacc 52 个 PTX 产物统计）：约 **20～25 条 opcode**
+  word1、`LDG` 的在 word0，且内存偏移**不 <<6**）。
+  **e2e 已通（2026-12-09）**：`ctxas emit-text` 产的 `.text` 塞进真实 cubin 容器，驱动
+  load+launch+sync 成功、`out[0] == 42`（[`../spike/e2e-simple/`](../spike/e2e-simple/README.md)）。
+  期间发现两条「只给 700 不报错」的硬约束：访存必须自带 `ULDC.64 UR4, c[0x0][0x118]`
+  （global descriptor），且 `[R2.64]` 的地址高 32 位要显式装进 R3。
+  **剩下：指令选择器（PTX→Insn）、M-b 寄存器分配**）。规模已量化（hacc 52 个 PTX 产物统计）：约 **20～25 条 opcode**
   覆盖绝大多数用例 —— `ld/st/add/mov/mul/mad/fma/cvta/setp/selp/bra/shr/shl/and/or/xor/not/cvt/
   atom/bar/shfl/sub/ret`，外加 `wmma`(19 次) 与 `cp.async`(5 次) 这类**多指令序列**（后放）。
 - **M-b 寄存器分配**（先线性扫描，不做 bank 优化；`__launch_bounds__` 显式给上限时才能对照）。

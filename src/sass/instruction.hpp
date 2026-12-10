@@ -33,6 +33,8 @@ enum class Op : std::uint16_t {
     StgE = 0x7986,          // STG.E[.U8] [Ra.64+off], Rs
     LdgE = 0x7981,          // LDG.E[.U8] Rd, [Ra.64+off]
     Exit = 0x794d,          // EXIT
+    Uldc64 = 0x7ab9,        // ULDC.64 URn, c[0][off]（global memory descriptor）
+    Nop = 0x7918,           // NOP（填充用）
 };
 
 // 访存宽度。目前只测了 u32 / u8 两档；未测的宽度不猜，调用方要自己扩。
@@ -43,6 +45,11 @@ enum class MemWidth : std::uint8_t {
 
 [[nodiscard]] inline bool is_mem(Op op) {
     return op == Op::StgE || op == Op::LdgE;
+}
+
+// 没有操作数的指令：编码时只用 opcode，不碰寄存器字段。
+[[nodiscard]] inline bool has_no_operands(Op op) {
+    return op == Op::Exit || op == Op::Nop;
 }
 
 // 一条指令的编码输入。字段按"编码上的作用"命名，不按 SASS 语法的操作数顺序。
