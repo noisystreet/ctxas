@@ -216,9 +216,12 @@ ELF 头的 `e_phnum` 一个字段就能让整个文件从「能跑」变成「dr
 我们给每个非 `shstrtab/strtab/symtab` 的段都产一个 `STT_SECTION`，
 ptxas 只给部分段产。多出来的符号不影响加载。
 
-### ⚠️ 一个已知瑕疵：`sh_info` 写错了
+### ~~一个已知瑕疵：`sh_info` 写错了~~（已修）
 
-生成的 `.symtab` 里 `k` 在下标 **11**，但段头的 `sh_info` 写的是 **8**（应为 11）。
+> **已修复**：加了一段同步 —— `maybe_rebuild_symbols()` 之后用 `all[i].info` 覆盖
+> `all_infos[i]`。现在生成 12 条符号时 `sh_info=11`，与 `k` 的下标一致。
+
+原本生成的 `.symtab` 里 `k` 在下标 **11**，但段头的 `sh_info` 写的是 **8**（应为 11）。
 
 原因：`infos` 数组是在 `resolve_refs()` 里从**原始段**算出来的，而
 `rebuild_symbols()` 之后才改 `all[i].info` —— 两边没同步。

@@ -274,6 +274,17 @@ void maybe_rebuild_symbols(const Header& header, std::vector<OutSection>& all) {
     }
 }
 
+// `.symtab` 的 `sh_info` 被 `rebuild_symbols()` 改过，而 `infos` 是从**原始段**算的 ——
+// 不同步就会把「第一个 GLOBAL 符号的下标」写错（实测写成 8，实际是 11）。
+// driver 不靠这个字段找 kernel（靠扫 STT_FUNC），但它是逻辑错误。
+void sync_symtab_info(const std::vector<OutSection>& all, std::vector<std::uint32_t>& all_infos) {
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        if (all[i].name == ".symtab") {
+            all_infos[i] = all[i].info;
+        }
+    }
+}
+
 }  // namespace
 
 std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
@@ -322,6 +333,7 @@ std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
     all_infos.reserve(infos.size() + 1);
     all_infos.push_back(0);
     all_infos.insert(all_infos.end(), infos.begin(), infos.end());
+    sync_symtab_info(all, all_infos);
 
     const std::uint16_t shnum = static_cast<std::uint16_t>(all.size() + 1);  // + SHT_NULL
     const std::uint16_t shstrndx = 1;  // `.shstrtab` 恒在索引 1
