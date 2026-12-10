@@ -1,0 +1,52 @@
+// 从「段列表」组一个 ELF64 cubin（M-c：自产容器）。
+//
+// 当前阶段只做**布局**：段内容由调用方给（可以抄自 ptxas 产的模板），
+// 本模块负责 ELF 头、段偏移/对齐、段名字符串表、段表这些结构性部分。
+// 「连内容都自己算」（`.note.nv.*` / `.symtab`）是下一阶段。
+//
+// 段集合的依据是 `spike/m-c-minimal/` 的减法实验：9 个段足够 load + launch。
+#pragma once
+
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+namespace ctxas::cubin {
+
+// 一个要写进 cubin 的段。
+//
+// `link_name` 非空时表示 sh_link 指向那个段的**索引**（用名字而不是下标，
+// 调用方就不必关心段的排列顺序，也允许前向引用）。空表示 sh_link = 0。
+struct OutSection {
+    std::string name;
+    std::uint32_t type = 0;
+    std::uint64_t flags = 0;
+    std::vector<std::uint8_t> data;
+    std::uint64_t align = 1;
+    std::string link_name;
+    std::uint32_t info = 0;
+    // `info_name` 非空时，sh_info 写「那个段的索引」而不是字面值。
+    // 只有 `.nv.info.<k>` / `.nv.constant0.<k>` 这类「info 指向 .text」的段才需要；
+    // `.symtab` 的 sh_info 是「第一个全局符号下标」、`.text` 的是 flags，都不能这么处理。
+    std::string info_name;
+};
+
+// ELF 头里那些与布局无关、但 driver 会看的字段。
+struct Header {
+    // e_flags：sm_89 的 ptxas 产出是 0x6005904（见 spike/m-c-minimal/README.md）。
+    std::uint32_t e_flags = 0x6005904;
+    // e_machine：EM_CUDA = 0xbe。
+    std::uint16_t e_machine = 0xbe;
+};
+
+// 组 cubin。
+//
+// 会自动追加一个 `.shstrtab` 段（调用方不要自己带名字表）；段表放在文件末尾。
+// 段顺序 = 传入顺序，但**第一个段恒为 SHT_NULL**（ELF 惯例，索引 0 保留）。
+//
+// 失败情形：段名重复、`link_name` 指向不存在的段、段数超过 0xFFFF。
+std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
+                                               const Header& header);
+
+}  // namespace ctxas::cubin

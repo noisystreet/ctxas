@@ -23,8 +23,13 @@ namespace ctxas::cubin {
 // 传入 `sections()` 的那个 buffer 比 `Section` 活得久。
 struct Section {
     std::string_view name;
+    std::uint32_t type = 0;
+    std::uint64_t flags = 0;
     std::uint64_t offset = 0;
     std::uint64_t size = 0;
+    std::uint32_t link = 0;  // 原值：段索引（不是名字）
+    std::uint32_t info = 0;
+    std::uint64_t align = 0;
 };
 
 // 解析 ELF64 section header table。非 ELF64 / 头部自相矛盾时返回空 vector。

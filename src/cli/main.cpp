@@ -24,6 +24,7 @@
 #include "check/extern_func.hpp"
 #include "codegen/lower.hpp"
 #include "cubin/cubin_file.hpp"
+#include "cubin/writer.hpp"
 #include "ptx/source.hpp"
 #include "ptx/token.hpp"
 #include "sass/encode.hpp"
@@ -42,6 +43,7 @@ constexpr const char* kUsage =
     "  ctxas emit-text <spec.sass> -o <out.bin>\n"
     "  ctxas lower <file.ptx> [-o <out.sass>]\n"
     "  ctxas patch-cubin <in.cubin> [-o <out.cubin>] [--param-size=N] [--kernel=NAME]\n"
+    "  ctxas rebuild-cubin <in.cubin> -o <out.cubin> [--text FILE] [--keep-debug]\n"
     "\n"
     "退出码：0 通过 / 1 有诊断 / 2 用法或 IO 错误\n";
 
@@ -469,6 +471,213 @@ int cmd_patch_cubin(int argc, char** argv) {
     return run_patch_cubin(opts);
 }
 
+// ---------------------------------------------------------------- rebuild-cubin
+
+// 用**自己的 writer** 重新组装一个 cubin：段内容抄自输入（可以来自 ptxas），
+// 但 ELF 头、段偏移/对齐、名字表、段表全部由 `cubin::build()` 重算。
+//
+// 这是 M-c「自产容器」的第一步：先证明**布局会写**，再换成自己算 note/symtab。
+// 默认丢掉减法实验确认可删的段（debug/callgraph/全局 nv.info），
+// `--keep-debug` 保留，用来对照。
+struct RebuildOptions {
+    std::string in_path;
+    std::string out_path;
+    std::string text_path;  // 非空则替换 `.text.*` 的内容
+    bool keep_debug = false;
+};
+
+// 减法实验的结论：这些段可以清零而不影响执行。`.shstrtab` 由 writer 自己补，也必须排掉。
+bool is_droppable(std::string_view name) {
+    return name == ".shstrtab" || name == ".debug_frame" || name == ".rel.debug_frame" ||
+           name == ".nv.callgraph" || name == ".nv.info";
+}
+
+// 吃一个参数。返回 false = 有错（错误信息写进 error）。
+// 拆出来只为把 `parse_rebuild_args` 的分支数控制在 ccn 阈值内。
+bool consume_rebuild_arg(const std::string& arg, int& i, int argc, char** argv, RebuildOptions& out,
+                         std::string* error) {
+    if (arg == "-o" || arg == "--text") {
+        if (i + 1 >= argc) {
+            *error = arg + " 需要跟一个路径";
+            return false;
+        }
+        (arg == "-o" ? out.out_path : out.text_path) = argv[++i];
+        return true;
+    }
+    if (arg == "--keep-debug") {
+        out.keep_debug = true;
+        return true;
+    }
+    if (!arg.empty() && arg[0] == '-') {
+        *error = "未知选项 " + arg;
+        return false;
+    }
+    if (!out.in_path.empty()) {
+        *error = "只接受一个输入文件（多余的：" + arg + "）";
+        return false;
+    }
+    out.in_path = arg;
+    return true;
+}
+
+bool parse_rebuild_args(int argc, char** argv, RebuildOptions& out, std::string* error) {
+    for (int i = 2; i < argc; ++i) {
+        const std::string arg = argv[i];
+        if (!consume_rebuild_arg(arg, i, argc, argv, out, error)) {
+            return false;
+        }
+    }
+    if (out.in_path.empty() || out.out_path.empty()) {
+        *error = "需要输入 cubin 与 -o 输出路径";
+        return false;
+    }
+    return true;
+}
+
+// 哪些段不该传给 writer：
+//   * SHT_NULL —— writer 自己在索引 0 补一个；
+//   * 原 `.shstrtab` —— writer 会重建，留着就成两份（实测会让整体索引 +1）；
+//   * 减法实验确认可删的（除非 --keep-debug）。
+bool should_skip(const ctxas::cubin::Section& sec, bool keep_debug) {
+    if (sec.type == 0 || sec.name.empty()) {
+        return true;
+    }
+    if (sec.name == ".shstrtab") {
+        return true;
+    }
+    return !keep_debug && is_droppable(sec.name);
+}
+
+// 把读出来的段转成 writer 的入参：索引形式的 sh_link 换成段名。
+std::vector<ctxas::cubin::OutSection> to_out_sections(
+    const std::vector<std::uint8_t>& raw, const std::vector<ctxas::cubin::Section>& secs,
+    const RebuildOptions& opts) {
+    std::vector<ctxas::cubin::OutSection> out;
+    // `sh_link` 是「段表第几项」（**含**索引 0 的 SHT_NULL），所以下面查名字时
+    // 必须用完整的 secs —— 不能只在「保留的段」里找，否则整体错位一位。
+    // `sections()` 会把 SHT_NULL 一起返回（name 为空、type 为 0），这里依赖这一点。
+    const auto name_of = [&secs](std::uint32_t idx) -> std::string {
+        return idx < secs.size() ? std::string(secs[idx].name) : std::string();
+    };
+    for (const auto& sec : secs) {
+        if (should_skip(sec, opts.keep_debug)) {
+            continue;
+        }
+        ctxas::cubin::OutSection o;
+        o.name = std::string(sec.name);
+        o.type = sec.type;
+        o.flags = sec.flags;
+        o.align = sec.align == 0 ? 1 : sec.align;
+        o.info = sec.info;
+        // `.nv.info.<k>` / `.nv.constant0.<k>` 的 sh_info 是**段索引**（指向 `.text`）。
+        // 段被重排后字面值就失效了 —— 实测 driver 会浮点异常崩，所以改成按名字引用。
+        const bool info_is_section =
+            sec.name.rfind(".nv.info.", 0) == 0 || sec.name.rfind(".nv.constant0.", 0) == 0;
+        if (info_is_section && sec.info < secs.size()) {
+            o.info_name = std::string(secs[sec.info].name);
+        }
+        o.link_name = name_of(sec.link);
+        o.data.assign(raw.begin() + static_cast<std::ptrdiff_t>(sec.offset),
+                      raw.begin() + static_cast<std::ptrdiff_t>(sec.offset + sec.size));
+        out.push_back(std::move(o));
+    }
+    return out;
+}
+
+// 用 `--text` 的内容替换 `.text.*` 段。同尺寸是硬要求（这里不做重排版，
+// 因为 `.text` 里可能有对自身偏移的引用）—— 尺寸不符就是调用方的错。
+bool replace_text(const RebuildOptions& opts, std::vector<ctxas::cubin::OutSection>& outs,
+                  std::string* error) {
+    if (opts.text_path.empty()) {
+        return true;
+    }
+    std::string t;
+    if (!read_file(opts.text_path, t, error)) {
+        return false;
+    }
+    const std::vector<std::uint8_t> text(t.begin(), t.end());
+    for (auto& o : outs) {
+        if (o.name.rfind(".text.", 0) != 0) {
+            continue;
+        }
+        if (o.data.size() != text.size()) {
+            *error = "替换 .text 需同尺寸（段 " + std::to_string(o.data.size()) + " vs 文件 " +
+                     std::to_string(text.size()) + "）";
+            error->clear();  // 尺寸不符算「有诊断」而非 IO 错，调用方按 1 返回
+            return false;
+        }
+        o.data = text;
+    }
+    return true;
+}
+
+int run_rebuild_cubin(const RebuildOptions& opts) {
+    std::string raw_str;
+    std::string error;
+    if (!read_file(opts.in_path, raw_str, &error)) {
+        std::fprintf(stderr, "ctxas: %s\n", error.c_str());
+        return 2;
+    }
+    const std::vector<std::uint8_t> raw(raw_str.begin(), raw_str.end());
+    auto sections = ctxas::cubin::sections(raw);
+    if (sections.empty()) {
+        std::fprintf(stderr, "ctxas: %s：不是可解析的 ELF64 cubin\n", opts.in_path.c_str());
+        return 1;
+    }
+
+    auto outs = to_out_sections(raw, sections, opts);
+    if (!replace_text(opts, outs, &error)) {
+        std::fprintf(stderr, "ctxas: %s\n", error.c_str());
+        return error.empty() ? 1 : 2;
+    }
+
+    const auto built = ctxas::cubin::build(std::move(outs), ctxas::cubin::Header{});
+    if (!built) {
+        std::fprintf(stderr, "ctxas: 组装失败（段名重复或 link 指不到）\n");
+        return 1;
+    }
+    std::ofstream out(opts.out_path, std::ios::binary);
+    if (!out) {
+        std::fprintf(stderr, "ctxas: 无法写入 %s\n", opts.out_path.c_str());
+        return 2;
+    }
+    out.write(reinterpret_cast<const char*>(built->data()),
+              static_cast<std::streamsize>(built->size()));
+    std::printf("ctxas: %zu 段 -> %zu 字节，已写 %s\n", sections.size(), built->size(),
+                opts.out_path.c_str());
+    return 0;
+}
+
+int cmd_rebuild_cubin(int argc, char** argv) {
+    RebuildOptions opts;
+    std::string error;
+    if (!parse_rebuild_args(argc, argv, opts, &error)) {
+        return usage_error(error);
+    }
+    return run_rebuild_cubin(opts);
+}
+
+// 子命令分派。单独成函数是为了让 `main` 保持「只处理 --version/--help」。
+int dispatch(const std::string& command, int argc, char** argv) {
+    struct Entry {
+        const char* name;
+        int (*run)(int, char**);
+    };
+    static constexpr Entry kEntries[] = {
+        {"check", cmd_check},
+        {"emit-text", cmd_emit_text},
+        {"lower", cmd_lower},
+        {"patch-cubin", cmd_patch_cubin},
+        {"rebuild-cubin", cmd_rebuild_cubin},
+    };
+    for (const auto& e : kEntries) {
+        if (command == e.name) {
+            return e.run(argc, argv);
+        }
+    }
+    return usage_error("未知子命令 " + command);
+}
+
 }  // namespace
 
 int main(int argc, char** argv) {
@@ -484,17 +693,5 @@ int main(int argc, char** argv) {
         std::fputs(kUsage, stdout);
         return 0;
     }
-    if (command == "check") {
-        return cmd_check(argc, argv);
-    }
-    if (command == "emit-text") {
-        return cmd_emit_text(argc, argv);
-    }
-    if (command == "lower") {
-        return cmd_lower(argc, argv);
-    }
-    if (command == "patch-cubin") {
-        return cmd_patch_cubin(argc, argv);
-    }
-    return usage_error("未知子命令 " + command);
+    return dispatch(command, argc, argv);
 }

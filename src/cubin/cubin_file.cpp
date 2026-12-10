@@ -129,7 +129,16 @@ std::optional<Section> decode_section_header(std::span<const std::uint8_t> file,
     if (!name) {
         return std::nullopt;
     }
-    return Section{*name, sec_off, sec_size};
+    Section out;
+    out.name = *name;
+    out.type = read_le32(file, hdr + 0x04);
+    out.flags = read_le64(file, hdr + 0x08);
+    out.offset = sec_off;
+    out.size = sec_size;
+    out.link = read_le32(file, hdr + 0x28);
+    out.info = read_le32(file, hdr + 0x2C);
+    out.align = read_le64(file, hdr + 0x30);
+    return out;
 }
 
 }  // namespace
