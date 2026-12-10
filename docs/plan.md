@@ -182,7 +182,8 @@ LLVM 的 NVPTX 只做 **IR → PTX 输出**，不做 PTX 汇编、也不产 ELF 
   （只装低半 → 野地址）。`ULDC.64 UR4` 经单变量隔离后确认**本例非必需**（去掉仍跑出 42），
   保守保留但不算结论。
   **算术语义已落地**（`add`/`sub`/`and`/`or`/`xor`/`shl`，寄存器源与立即数源都支持）。
-  **剩下：M-b 寄存器分配、控制流（ISETP/BRA）**）。
+  **剩下：控制流**。`spike/sass-pred/` 已定位 ISETP 字段，但建议单独立项
+  （要同时动编码 / CFG liveness / 容器属性三层）**）。
   寄存器源（reg-reg）编码也已落地（[`../spike/sass-regop/`](../spike/sass-regop/README.md)）：
   opcode bit11 清掉 = word1 放寄存器号；`IADD3/LOP3/SHF` 的 reg-reg 形态经 round-trip 验证。
   规模已量化（hacc 52 个 PTX 产物统计）：约 **20～25 条 opcode**
