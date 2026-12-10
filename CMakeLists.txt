@@ -1,0 +1,44 @@
+# ctxas —— PTX 工具链（PTX 校验 → cubin），对标 ptxas 在工具链里的位置。
+#
+# 设计边界（见 AGENTS.md Hard Constraints）：
+#   * 只吃文本 PTX；**不链 EDG、不链 LLVM、不链 coolrt**。
+#   * 不依赖 CUDA toolkit：本文件里的构建目标都不需要 nvcc/nvdisasm/ptxas。
+cmake_minimum_required(VERSION 3.15)
+
+project(ctxas
+    VERSION 0.1.0
+    DESCRIPTION "PTX toolchain: validate PTX and (M2) assemble it into cubin"
+    LANGUAGES CXX)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Debug CACHE STRING "Build type" FORCE)
+endif()
+
+# 告警即错误：新仓从第一天就按这个口径写，后面才不会积重难返。
+add_library(ctxas_warnings INTERFACE)
+target_compile_options(ctxas_warnings INTERFACE
+    $<$<CXX_COMPILER_ID:GNU,Clang,AppleClang>:-Wall;-Wextra;-Werror>)
+
+# 核心库：纯逻辑，不碰 IO 之外的系统调用，便于单测。
+add_library(ctxas_core STATIC
+    src/support/version.cpp
+    src/ptx/source.cpp
+    src/ptx/token.cpp
+    src/check/extern_func.cpp
+    src/check/arch.cpp)
+target_include_directories(ctxas_core PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/src")
+target_compile_definitions(ctxas_core PRIVATE CTXAS_VERSION_STRING="${PROJECT_VERSION}")
+target_link_libraries(ctxas_core PRIVATE ctxas_warnings)
+
+# CLI：只做参数解析与诊断输出，不含规则逻辑。
+add_executable(ctxas src/cli/main.cpp)
+target_link_libraries(ctxas PRIVATE ctxas_core ctxas_warnings)
+
+include(CTest)
+if(BUILD_TESTING)
+    add_subdirectory(tests)
+endif()

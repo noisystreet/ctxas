@@ -1,0 +1,25 @@
+// 人工构造的**负例**：`.extern .func` 声明了 sqrtx、被 `call.uni` 调用，但文件里没有定义。
+//
+// 为什么负例必须是手写的：hacc 的正常产物**不会**带这种形状 —— 它恰恰是「intrinsic 名
+// 或后缀写错，LLVM 静默生成未定义外部调用」时的产物（`vote.*` / `activemask` /
+// `cp.async.commit_group` 都栽过）。所以正例用真实产物快照，负例只能注入。
+//
+// 期望：`ctxas check extern_undefined.ptx` 退出码 1，诊断指向 `call.uni` 那一行（第 19 行）。
+.version 7.0
+.target sm_80
+.address_size 64
+
+.extern .func (.param .b32 func_retval0) sqrtx
+(
+	.param .b32 sqrtx_param_0
+);
+.visible .entry k(
+)
+{
+	call.uni (retval0), 
+sqrtx, 
+(
+	3
+);
+	ret;
+}

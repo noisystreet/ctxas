@@ -1,0 +1,33 @@
+=== 1) PTX → SASS：nvcc -cubin 产出的 cubin 里是什么
+cubin 大小: 3368 字节
+--- 段（注意 .text.<kernel> 是 SASS 二进制，不是 PTX 文本）
+5] .note.nv.tkinfo 00000370
+6] .note.nv.cuinfo 00000414
+7] .nv.info 00000434
+8] .nv.info.k 00000458
+9] .nv.callgraph 000004cc
+.nv.rel.action LOPROC+0xb 
+.nv.constant0.k PROGBITS 
+.text.k PROGBITS 
+--- 开头 8 条 SASS
+        /*0000*/                   MOV R1, c[0x0][0x28] ;
+        /*0010*/                   S2R R6, SR_CTAID.X ;
+        /*0020*/                   S2R R3, SR_TID.X ;
+        /*0030*/                   IMAD R6, R6, c[0x0][0x0], R3 ;
+        /*0040*/                   ISETP.GE.AND P0, PT, R6, c[0x0][0x178], PT ;
+        /*0050*/               @P0 EXIT ;
+        /*0060*/                   MOV R7, 0x4 ;
+        /*0070*/                   ULDC.64 UR4, c[0x0][0x118] ;
+
+=== 2) 指令数对比（PTX 到 SASS 的膨胀比）
+PTX 指令行: 17   SASS 指令行: 32
+
+=== 3) LLVM 能不能替我们产 object / 汇编 PTX
+--- llc -filetype=obj（期望：失败）
+llc: error: target does not support generation of this file type
+--- llvm-mc -triple=nvptx64（期望：失败）
+llvm-mc-19: error: this target does not support assembly parsing.
+
+=== 4) 产物类型自检
+k.cubin: ELF 64-bit LSB executable, NVIDIA CUDA architecture, version 1, statically linked, not stripped
+k.ptx:   ASCII text

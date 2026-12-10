@@ -1,0 +1,20 @@
+源：empty.cubin（14 段，2984 字节）
+变体                                            大小  驱动结果
+--------------------------------------------------------------------------------------------------------
+A 全 14 段（仅重排版）                              2840  ✅ loaded + launched + synced
+F1 置空 debug/note/callgraph/rel 六段           2472  ❌ cuModuleLoadData 拒绝（CUresult=200）
+F2 F1 + 置空 .nv.constant0                    2088  ❌ cuModuleLoadData 拒绝（CUresult=200）
+H 反例：置空 .nv.info.k                          2808  ✅ loaded + launched + synced
+E 全段 + 改名 k2                                2848  ✅ loaded + launched + synced
+B 反例：真删 6 段（重编号）                            2000  ❌ cuModuleLoadData 拒绝（CUresult=200）
+G 只置空 .debug_frame                          2728  ✅ loaded + launched + synced
+G 只置空 .rel.debug_frame                      2824  ✅ loaded + launched + synced
+G 只置空 .note.nv.tkinfo                       2680  ❌ cuModuleLoadData 拒绝（CUresult=200）
+G 只置空 .note.nv.cuinfo                       2808  ❌ cuModuleLoadData 拒绝（CUresult=200）
+G 只置空 .nv.callgraph                         2808  ✅ loaded + launched + synced
+G 只置空 .nv.rel.action                        2824  ❌ cuModuleLoadData 拒绝（CUresult=200）
+F1' 只留必需段（置空可空四段）                           2648  ✅ loaded + launched + synced
+F3 F1' + 置空 .nv.constant0                   2264  ❌ cuLaunchKernel 失败（CUresult=701）
+F4 F1' + 置空 .nv.info（全局）                    2616  ✅ loaded + launched + synced
+F5 F1' + 置空 .symtab 内容                      2432  ❌ cuModuleLoadData 拒绝（CUresult=999）
+I tkinfo 工具名 ptxas→ctxas                    2840  ✅ loaded + launched + synced

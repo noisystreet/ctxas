@@ -1,0 +1,38 @@
+# 构建产物
+build/
+cmake-build-*/
+
+# 编译中间物
+*.o
+*.a
+*.so
+*.dylib
+*.dll
+*.exe
+
+# CMake / 工具产物
+compile_commands.json
+.cache/
+.clangd/
+*.gcda
+*.gcno
+
+# PTX / cubin 产物：**只忽略仓根**。
+# tests/cases/*.ptx 是**有意入库**的用例快照（AGENTS.md 验证纪律 ③：用例必须是
+# hacc 的真实产物），用 `*.ptx` 会把它们一起挡掉 —— hacc 的 .gitignore 踩过同一个坑。
+/*.ptx
+/*.cubin
+/*.o
+
+# Local configuration
+.env
+.env.local
+
+# Editor / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# ctest 临时产物
+Testing/

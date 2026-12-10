@@ -1,0 +1,45 @@
+# 测试入口。三层：
+#   unit/   纯逻辑（tokenizer / 规则），不需要 GPU，也不需要 CUDA toolkit
+#   cases/  PTX 用例（正例 = hacc 真实产物快照；负例 = 人工注入）
+#   scripts/ CLI 断言脚本（退出码 + 输出正则，两条都要过）
+
+function(ctxas_add_unit_test name)
+    add_executable(${name} unit/${name}.cpp)
+    target_link_libraries(${name} PRIVATE ctxas_core ctxas_warnings)
+    target_include_directories(${name} PRIVATE
+        "${CMAKE_CURRENT_SOURCE_DIR}"
+        "${PROJECT_SOURCE_DIR}/src")
+    add_test(NAME ${name} COMMAND ${name})
+endfunction()
+
+ctxas_add_unit_test(test_version)
+ctxas_add_unit_test(test_tokenize)
+ctxas_add_unit_test(test_check_extern)
+ctxas_add_unit_test(test_check_arch)
+
+# ---- CLI 集成 ----
+set(CTXAS_CASES "${CMAKE_CURRENT_SOURCE_DIR}/cases")
+set(CTXAS_CLI_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_cli_diag.sh")
+
+add_test(NAME cli_version COMMAND ctxas --version)
+set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "ctxas 0\\.1\\.")
+
+# 正例：真实 hacc 产物，call 目标都有定义 → 必须 0 退出码、且不误报。
+add_test(NAME cli_check_ok COMMAND ctxas check "${CTXAS_CASES}/hacc_device_call.ptx")
+set_tests_properties(cli_check_ok PROPERTIES PASS_REGULAR_EXPRESSION "OK")
+
+# R1 负例：诊断必须出现，且带符号名（只断退出码会漏掉「报错但说错了原因」）。
+add_test(NAME cli_check_extern_undefined
+    COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 1
+            "只有声明、没有定义.*sqrtx"
+            check "${CTXAS_CASES}/extern_undefined.ptx")
+
+# R2 负例：真实产物是 sm_80，期望 sm_89 → 必须报不一致。
+add_test(NAME cli_check_arch_mismatch
+    COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 1
+            "sm_80.*与 --arch=sm_89 不一致"
+            check "${CTXAS_CASES}/hacc_device_call.ptx" --arch=sm_89)
+
+# 用法错误必须走 2（而不是与「PTX 有问题」的 1 混在一起）。
+add_test(NAME cli_usage_error
+    COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 2 "缺少子命令")

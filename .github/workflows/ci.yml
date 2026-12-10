@@ -1,0 +1,41 @@
+name: CI
+
+# 注意：ctxas 本体**不依赖 GPU 与 CUDA toolkit**，所以 CI 能跑全套检查
+# （这与 hacc 不同 —— hacc 的真机 e2e 需要 uvm，故那边不设 CI）。
+# 本仓当前尚无 git 仓，此文件在建仓后生效。
+
+on:
+  pull_request:
+  push:
+    branches:
+      - main
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Check out repository
+        uses: actions/checkout@v4
+
+      - name: Install toolchain
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake g++ clang-format python3 python3-pip
+          python3 -m pip install --upgrade pre-commit lizard
+
+      - name: Format check
+        run: make fmt-check
+
+      - name: Markdown line width
+        run: make docs-check
+
+      - name: Build and test
+        run: |
+          make build
+          make test
+
+      - name: Complexity gate (lizard)
+        run: make ccn
+
+      - name: Run pre-commit
+        run: pre-commit run --all-files
