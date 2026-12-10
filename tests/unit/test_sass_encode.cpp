@@ -68,20 +68,22 @@ std::uint32_t word_of(const ctxas::sass::EncodeResult& r, int k) {
 void test_branch_parse();
 void test_isetp();
 
+// golden 表清单（M-a 的寄存器型/访存型）。main 长度已经贴着阈值，放外面省地方。
+const char* const kGoldenFiles[] = {
+    "imad_mov_imm",     "imad_mov_imm_small", "imad_mov_const",
+    "mov_const",        "iadd3_reg",          "lop3_and",
+    "lop3_or",          "lop3_xor",           "shf_l",
+    "uldc64",           "stg_e_u32_off0",     "stg_e_u32_off16",
+    "stg_e_u32_off400", "stg_e_u8_off0",      "ldg_e_u32_off0",
+    "ldg_e_u32_off16",
+};
+
 int main() {
     // --- 1) golden 表驱动的双档断言 ---
     const char* dir = CTXAS_GOLDEN_DIR;
-    const char* files[] = {
-        "imad_mov_imm",     "imad_mov_imm_small", "imad_mov_const",
-        "mov_const",        "iadd3_reg",          "lop3_and",
-        "lop3_or",          "lop3_xor",           "shf_l",
-        "uldc64",           "stg_e_u32_off0",     "stg_e_u32_off16",
-        "stg_e_u32_off400", "stg_e_u8_off0",      "ldg_e_u32_off0",
-        "ldg_e_u32_off16",
-    };
 
     int checked = 0;
-    for (const char* name : files) {
+    for (const char* name : kGoldenFiles) {
         const std::string path = std::string(dir) + "/" + name + ".txt";
         const std::vector<GoldenRow> rows = read_golden_file(path);
         if (rows.empty()) {
@@ -243,8 +245,12 @@ int main() {
             const auto bytes = ctxas::sass::encode(bra).bytes;
             const long long w0 = bytes[0] | (bytes[1] << 8);
             CHECK_EQ(w0, c.want);
-            // word2 与 EXIT 同值：0x03800000 的小端字节是 00 00 80 03。
-            CHECK_EQ(static_cast<long long>(bytes[10]), 0x80);
+            // word2 = 0x0383ffff（小端 ff ff 83 03）。
+            // **早先这里写的是 0x03800000**（照抄 EXIT）—— 那是错的：
+            // spike/mb-branch 只测了 word0/word1，没测 word2。golden 对照才发现。
+            CHECK_EQ(static_cast<long long>(bytes[8]), 0xFF);
+            CHECK_EQ(static_cast<long long>(bytes[9]), 0xFF);
+            CHECK_EQ(static_cast<long long>(bytes[10]), 0x83);
             CHECK_EQ(static_cast<long long>(bytes[11]), 0x03);
         }
 

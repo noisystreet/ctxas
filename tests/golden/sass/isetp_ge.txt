@@ -1,0 +1,3 @@
+# 由 spike/sass-pred/gen_control.py 生成（ptxas 真实产物）
+# 格式：<SASS 文本>\t<16 字节 hex>
+ISETP.GE.U32.AND P0, PT, R0, R3, PT\t0c720000030000007060f00300e40f00

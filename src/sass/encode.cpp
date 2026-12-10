@@ -200,6 +200,10 @@ std::uint32_t word3_for(const Insn& insn) {
     if (is_isetp(insn.op)) {
         return 0x000fe400u;
     }
+    if (is_branch(insn.op)) {
+        // 同 word2：BRA 的控制字也和 kControlWord 不同（实测 0x0fc00000）。
+        return 0x0fc00000u;
+    }
     return kControlWord;
 }
 
@@ -207,7 +211,10 @@ std::uint32_t word2_for(const Insn& insn) {
     // BRA 的 word2 与 EXIT 实测同值。放在这一层而不是 word2_of_reg 里，
     // 是因为后者的 switch 已经贴着 ccn 阈值了。
     if (is_branch(insn.op)) {
-        return 0x03800000u;
+        // 实测 0x0383ffff —— **不是** EXIT 的 0x03800000。
+        // 之前从 EXIT 抄这个值，是因为 spike/mb-branch 只测了 word0/word1，
+        // 没测 word2/word3。golden 对照一跑就露馅了。
+        return 0x0383ffffu;
     }
     if (is_isetp(insn.op)) {
         // 骨架 0x03f00070；比较码在 bit 12..14（`code << 12`），目标谓词在 bit 17..19。
