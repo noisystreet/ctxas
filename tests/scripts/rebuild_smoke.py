@@ -102,6 +102,7 @@ def main() -> int:
             ([], "默认"),
             (["--keep-debug"], "--keep-debug"),
             (["--keep-debug", "--self-symtab", "--sm=89"], "symtab+note 自产"),
+            (["--keep-debug", "--params=8"], "nv.info/constant0 自产"),
         ]
         failed = 0
         for flags, label in cases:
@@ -125,8 +126,9 @@ def main() -> int:
         # 最后一条：`--sm=89` 时 note 必须与 ptxas 产物逐字节相同。
         out = work / "r.cubin"
         subprocess.run([ctxas, "rebuild-cubin", str(base), "-o", str(out),
-                        "--keep-debug", "--sm=89"], check=True, capture_output=True)
-        for name in (".note.nv.cuinfo", ".note.nv.tkinfo"):
+                        "--keep-debug", "--sm=89", "--params=8"], check=True,
+                       capture_output=True)
+        for name in (".note.nv.cuinfo", ".note.nv.tkinfo", ".nv.info.k", ".nv.constant0.k"):
             a = section(base.read_bytes(), name)
             b = section(out.read_bytes(), name)
             if not a or a != b:

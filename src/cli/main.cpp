@@ -486,6 +486,7 @@ struct RebuildOptions {
     bool keep_debug = false;
     bool self_symtab = false;
     std::uint16_t sm_version = 0;
+    std::vector<ctxas::cubin::KernelParam> params;
 };
 
 // 减法实验的结论：这些段可以清零而不影响执行。`.shstrtab` 由 writer 自己补，也必须排掉。
@@ -518,6 +519,27 @@ bool apply_rebuild_sm(const std::string& arg, RebuildOptions& out) {
     return true;
 }
 
+// `--params=8,4,4`：每个 kernel 参数的大小（4 或 8），顺序即声明顺序。
+// 给了它就重建 `.nv.info.*` 与 `.nv.constant0.*`。
+bool apply_rebuild_params(const std::string& arg, RebuildOptions& out) {
+    const auto v = option_value(arg, "--params=");
+    if (!v) {
+        return false;
+    }
+    out.params.clear();
+    std::size_t pos = 0;
+    while (pos < v->size()) {
+        const auto comma = v->find(',', pos);
+        const auto len = comma == std::string::npos ? std::string::npos : comma - pos;
+        out.params.push_back({static_cast<std::uint32_t>(std::stoul(v->substr(pos, len)))});
+        if (comma == std::string::npos) {
+            break;
+        }
+        pos = comma + 1;
+    }
+    return true;
+}
+
 bool is_option(const std::string& arg) {
     return !arg.empty() && arg[0] == '-';
 }
@@ -534,7 +556,8 @@ bool consume_rebuild_arg(const std::string& arg, int& i, int argc, char** argv, 
         (arg == "-o" ? out.out_path : out.text_path) = argv[++i];
         return true;
     }
-    if (apply_rebuild_flag(arg, out) || apply_rebuild_sm(arg, out)) {
+    if (apply_rebuild_flag(arg, out) || apply_rebuild_sm(arg, out) ||
+        apply_rebuild_params(arg, out)) {
         return true;
     }
     if (is_option(arg)) {
@@ -666,6 +689,7 @@ int run_rebuild_cubin(const RebuildOptions& opts) {
     ctxas::cubin::Header header;
     header.rebuild_symtab = opts.self_symtab;
     header.sm_version = opts.sm_version;
+    header.params = opts.params;
     const auto built = ctxas::cubin::build(std::move(outs), header);
     if (!built) {
         std::fprintf(stderr, "ctxas: 组装失败（段名重复或 link 指不到）\n");
