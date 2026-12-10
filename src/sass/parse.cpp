@@ -1,6 +1,8 @@
 #include "sass/parse.hpp"
 
 #include <cstdio>
+#include <cstdlib>
+#include <unordered_map>
 
 namespace ctxas::sass {
 namespace {
@@ -247,9 +249,73 @@ ParseResult parse_mem_insn(const std::string& mnemonic, const std::string& opera
     return result;
 }
 
+// `@P0` / `@!P1` -> pred / pred_not。认不出来就返回 false（不猜）。
+bool parse_pred(const std::string& tok, std::uint8_t& pred, bool& pred_not) {
+    if (tok.size() < 2 || tok[0] != '@') {
+        return false;
+    }
+    std::size_t at = 1;
+    pred_not = false;
+    if (tok[at] == '!') {
+        pred_not = true;
+        ++at;
+    }
+    if (at + 1 >= tok.size() || tok[at] != 'P') {
+        return false;
+    }
+    if (tok[at + 1] < '0' || tok[at + 1] > '9') {
+        return false;
+    }
+    pred = static_cast<std::uint8_t>(tok[at + 1] - '0');
+    return at + 2 == tok.size();
+}
+
+// `BRA <tok>`：tok 是数字就当偏移，否则当标签名（偏移由 parse_text 两遍回填）。
+ParseResult parse_bra(const std::string& operands) {
+    ParseResult result;
+    if (operands.empty()) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::Bra;
+    insn.pred = 7;  // 无条件；谓词由 parse_insn 的外层覆盖
+    // 数字（含负数 / 0x）当偏移，否则当标签名。
+    const bool numeric = !operands.empty() && (operands[0] == '-' || operands[0] == '+' ||
+                                               (operands[0] >= '0' && operands[0] <= '9'));
+    if (numeric) {
+        insn.imm = static_cast<std::uint32_t>(std::strtol(operands.c_str(), nullptr, 0));
+    } else {
+        result.branch_target = operands;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
 }  // namespace
 
+ParseResult parse_insn_body(const std::string& text);
 ParseResult parse_insn(const std::string& text) {
+    // 先剥 `@P0 ` / `@!P1 ` 前缀（SASS 文本里谓词写在助记符前面）。
+    std::uint8_t pred = 7;
+    bool pred_not = false;
+    std::string body = text;
+    if (!body.empty() && body[0] == '@') {
+        const std::size_t sp = body.find(' ');
+        if (sp == std::string::npos || !parse_pred(body.substr(0, sp), pred, pred_not)) {
+            return ParseResult{};
+        }
+        body = body.substr(sp + 1);
+    }
+    ParseResult result = parse_insn_body(body);
+    if (result.ok && pred != 7) {
+        result.insn.pred = pred;
+        result.insn.pred_not = pred_not;
+    }
+    return result;
+}
+
+ParseResult parse_insn_body(const std::string& text) {
     const std::size_t space = text.find(' ');
     const std::string mnemonic = space == std::string::npos ? text : text.substr(0, space);
     if (mnemonic == "EXIT" || mnemonic == "NOP") {
@@ -270,23 +336,65 @@ ParseResult parse_insn(const std::string& text) {
     if (mnemonic.rfind("ULDC", 0) == 0) {
         return parse_uldc_insn(operands);
     }
+    if (mnemonic == "BRA") {
+        return parse_bra(operands);
+    }
     return parse_reg_insn(mnemonic, operands);
 }
 
-bool parse_text(const std::string& text, std::vector<Insn>& out, std::string& error) {
-    out.clear();
+namespace {
+
+// 去首尾空白（标签行判断要用）。
+std::string trim_copy(const std::string& s) {
+    std::size_t b = 0;
+    std::size_t e = s.size();
+    while (b < e && (s[b] == ' ' || s[b] == '\t' || s[b] == '\r')) {
+        ++b;
+    }
+    while (e > b && (s[e - 1] == ' ' || s[e - 1] == '\t' || s[e - 1] == '\r')) {
+        --e;
+    }
+    return s.substr(b, e - b);
+}
+
+// 第一遍：切行、跳过空行与 `#` 注释、收集标签。
+// 返回「指令行」（保留行号给报错用）；标签记成「第几条指令」——分支偏移按指令
+// 索引算，不是按行号。
+std::vector<std::pair<std::size_t, std::string>> collect_lines(
+    const std::string& text, std::unordered_map<std::string, std::size_t>& labels) {
+    std::vector<std::pair<std::size_t, std::string>> out;
     std::size_t line_no = 0;
     std::size_t pos = 0;
+    std::size_t insn_count = 0;
     while (pos <= text.size()) {
         const std::size_t end = text.find('\n', pos);
-        const std::string line =
+        const std::string raw =
             text.substr(pos, end == std::string::npos ? std::string::npos : end - pos);
         pos = end == std::string::npos ? text.size() + 1 : end + 1;
         ++line_no;
 
+        const std::string line = trim_copy(raw);
         if (line.empty() || line[0] == '#') {
             continue;
         }
+        // 标签行：以 `:` 结尾且中间没空格（`.L_x_0:`）。
+        if (line.back() == ':' && line.find(' ') == std::string::npos) {
+            labels.emplace(line.substr(0, line.size() - 1), insn_count);
+            continue;
+        }
+        out.emplace_back(line_no, line);
+        ++insn_count;
+    }
+    return out;
+}
+
+}  // namespace
+
+bool parse_text(const std::string& text, std::vector<Insn>& out, std::string& error) {
+    out.clear();
+    std::unordered_map<std::string, std::size_t> labels;
+    const auto lines = collect_lines(text, labels);
+    for (const auto& [line_no, line] : lines) {
         const ParseResult parsed = parse_insn(line);
         if (!parsed.ok) {
             char buf[64];
@@ -294,7 +402,21 @@ bool parse_text(const std::string& text, std::vector<Insn>& out, std::string& er
             error = buf + line;
             return false;
         }
-        out.push_back(parsed.insn);
+        Insn insn = parsed.insn;
+        if (!parsed.branch_target.empty()) {
+            const auto it = labels.find(parsed.branch_target);
+            if (it == labels.end()) {
+                char buf[64];
+                std::snprintf(buf, sizeof(buf), "第 %zu 行：未知标签 ", line_no);
+                error = buf + parsed.branch_target;
+                return false;
+            }
+            // 目标 = 自身地址 + imm + 16  =>  imm = (目标索引 - 自身索引) * 16 - 16
+            const auto delta =
+                static_cast<long long>(it->second) - static_cast<long long>(out.size());
+            insn.imm = static_cast<std::uint32_t>(delta * 16 - 16);
+        }
+        out.push_back(insn);
     }
     return true;
 }

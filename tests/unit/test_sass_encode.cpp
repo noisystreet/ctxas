@@ -58,6 +58,8 @@ std::vector<GoldenRow> read_golden_file(const std::string& path) {
 
 }  // namespace
 
+void test_branch_parse();
+
 int main() {
     // --- 1) golden 表驱动的双档断言 ---
     const char* dir = CTXAS_GOLDEN_DIR;
@@ -250,5 +252,61 @@ int main() {
         CHECK_EQ(static_cast<long long>(b[7]), 0xFF);
     }
 
+    test_branch_parse();
+
     return ctxas::test::summary("sass_encode");
+}
+
+// 分支解析的用例单独成函数：全塞进 main 会把它顶过 CCN 阈值。
+void test_branch_parse() {
+    using ctxas::sass::Insn;
+    using ctxas::sass::Op;
+    // 标签 + 分支：parse_text 两遍算偏移。
+    //   0: NOP      <- .L_x_0 指向第 1 条
+    //   1: NOP
+    //   2: BRA .L_x_0   -> 目标(1) - 自身(2) = -1 条 = -16 字节，再减 16 得 -32
+    {
+        const std::string src = "NOP\n.L_x_0:\nNOP\nBRA .L_x_0\n";
+        std::vector<Insn> insns;
+        std::string err;
+        CHECK(ctxas::sass::parse_text(src, insns, err));
+        CHECK_EQ(insns.size(), 3u);
+        if (insns.size() == 3) {
+            CHECK(insns[2].op == Op::Bra);
+            CHECK_EQ(static_cast<long long>(static_cast<std::int32_t>(insns[2].imm)), -32);
+            CHECK_EQ(static_cast<long long>(insns[2].pred), 7);  // 无条件
+        }
+
+        // 带谓词前缀的写法也要认。
+        const std::string src2 = "NOP\n.L_y:\nBRA @!P0\n";
+        err.clear();
+        CHECK(!ctxas::sass::parse_text(src2, insns,
+                                       err));  // @!P0 在助记符位置前，这里写成后缀应当失败
+    }
+
+    // 前向分支：目标在后面，偏移为正。
+    {
+        const std::string src = "BRA .L_f\nNOP\n.L_f:\nNOP\n";
+        std::vector<Insn> insns;
+        std::string err;
+        CHECK(ctxas::sass::parse_text(src, insns, err));
+        CHECK_EQ(insns.size(), 3u);
+        if (insns.size() == 3) {
+            // 0: BRA, 目标 2 -> (2-0)*16-16 = 16
+            CHECK_EQ(static_cast<long long>(static_cast<std::int32_t>(insns[0].imm)), 16);
+        }
+    }
+
+    // 谓词前缀单独验一条：`@!P0 BRA .L_x_0`。
+    {
+        const std::string src = "@!P0 BRA .L_x_0\n.L_x_0:\nNOP\n";
+        std::vector<Insn> insns;
+        std::string err;
+        CHECK(ctxas::sass::parse_text(src, insns, err));
+        CHECK_EQ(insns.size(), 2u);
+        if (insns.size() == 2) {
+            CHECK_EQ(static_cast<long long>(insns[0].pred), 0);
+            CHECK(insns[0].pred_not);
+        }
+    }
 }

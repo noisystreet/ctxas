@@ -31,7 +31,10 @@ word2 = 0x03800000           （与 EXIT 同值）
 
 单测覆盖 5 种谓词 + 负偏移，`make check` 全绿。
 
-**但 `lower` 还不会产出 BRA** —— 这是剩下的一半，且要动三个文件。
+**`emit-text` 侧已经做完**（`parse.hpp` / `parse.cpp`）：认标签、认 `BRA <标签>`、
+认谓词前缀 `@P0` / `@!P0`，`parse_text` 改两遍算偏移。单测覆盖前向 / 后向 / 谓词三种。
+
+**还剩 `lower.cpp`**：让它输出 `.L_x_N:` 和 `BRA .L_x_N`。
 
 ### 设计：偏移的「谁算」定在 `emit-text` 侧
 

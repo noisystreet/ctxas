@@ -19,6 +19,9 @@ namespace ctxas::sass {
 struct ParseResult {
     Insn insn;
     bool ok = false;
+    // 非空表示「这是一条 BRA，目标是这个标签」—— 偏移要等所有指令位置定下来
+    // 才能算，所以 parse_insn 只记名字，由 parse_text 两遍回填。
+    std::string branch_target;
 };
 
 // 解析一行 SASS 文本。失败时 `ok = false`（不抛异常 —— 输入来自外部文件）。
