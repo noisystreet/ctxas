@@ -1,0 +1,106 @@
+
+==============================================================================
+[simple] 16 条指令，期望值 42
+  [ 0] IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]            word3=0x000fe400
+  [ 1] IMAD.MOV.U32 R5, RZ, RZ, 0x2a                    word3=0x000fe200
+  [ 2] MOV R2, c[0x0][0x160]                            word3=0x000fe200
+  [ 3] ULDC.64 UR4, c[0x0][0x118]                       word3=0x000fe200
+  [ 4] MOV R3, c[0x0][0x164]                            word3=0x000fca00
+  [ 5] STG.E [R2.64], R5                                word3=0x000fe200
+  [ 6] EXIT                                             word3=0x000fea00
+  [ 7] BRA `(.L_x_0)                                    word3=0x000fc000
+  [ 8] NOP                                              word3=0x000fc000
+  [ 9] NOP                                              word3=0x000fc000
+  [10] NOP                                              word3=0x000fc000
+  [11] NOP                                              word3=0x000fc000
+  [12] NOP                                              word3=0x000fc000
+  [13] NOP                                              word3=0x000fc000
+  [14] NOP                                              word3=0x000fc000
+  [15] NOP                                              word3=0x000fc000
+
+  分组         填充值          结果
+  （不改）       -            ✅ 42 [270ms]
+  all        0x00000000   💀 HANG(>15s)               ← 16 条(0,1,2,3,4,5…)
+  all        0x000fc000   ✅ 42 [319ms]               ← 16 条(0,1,2,3,4,5…)
+  code       0x00000000   💀 HANG(>15s)               ← 6 条(0,1,2,3,4,5)
+  code       0x000fc000   ✅ 42 [271ms]               ← 6 条(0,1,2,3,4,5)
+  ctrl       0x00000000   💀 HANG(>15s)               ← 10 条(6,7,8,9,10,11…)
+  ctrl       0x000fc000   ✅ 42 [302ms]               ← 10 条(6,7,8,9,10,11…)
+  exit_only  0x00000000   💀 HANG(>15s)               ← 1 条(6)
+  exit_only  0x000fc000   ✅ 42 [209ms]               ← 1 条(6)
+  nop_only   0x00000000   ✅ 42 [263ms]               ← 8 条(8,9,10,11,12,13…)
+  nop_only   0x000fc000   ✅ 42 [240ms]               ← 8 条(8,9,10,11,12,13…)
+  nop+bra    0x00000000   ✅ 42 [220ms]               ← 9 条(7,8,9,10,11,12…)
+  nop+bra    0x000fc000   ✅ 42 [260ms]               ← 9 条(7,8,9,10,11,12…)
+
+==============================================================================
+[chain] 16 条指令，期望值 52
+  [ 0] IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]            word3=0x000fe400
+  [ 1] IMAD.MOV.U32 R5, RZ, RZ, 0x34                    word3=0x000fe200
+  [ 2] MOV R2, c[0x0][0x160]                            word3=0x000fe200
+  [ 3] ULDC.64 UR4, c[0x0][0x118]                       word3=0x000fe200
+  [ 4] MOV R3, c[0x0][0x164]                            word3=0x000fca00
+  [ 5] STG.E [R2.64], R5                                word3=0x000fe200
+  [ 6] EXIT                                             word3=0x000fea00
+  [ 7] BRA `(.L_x_0)                                    word3=0x000fc000
+  [ 8] NOP                                              word3=0x000fc000
+  [ 9] NOP                                              word3=0x000fc000
+  [10] NOP                                              word3=0x000fc000
+  [11] NOP                                              word3=0x000fc000
+  [12] NOP                                              word3=0x000fc000
+  [13] NOP                                              word3=0x000fc000
+  [14] NOP                                              word3=0x000fc000
+  [15] NOP                                              word3=0x000fc000
+
+  分组         填充值          结果
+  （不改）       -            ✅ 52 [333ms]
+  all        0x00000000   💀 HANG(>15s)               ← 16 条(0,1,2,3,4,5…)
+  all        0x000fc000   ✅ 52 [303ms]               ← 16 条(0,1,2,3,4,5…)
+  code       0x00000000   💀 HANG(>15s)               ← 6 条(0,1,2,3,4,5)
+  code       0x000fc000   ✅ 52 [359ms]               ← 6 条(0,1,2,3,4,5)
+  ctrl       0x00000000   💀 HANG(>15s)               ← 10 条(6,7,8,9,10,11…)
+  ctrl       0x000fc000   ✅ 52 [369ms]               ← 10 条(6,7,8,9,10,11…)
+  exit_only  0x00000000   💀 HANG(>15s)               ← 1 条(6)
+  exit_only  0x000fc000   ✅ 52 [389ms]               ← 1 条(6)
+  nop_only   0x00000000   ✅ 52 [536ms]               ← 8 条(8,9,10,11,12,13…)
+  nop_only   0x000fc000   ✅ 52 [300ms]               ← 8 条(8,9,10,11,12,13…)
+  nop+bra    0x00000000   ✅ 52 [340ms]               ← 9 条(7,8,9,10,11,12…)
+  nop+bra    0x000fc000   ✅ 52 [328ms]               ← 9 条(7,8,9,10,11,12…)
+
+==============================================================================
+[loop] 104 条指令，期望值 1942881474
+  [ 0] IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]            word3=0x000fe400
+  [ 1] S2R R3, SR_TID.X                                 word3=0x000e2200
+  [ 2] ULDC.64 UR4, c[0x0][0x118]                       word3=0x000fe200
+  [ 3] BSSY B2, `(.L_x_0)                               word3=0x000fe200
+  [ 4] IMAD.MOV.U32 R5, RZ, RZ, RZ                      word3=0x000fe200
+  [ 5] IADD3 R0, R3, 0x64, RZ                           word3=0x001fc800
+  [ 6] ISETP.NE.AND P0, PT, R0, RZ, PT                  word3=0x000fda00
+  [ 7] @!P0 BRA `(.L_x_1)                               word3=0x000fea00
+  [ 8] IADD3 R2, R3, 0x63, RZ                           word3=0x000fe200
+  [ 9] BSSY B1, `(.L_x_2)                               word3=0x000fe200
+  [10] LOP3.LUT R0, R0, 0x3, RZ, 0xc0, !PT              word3=0x000fe200
+  [11] IMAD.MOV.U32 R5, RZ, RZ, RZ                      word3=0x000fe200
+  [12] ISETP.GE.U32.AND P0, PT, R2, 0x3, PT             word3=0x000fe200
+  [13] IMAD.MOV.U32 R2, RZ, RZ, RZ                      word3=0x000fd800
+  [14] @!P0 BRA `(.L_x_3)                               word3=0x000fea00
+  [15] IMAD.IADD R3, R3, 0x1, -R0                       word3=0x000fe200
+  [16] BSSY B0, `(.L_x_4)                               word3=0x000fe200
+  [17] BSSY B3, `(.L_x_5)                               word3=0x000fe200
+  [18] IMAD.MOV.U32 R2, RZ, RZ, RZ                      word3=0x000fe400
+  [19] ISETP.GT.AND P0, PT, R3, -0x64, PT               word3=0x000fe200
+
+  分组         填充值          结果
+  （不改）       -            ✅ 1942881474 [337ms]
+  all        0x00000000   💀 HANG(>15s)               ← 104 条(0,1,2,3,4,5…)
+  all        0x000fc000   ✅ 1942881474 [312ms]       ← 104 条(0,1,2,3,4,5…)
+  code       0x00000000   💀 HANG(>15s)               ← 42 条(0,2,4,5,8,10…)
+  code       0x000fc000   ✅ 1942881474 [377ms]       ← 42 条(0,2,4,5,8,10…)
+  ctrl       0x00000000   💀 HANG(>15s)               ← 30 条(3,9,16,17,25,29…)
+  ctrl       0x000fc000   ✅ 1942881474 [414ms]       ← 30 条(3,9,16,17,25,29…)
+  exit_only  0x00000000   💀 HANG(>15s)               ← 1 条(90)
+  exit_only  0x000fc000   ✅ 1942881474 [317ms]       ← 1 条(90)
+  nop_only   0x00000000   ✅ 1942881474 [264ms]       ← 12 条(92,93,94,95,96,97…)
+  nop_only   0x000fc000   ✅ 1942881474 [340ms]       ← 12 条(92,93,94,95,96,97…)
+  nop+bra    0x00000000   ✅ 1942881474 [338ms]       ← 13 条(91,92,93,94,95,96…)
+  nop+bra    0x000fc000   ✅ 1942881474 [330ms]       ← 13 条(91,92,93,94,95,96…)

@@ -157,7 +157,7 @@ LLVM 的 NVPTX 只做 **IR → PTX 输出**，不做 PTX 汇编、也不产 ELF 
 | # | Spike | 要回答 | 判据 |
 | --- | --- | --- | --- |
 | S1 | 最小 cubin 能否被驱动接受 | 手拼 ELF 装空 kernel，`cuModuleLoadData` 是否接受 | ✅ **已通过（2026-12-09）**：见 [`../spike/cubin-s1/README.md`](../spike/cubin-s1/README.md)。最小必需内容集 = `.text.<k>` / `.note.nv.{tkinfo,cuinfo}` / `.nv.rel.action` / `.nv.constant0.<k>` / `.symtab`（+ strtab/shstrtab）；`.nv.info*` / `.nv.callgraph` / `.debug_frame` 对空 kernel 可空但段表项要留 |
-| S2 | SASS 编码来源 | 差分法能否定位字段并枚举 opcode？ | 🟡 **已完成第一轮（2026-12-09）**：见 [`../spike/sass-s2/README.md`](../spike/sass-s2/README.md)。已定位 opcode（word0 bit 0..15）、目标寄存器（bit 16..23）、立即数（word1）、常量偏移 `<<6` 与 bit9 标记、LOP3 的 LUT（bit 72..79）、IADD3 取反（bit 63）。**关键发现：位运算三条 PTX 共用一个 LOP3 编码（只差 LUT），sub 复用 add 的编码（差取反位）** —— 枚举量大幅低于预估。**未定：调度位（word3）**，它是下一步的唯一硬门槛 |
+| S2 | SASS 编码来源 | 差分法能否定位字段并枚举 opcode？ | ✅ **通过（2026-12-09）**：见 [`../spike/sass-s2/README.md`](../spike/sass-s2/README.md)。已定位 opcode（word0 bit 0..15）、目标寄存器（bit 16..23）、立即数（word1）、常量偏移 `<<6` 与 bit9 标记、LOP3 的 LUT（bit 72..79）、IADD3 取反（bit 63）。**关键发现：位运算三条 PTX 共用一个 LOP3 编码（只差 LUT），sub 复用 add 的编码（差取反位）** —— 枚举量大幅低于预估。调度位（word3）也已验证：填 `0x000fc000` 通用可用、填 `0` 会 hang（`spike/word3/`）—— **不必先做调度计算** |
 | S3 | 性能差多少 | 同一 PTX 用 `ptxas -O0` vs `-O3`，量化朴素实现的落后倍数 | 落后 >10× → 明确只作教学/离线用途 |
 
 **S1 得出的三条硬约束（M-c 直接照此实现）**：
@@ -275,9 +275,12 @@ ELF 的接受度（这是 S1，还没做）；`ptxas` 在禁网环境下的许�
 - [x] **S1（cubin 容器可自产）** —— ✅ 2026-12-09 通过（`spike/cubin-s1/`）
 - [x] **S2 第一轮（差分定位字段）** —— ✅ 2026-12-09（`spike/sass-s2/`）。已定位 opcode / 寄存器 /
       立即数 / 常量偏移 / LOP3 LUT / IADD3 取反位；并发现「共享编码」能显著压缩枚举量。
-- [ ] **S2 下一步（唯一硬门槛）：调度位（word3）**。要验的是「**把 word3 填成固定值产出的 cubin，
-      驱动能否接受并跑出正确结果**」。这条过 → M-a 可按 format 分批推进；不过（调度位必须正确）
-      → 成本显著上升，需先改 plan 的预期。**在这条验证前不要开始写 opcode 表。**
+- [x] **S2 第二步（调度位 word3）** —— ✅ 2026-12-09（`spike/word3/`）。结论：**填 `0x000fc000`
+      （NOP/BRA 原值）通用可用**，三个 kernel（16 / 16 / 104 条，含真分支与依赖链）数值全对；
+      填 `0` 会 hang（单条 `EXIT` 改 0 就挂）。→ **M-a 不必先实现调度计算**，可按 format 分批推进。
+      附带证据：填固定值后依赖链仍算对，支持「Volta+ 有硬件互锁、软件 stall 退化为性能优化」。
+- [ ] **S2 遗留（不阻塞 M-a）**：内存依赖（STG→LDG 同址）、`BAR.SYNC`、`SHFL`/`VOTE` 是否
+      需要 word3 里的等掩码 —— coblas 的内核满地访存，做 M-a 之前应补测。
 - [ ] S2 其余待测：谓词字段（`@P0`）、`ISETP`/`BRA` 等控制流、64 位地址与 LDG/STG 偏移、
       LOP3 的其它布尔组合（`a&~b` 等）
 - [ ] **S3（性能）**：朴素实现 vs `ptxas -O3` 的落后倍数；`ptxas -O0` 可作为「不算调度时」的对照基线
