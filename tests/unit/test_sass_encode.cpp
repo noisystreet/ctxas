@@ -80,6 +80,7 @@ std::string want_word3_hex(ctxas::sass::Op op) {
 
 void test_branch_parse();
 void test_isetp();
+void test_bra_cond_golden();
 
 // golden 表清单（M-a 的寄存器型/访存型）。main 长度已经贴着阈值，放外面省地方。
 const char* const kGoldenFiles[] = {
@@ -113,7 +114,6 @@ const char* const kGoldenFiles[] = {
 int main() {
     // --- 1) golden 表驱动的双档断言 ---
     const char* dir = CTXAS_GOLDEN_DIR;
-
     int checked = 0;
     for (const char* name : kGoldenFiles) {
         const std::string path = std::string(dir) + "/" + name + ".txt";
@@ -307,6 +307,7 @@ int main() {
 
     test_branch_parse();
     test_isetp();
+    test_bra_cond_golden();
 
     return ctxas::test::summary("sass_encode");
 }
@@ -437,5 +438,43 @@ void test_isetp() {
         i.src2_reg = 3;
         const auto r = ctxas::sass::encode(i);
         CHECK_EQ(word_of(r, 0), 0x0500720cu);
+    }
+}
+
+// 从 golden 的 hex 里取第 k 个 32-bit word（小端）。
+std::uint32_t word_from_hex(const std::string& hex, int k) {
+    std::uint32_t w = 0;
+    for (int i = 3; i >= 0; --i) {
+        w = (w << 8) |
+            static_cast<std::uint32_t>(std::stoul(hex.substr(k * 8 + i * 2, 2), nullptr, 16));
+    }
+    return w;
+}
+
+// 真条件分支的 golden 对照。
+//
+// 文本是 `@!P0 BRA `(.L_x_0)` —— 偏移要靠上下文算，单条 parse 恢复不出来，
+// 所以 imm 从 golden 的 word1 反读，只对照前 12 字节（word3 是调度值，不比对）。
+void test_bra_cond_golden() {
+    const std::string path = std::string(CTXAS_GOLDEN_DIR) + "/bra_cond.txt";
+    const std::vector<GoldenRow> rows = read_golden_file(path);
+    CHECK(!rows.empty());
+    for (const GoldenRow& row : rows) {
+        const ctxas::sass::ParseResult parsed = ctxas::sass::parse_insn(row.text);
+        CHECK(parsed.ok);
+        if (!parsed.ok) {
+            continue;
+        }
+        Insn bra = parsed.insn;
+        bra.imm = word_from_hex(row.hex, 1);
+        const auto enc = ctxas::sass::encode(bra);
+        CHECK(enc.ok());
+        const std::string got = hex_of(enc.bytes, 12);
+        const std::string want = row.hex.substr(0, 24);
+        CHECK(got == want);
+        if (got != want) {
+            std::fprintf(stderr, "FAILED(bra_cond): %s\n  got  %s\n  want %s\n", row.text.c_str(),
+                         got.c_str(), want.c_str());
+        }
     }
 }
