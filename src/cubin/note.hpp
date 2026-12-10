@@ -47,4 +47,12 @@ std::vector<std::uint8_t> build_cuinfo(std::uint16_t sm);
 std::optional<std::vector<std::uint8_t>> build_tkinfo(const std::vector<std::uint8_t>& tmpl_desc,
                                                       std::uint16_t sm);
 
+// `.nv.rel.action`：16 字节，**只有首字节 0x73 有意义**。
+//
+// 实测（sm_89 / CUDA 13.4）：
+//   * 整段内容清零 -> load + launch + sync 照常通过
+//   * 只把首字节 0x73 改成 0x74 -> CUresult=200
+// 跨 sm_80/86/89 三个 arch 完全相同；sm_90 干脆没有这个段（新 ABI 不需要）。
+std::vector<std::uint8_t> build_rel_action();
+
 }  // namespace ctxas::cubin

@@ -106,4 +106,11 @@ std::optional<std::vector<std::uint8_t>> build_tkinfo(const std::vector<std::uin
     return build_note(kTkinfoType, desc);
 }
 
+std::vector<std::uint8_t> build_rel_action() {
+    // 后 15 字节实测无关紧要（清零也能跑），但保持 16 字节长度 —— 段大小本身就是元数据。
+    std::vector<std::uint8_t> out(16, 0);
+    out[0] = 0x73;
+    return out;
+}
+
 }  // namespace ctxas::cubin

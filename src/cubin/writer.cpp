@@ -292,11 +292,22 @@ void rebuild_notes(std::uint16_t sm, std::vector<OutSection>& all) {
     }
 }
 
+// `.nv.rel.action`：16 字节、只有首字节 0x73 有意义（见 note.hpp 的注释）。
+void rebuild_rel_action(std::vector<OutSection>& all) {
+    for (auto& s : all) {
+        if (s.name == ".nv.rel.action") {
+            s.data = build_rel_action();
+        }
+    }
+}
+
 // 包装：`sm_version == 0` 表示不改 note。
 void maybe_rebuild_notes(const Header& header, std::vector<OutSection>& all) {
-    if (header.sm_version != 0) {
-        rebuild_notes(header.sm_version, all);
+    if (header.sm_version == 0) {
+        return;
     }
+    rebuild_notes(header.sm_version, all);
+    rebuild_rel_action(all);
 }
 
 // 包装一层：让 `build()` 的 CCN 不因这个开关增加。
