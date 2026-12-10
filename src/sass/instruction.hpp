@@ -1,7 +1,8 @@
-// SASS 指令描述（M-a 的第一批：mov/add/and/or/xor/shl/exit 与它们的常量形态）。
+// SASS 指令描述（M-a：寄存器型 7 个形态 + 访存 2 个形态）。
 //
 // 只描述**编码需要的字段**，不描述语义、不做指令选择 —— 那是后续步骤。
-// 字段布局的来源：`spike/sass-s2/README.md`（差分定位）+ `tests/golden/sass/`（实测字节）。
+// 字段布局的来源：`spike/sass-s2/`（寄存器型差分）、`spike/sass-mem/`（访存差分）、
+// `tests/golden/sass/`（实测字节）。
 #pragma once
 
 #include <cstdint>
@@ -29,19 +30,41 @@ enum class Op : std::uint16_t {
     Iadd3 = 0x7a10,         // IADD3 Rd, Rs, c[0][off], RZ
     Lop3 = 0x7a12,          // LOP3.LUT Rd, Rs, c[0][off], RZ, <lut>, !PT
     ShfL = 0x7a19,          // SHF.L.U32 Rd, Rs, c[0][off], RZ
+    StgE = 0x7986,          // STG.E[.U8] [Ra.64+off], Rs
+    LdgE = 0x7981,          // LDG.E[.U8] Rd, [Ra.64+off]
     Exit = 0x794d,          // EXIT
 };
 
-// 一条指令的编码输入。字段按"编码上的作用"命名，不按 SASS 语法的操作数顺序 ——
-// 后者随 format 变（`STG` 的源寄存器在 word1，而这批指令的在 word0），照着抄容易错。
+// 访存宽度。目前只测了 u32 / u8 两档；未测的宽度不猜，调用方要自己扩。
+enum class MemWidth : std::uint8_t {
+    U32,
+    U8,
+};
+
+[[nodiscard]] inline bool is_mem(Op op) {
+    return op == Op::StgE || op == Op::LdgE;
+}
+
+// 一条指令的编码输入。字段按"编码上的作用"命名，不按 SASS 语法的操作数顺序。
+//
+// **访存与寄存器型的字段位置不同**，这是实测出来的、不是笔误：
+//   STG.E [Ra], Rs → 数据寄存器 Rs 在 word1 bit 0..7，地址寄存器 Ra 在 word0 bit 24..31
+//   LDG.E Rd, [Ra] → 目的寄存器 Rd 在 word0 bit 16..23，地址寄存器 Ra 在 word0 bit 24..31
+// 照语法顺序"dst 在 bit16、src 在 bit24"去套 STG 会编错，所以这里显式区分 `dst` 与 `addr_reg`。
 struct Insn {
     Op op = Op::Exit;
-    int dst = 0;            // 目标寄存器 R0..R255
-    int src_tail = kRz;     // word0 的 byte3：这批指令里是第二个源寄存器
-    std::uint32_t imm = 0;  // 立即数原值，或常量 bank 的字节偏移（看 imm_is_const）
+    int dst = 0;         // 寄存器型：目标；STG：源数据；LDG：目的
+    int src_tail = kRz;  // 寄存器型：word0 的 byte3（第二源）
+    int addr_reg = 0;    // 访存：地址寄存器（word0 的 byte3）
+    // imm 的三种解释，由 op 决定：
+    //   寄存器型 + imm_is_const → 常量 bank 的字节偏移（编码时 <<6）
+    //   寄存器型 + !imm_is_const → 立即数原值
+    //   访存                     → 内存偏移（字节，原值，不 <<6）
+    std::uint32_t imm = 0;
     bool imm_is_const = false;
-    std::uint8_t lut = 0;  // 仅 Lop3：三输入真值表（AND=0xc0 / OR=0xfc / XOR=0x3c）
-    bool negate = false;   // 仅 Iadd3：第三源取反（= 减法，不单独占 opcode）
+    std::uint8_t lut = 0;            // 仅 Lop3：三输入真值表（AND=0xc0 / OR=0xfc / XOR=0x3c）
+    bool negate = false;             // 仅 Iadd3：第三源取反（= 减法，不单独占 opcode）
+    MemWidth width = MemWidth::U32;  // 仅访存
 };
 
 // 供诊断/单测用的可读形式，例如 `IADD3 R5, R5, c[0x0][0x16c], RZ`。

@@ -20,6 +20,7 @@ enum class EncodeError {
     None,
     BadRegister,     // 寄存器号不在 0..255
     BadConstOffset,  // 常量 bank 偏移不是 4 字节对齐，或超出 26 位
+    BadMemOffset,    // 访存偏移超出 24 位（word1 的 bit 8..31）
 };
 
 struct EncodeResult {

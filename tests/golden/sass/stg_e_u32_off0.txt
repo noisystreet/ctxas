@@ -1,0 +1,2 @@
+# 由 spike/sass-mem/gen_mem.py 生成；格式：<SASS 文本>	<16 字节 hex>
+STG.E [R2.64], R5	86790002050000000419100c00e20f00

@@ -1,8 +1,10 @@
 // SASS 编码实现。
 //
-// 四个 32-bit word 的分工（sm_89，来自 `spike/sass-s2/`）：
-//   word0: bit 0..15 = opcode、16..23 = 目标寄存器、24..31 = 第二个源寄存器
-//   word1: 立即数原值，或常量 bank 偏移（<<6）
+// 四个 32-bit word 的分工（sm_89，来自 `spike/sass-s2/` 与 `spike/sass-mem/`）：
+//   寄存器型：word0 = opcode | dst<<16 | src<<24；word1 = 立即数 或 常量偏移<<6
+//   访存：    word0 = opcode | (STG: 0 | LDG: dst)<<16 | addr<<24
+//             word1 = STG: 数据寄存器(bit0..7) | 偏移<<8
+//                     LDG: 0x04(bit0..7)     | 偏移<<8
 //   word2: 各 op 自己的修饰域（LOP3 的 LUT 在 bit 72..79 即 word2 的 byte1）
 //   word3: 控制字（统一填 kControlWord，不做调度）
 #include "sass/encode.hpp"
@@ -20,20 +22,33 @@ constexpr std::uint32_t kConstShift = 6;
 constexpr std::uint32_t kConstOffsetMax = 1u << 26;  // 26 位可表示
 constexpr std::uint32_t kNegateBit = 0x80000000u;    // word1 的 bit31（整条指令的 bit 63）
 
+// 访存偏移占 word1 的 bit 8..31，共 24 位，**存原值不 <<6**（实测 0x10 → 0x10）。
+constexpr std::uint32_t kMemOffsetShift = 8;
+constexpr std::uint32_t kMemOffsetMax = 1u << 24;
+
+// LDG 的 word1 低字节观测恒为 0x04。**含义未解**（可能是地址/目的宽度掩码），
+// 这里如实按常量处理；等哪天有反例再改，不编故事。
+constexpr std::uint32_t kLdgWord1Low = 0x04;
+
 bool valid_reg(int reg) {
     return reg >= 0 && reg <= 255;
 }
 
 // 参数校验。拆出来是为了让 `encode` 本体只做「拼字」，CCN 压在门槛内。
 EncodeError validate(const Insn& insn) {
-    const bool uses_regs = insn.op != Op::Exit;
-    if (uses_regs && (!valid_reg(insn.dst) || !valid_reg(insn.src_tail))) {
+    if (insn.op == Op::Exit) {
+        return EncodeError::None;
+    }
+    if (!valid_reg(insn.dst) || !valid_reg(insn.src_tail) || !valid_reg(insn.addr_reg)) {
         return EncodeError::BadRegister;
+    }
+    if (is_mem(insn.op)) {
+        return insn.imm < kMemOffsetMax ? EncodeError::None : EncodeError::BadMemOffset;
     }
     if (!insn.imm_is_const) {
         return EncodeError::None;
     }
-    // 偏移必须 4 字节对齐：编码里低 6 位被丢掉，不对齐的值会被静默截断成别的地址。
+    // 常量偏移必须 4 字节对齐：编码里低 6 位被丢掉，不对齐的值会被静默截断成别的地址。
     if ((insn.imm & 0x3u) != 0 || insn.imm >= kConstOffsetMax) {
         return EncodeError::BadConstOffset;
     }
@@ -45,6 +60,11 @@ std::uint32_t word0_for(const Insn& insn) {
     if (insn.op == Op::Exit) {
         return opcode;
     }
+    if (is_mem(insn.op)) {
+        // STG 的 word0 byte2 观测恒为 0；LDG 放目的寄存器。
+        const std::uint32_t mid = insn.op == Op::LdgE ? static_cast<std::uint32_t>(insn.dst) : 0u;
+        return opcode | (mid << 16) | (static_cast<std::uint32_t>(insn.addr_reg) << 24);
+    }
     return opcode | (static_cast<std::uint32_t>(insn.dst) << 16) |
            (static_cast<std::uint32_t>(insn.src_tail) << 24);
 }
@@ -52,6 +72,11 @@ std::uint32_t word0_for(const Insn& insn) {
 std::uint32_t word1_for(const Insn& insn) {
     if (insn.op == Op::Exit) {
         return 0;
+    }
+    if (is_mem(insn.op)) {
+        const std::uint32_t low =
+            insn.op == Op::StgE ? static_cast<std::uint32_t>(insn.dst) : kLdgWord1Low;
+        return low | (insn.imm << kMemOffsetShift);
     }
     std::uint32_t word = insn.imm_is_const ? (insn.imm << kConstShift) : insn.imm;
     // `sub` 不换 opcode，而是把第三源取反（实测 bit 63）。
@@ -61,10 +86,10 @@ std::uint32_t word1_for(const Insn& insn) {
     return word;
 }
 
-// word2 的固定修饰字（LUT 之外的部分），逐 op 实测所得：
+// 寄存器型的 word2 修饰字，逐 op 实测所得：
 //   IMAD.MOV 与 LOP3 共用 0x078e00ff 的骨架（LOP3 把 LUT 填进 byte1）
 //   MOV 只要 0x00000f00；SHF 是 0x000006ff；EXIT 是 0x03800000
-std::uint32_t word2_for(const Insn& insn) {
+std::uint32_t word2_of_reg(const Insn& insn) {
     switch (insn.op) {
         case Op::ImadMovImm:
         case Op::ImadMovConst:
@@ -79,8 +104,22 @@ std::uint32_t word2_for(const Insn& insn) {
             return 0x000006ffu;
         case Op::Exit:
             return 0x03800000u;
+        default:
+            break;
     }
     return 0;
+}
+
+// 访存的 word2：宽度标志在 byte1（bit 72..79）。实测 u32 = 0x19、u8 = 0x11，差 bit 75。
+std::uint32_t word2_of_mem(const Insn& insn) {
+    if (insn.op == Op::LdgE) {
+        return 0x0c1e1900u;  // 观测只有 u32 一档；.U8 的 LDG 未测，不猜
+    }
+    return insn.width == MemWidth::U8 ? 0x0c101104u : 0x0c101904u;
+}
+
+std::uint32_t word2_for(const Insn& insn) {
+    return is_mem(insn.op) ? word2_of_mem(insn) : word2_of_reg(insn);
 }
 
 std::string reg_name(int reg) {
@@ -106,6 +145,49 @@ std::string lut_of(std::uint8_t lut) {
     char buf[8];
     std::snprintf(buf, sizeof(buf), "0x%02x", lut);
     return buf;
+}
+
+// 地址操作数：`[R2.64]` 或 `[R2.64+0x10]`。
+std::string addr_of(const Insn& insn) {
+    std::string text = "[" + reg_name(insn.addr_reg) + ".64";
+    if (insn.imm != 0) {
+        char buf[24];
+        std::snprintf(buf, sizeof(buf), "+0x%x", insn.imm);
+        text += buf;
+    }
+    return text + "]";
+}
+
+std::string format_reg_insn(const Insn& insn) {
+    switch (insn.op) {
+        case Op::ImadMovImm:
+        case Op::ImadMovConst:
+            return "IMAD.MOV.U32 " + reg_name(insn.dst) + ", RZ, RZ, " + src_of(insn);
+        case Op::MovConst:
+            return "MOV " + reg_name(insn.dst) + ", " + src_of(insn);
+        case Op::Iadd3:
+            return "IADD3 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
+                   (insn.negate ? "-" : "") + src_of(insn) + ", RZ";
+        case Op::Lop3:
+            return "LOP3.LUT " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
+                   src_of(insn) + ", RZ, " + lut_of(insn.lut) + ", !PT";
+        case Op::ShfL:
+            return "SHF.L.U32 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
+                   src_of(insn) + ", RZ";
+        case Op::Exit:
+            return "EXIT";
+        default:
+            break;
+    }
+    return "<unknown>";
+}
+
+std::string format_mem_insn(const Insn& insn) {
+    const std::string suffix = insn.width == MemWidth::U8 ? ".U8" : "";
+    if (insn.op == Op::StgE) {
+        return "STG.E" + suffix + " " + addr_of(insn) + ", " + reg_name(insn.dst);
+    }
+    return "LDG.E" + suffix + " " + reg_name(insn.dst) + ", " + addr_of(insn);
 }
 
 }  // namespace
@@ -135,30 +217,14 @@ const char* to_string(EncodeError error) {
             return "register out of range (0..255)";
         case EncodeError::BadConstOffset:
             return "constant offset must be 4-byte aligned and fit in 26 bits";
+        case EncodeError::BadMemOffset:
+            return "memory offset must fit in 24 bits";
     }
     return "unknown";
 }
 
 std::string to_string(const Insn& insn) {
-    switch (insn.op) {
-        case Op::ImadMovImm:
-        case Op::ImadMovConst:
-            return "IMAD.MOV.U32 " + reg_name(insn.dst) + ", RZ, RZ, " + src_of(insn);
-        case Op::MovConst:
-            return "MOV " + reg_name(insn.dst) + ", " + src_of(insn);
-        case Op::Iadd3:
-            return "IADD3 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
-                   (insn.negate ? "-" : "") + src_of(insn) + ", RZ";
-        case Op::Lop3:
-            return "LOP3.LUT " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
-                   src_of(insn) + ", RZ, " + lut_of(insn.lut) + ", !PT";
-        case Op::ShfL:
-            return "SHF.L.U32 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
-                   src_of(insn) + ", RZ";
-        case Op::Exit:
-            return "EXIT";
-    }
-    return "<unknown>";
+    return is_mem(insn.op) ? format_mem_insn(insn) : format_reg_insn(insn);
 }
 
 }  // namespace ctxas::sass

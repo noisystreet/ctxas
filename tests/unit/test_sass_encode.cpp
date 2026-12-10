@@ -19,6 +19,7 @@
 namespace {
 
 using ctxas::sass::Insn;
+using ctxas::sass::MemWidth;
 using ctxas::sass::Op;
 
 // --- 极简 SASS 文本解析（只为解析 golden 表里的行，不追求通用）---
@@ -180,6 +181,62 @@ Parsed parse_sass(const std::string& text) {
     return parsed;
 }
 
+// `[R2.64]` / `[R4.64+0x10]` → 地址寄存器 + 字节偏移。
+bool parse_addr(const std::string& tok, int& reg, std::uint32_t& offset) {
+    if (tok.size() < 3 || tok.front() != '[' || tok.back() != ']') {
+        return false;
+    }
+    std::string inner = tok.substr(1, tok.size() - 2);  // R4.64+0x10
+    offset = 0;
+    const std::size_t plus = inner.find('+');
+    if (plus != std::string::npos) {
+        if (!parse_hex(inner.substr(plus + 1), offset)) {
+            return false;
+        }
+        inner = inner.substr(0, plus);
+    }
+    const std::size_t dot = inner.find('.');  // 去掉 `.64`
+    if (dot != std::string::npos) {
+        inner = inner.substr(0, dot);
+    }
+    reg = parse_reg(inner);
+    return reg >= 0;
+}
+
+// `STG.E [R2.64+0x10], R5` / `LDG.E R3, [R2.64]` / `STG.E.U8 [R2.64], R5`
+// 单独一条路径：访存的字段位置与寄存器型不同（见 instruction.hpp 的注释），
+// 硬塞进 parse_sass 只会让两边都难读。
+Parsed parse_mem_sass(const std::string& text) {
+    Parsed parsed;
+    const std::size_t space = text.find(' ');
+    if (space == std::string::npos) {
+        return parsed;
+    }
+    const std::string mnemonic = text.substr(0, space);
+    const std::vector<std::string> ops = split_operands(text.substr(space + 1));
+    if (ops.size() < 2) {
+        return parsed;
+    }
+
+    Insn insn;
+    const bool is_stg = mnemonic.rfind("STG", 0) == 0;
+    insn.op = is_stg ? Op::StgE : Op::LdgE;
+    insn.width = mnemonic.find(".U8") != std::string::npos ? MemWidth::U8 : MemWidth::U32;
+
+    // STG 的语法是 `[addr], data`，LDG 是 `data, [addr]` —— 地址总在带方括号的那侧。
+    const std::string& addr_tok = is_stg ? ops[0] : ops[1];
+    const std::string& data_tok = is_stg ? ops[1] : ops[0];
+    std::uint32_t offset = 0;
+    if (!parse_addr(addr_tok, insn.addr_reg, offset)) {
+        return parsed;
+    }
+    insn.imm = offset;
+    insn.dst = parse_reg(data_tok);
+    parsed.insn = insn;
+    parsed.ok = true;
+    return parsed;
+}
+
 std::string hex_of(const std::array<std::uint8_t, ctxas::sass::kInsnSize>& bytes,
                    std::size_t count) {
     std::string out;
@@ -219,9 +276,10 @@ int main() {
     // --- 1) golden 表驱动的逐字节断言 ---
     const char* dir = CTXAS_GOLDEN_DIR;
     const char* files[] = {
-        "imad_mov_imm", "imad_mov_imm_small", "imad_mov_const",
-        "mov_const",    "iadd3_reg",          "lop3_and",
-        "lop3_or",      "lop3_xor",           "shf_l",
+        "imad_mov_imm",  "imad_mov_imm_small", "imad_mov_const",  "mov_const",
+        "iadd3_reg",     "lop3_and",           "lop3_or",         "lop3_xor",
+        "shf_l",         "stg_e_u32_off0",     "stg_e_u32_off16", "stg_e_u32_off400",
+        "stg_e_u8_off0", "ldg_e_u32_off0",     "ldg_e_u32_off16",
     };
 
     int checked = 0;
@@ -233,7 +291,10 @@ int main() {
             return 1;
         }
         for (const GoldenRow& row : rows) {
-            const Parsed parsed = parse_sass(row.text);
+            // 按助记符分派，**不能看有没有方括号** —— `c[0x0][0x28]` 里也有，
+            // 那会把常量引用的寄存器型指令误判成访存（第一版就踩了这个）。
+            const bool is_mem_row = row.text.rfind("STG", 0) == 0 || row.text.rfind("LDG", 0) == 0;
+            const Parsed parsed = is_mem_row ? parse_mem_sass(row.text) : parse_sass(row.text);
             if (!parsed.ok) {
                 std::fprintf(stderr, "FAILED: 解析不了 golden 行：%s\n", row.text.c_str());
                 return 1;
@@ -268,7 +329,7 @@ int main() {
             ++checked;
         }
     }
-    CHECK(checked >= 9);
+    CHECK(checked >= 17);
 
     // --- 2) 编码器的边界：非法输入必须报错，而不是编出垃圾字节 ---
     {
