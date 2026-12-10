@@ -31,20 +31,22 @@
 
 | 期 | 内容 | 状态 |
 | --- | --- | --- |
-| M0 | PTX 解析 + 语义校验 | 🟡 R1/R2 已实现；R3–R6 待做（见 `docs/rules.md`） |
-| M1 | 与 hacc 质量门接线 | ⬜ 未开工 |
-| M2-a | PTX→SASS 指令选择 | 🟢 寄存器型 / 访存 / 分支 / 谓词（ISETP 八码）已实现，golden 双档断言守着 |
-| M2-b | 寄存器分配 | 🟡 线性扫描已实现（`codegen/lower.cpp` 的 `allocate_registers`），未做 bank 优化 |
-| M2-c | ELF / 元数据打包 | 🟡 `rebuild-cubin` 能换 `.text`（**要求同尺寸**）；`.nv.info` 只定位了 MAXREG |
-| M3 | 借驱动 JIT + 缓存（离线 / 低时延） | ⬜ 与 M2 互斥，暂不做 |
+| M0 | PTX 解析 + 语义校验 | 进行中 |
+| M1 | 与 hacc 质量门接线 | 未开工 |
+| M2 | cubin 产出（指令选择 / 寄存器分配 / ELF 打包） | 主体跑通，**未做 GPU 执行验证** |
+| M3 | 借驱动 JIT + 缓存 | 未开工（与 M2 互斥） |
 
-编码层已覆盖的指令见 `src/sass/instruction.hpp` 的 `Op` 枚举；缺口与已知边界见
-[docs/mb-gaps.md](docs/mb-gaps.md)。
+**这里只写粗粒度阶段，不抄「实现了哪几条指令」「哪几条规则」这类细节** ——
+数字和清单会随每次提交漂，抄一份就是漂移源。具体进度以这两处为准：
+
+- 校验规则： [docs/rules.md](docs/rules.md)
+- 指令编码的已解 / 未解： [docs/mb-gaps.md](docs/mb-gaps.md)（已实现哪些 `Op` 看
+  `src/sass/instruction.hpp` 的枚举本身）
 
 已核过的事实（都有脚本 + 实测输出，见 [`spike/`](spike/)）：
 
 - 本工具链**运行链路不经过 `ptxas`**：hacc 只产 PTX，coolrt 用 `cuModuleLoadData` 让驱动 JIT；
-  `ptxas` 只出现在 hacc 质量门的 4 条兜底测试里。
+  `ptxas` 只出现在 hacc 质量门的兜底测试里（具体哪几条见 hacc 那边）。
 - **LLVM 无捷径**：`llc -filetype=obj`（NVPTX）直接报「不支持该文件类型」，`llvm-mc` 也不支持 PTX 汇编。
 - **cubin 容器可自产**：把 nvcc 产物拆开、按我们自己的布局重新打包后，
   `cuModuleLoadData` + `cuModuleGetFunction` + `cuLaunchKernel` + `cuCtxSynchronize` 全成功；
@@ -114,7 +116,7 @@ ctxas/
 │   ├── cubin/writer                按我们的布局重打 cubin
 │   └── cli/main                    参数解析 + 诊断打印 + 退出码
 ├── tests/
-│   ├── unit/                       单测 10 个文件 / 16 个 ctest
+│   ├── unit/                       纯逻辑单测（数量见 tests/CMakeLists.txt）
 │   ├── golden/sass/                指令文本 ↔ 字节的冻结快照（ptxas 实测 + 改字节验证）
 │   ├── cases/                      PTX 用例（正例 = hacc 真实产物；见其 README）
 │   ├── scripts/check_cli_diag.sh   CLI 断言：退出码 + 输出正则
@@ -153,8 +155,8 @@ ctxas/
 ## 已知边界
 
 - 只支持 **hacc 产出的 PTX 子集**（不是通用 PTX 实现）；子集外应明确报错，不做「尽力猜」。
-- 规则目前只有 **R1（`.extern .func` 未定义）/ R2（`.target` 与 `--arch` 不一致）**；
-  指令名、操作数、架构门槛、地址空间等规则待做。
+- 规则覆盖以 [docs/rules.md](docs/rules.md) 为准；当前只做了「`.extern .func` 未定义」
+  与「`.target` 与 `--arch` 不一致」两条，指令名 / 操作数 / 架构门槛 / 地址空间等规则待做。
 - **SASS 编码只覆盖实测过的指令**（见 `src/sass/instruction.hpp` 的 `Op`）：
   `nvdisasm` 只反汇编、不给 opcode 数值，每条新指令都得靠差分或改字节验证，未验的不猜。
 - S1 结论只覆盖**空 kernel**；带参数 / shared / 多 kernel / `__launch_bounds__` 未验。
