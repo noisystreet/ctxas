@@ -52,7 +52,11 @@ struct ParamCbank {
 // 也不猜一个可能改错的偏移。
 std::optional<ParamCbank> find_param_cbank(std::span<const std::uint8_t> nv_info);
 
-// 把 `EIATTR_PARAM_CBANK` 的 size 字段改成 `new_size`，其余字节不动。
+// 把参数总大小改成 `new_size`。
+//
+// `.nv.info` 里这个值存了**两份**（`EIATTR_PARAM_CBANK` 的高 16 位 + `0x19` 的内联 u16），
+// 本函数同时改写两处；任一处定位失败就整体返回 false、不改任何字节。
+// 只改一份会让驱动读到自相矛盾的参数布局 —— 这类不一致比直接失败更难查。
 // 失败（找不到条目 / 越界 / `new_size` 超出 16 位）返回 false 且**不改任何字节**。
 bool patch_param_size(std::span<std::uint8_t> nv_info, std::uint32_t new_size);
 

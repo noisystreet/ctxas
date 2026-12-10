@@ -39,6 +39,58 @@ def container_src(extra_params: int) -> str:
     return 'extern "C" __global__ void k(' + ", ".join(parts) + ') { }' + chr(10)
 
 
+# PTX 参数类型 → C 类型。**尺寸必须精确**：容器参数区的大小由这里决定，
+# 差一个字节就是「driver 少拷几个字节、内核读到 0、不报错只算错」。
+PTX_TO_C = {
+    ".u64": "unsigned long long",
+    ".s64": "long long",
+    ".f64": "double",
+    ".b64": "unsigned long long",
+    ".u32": "unsigned int",
+    ".s32": "int",
+    ".f32": "float",
+    ".b32": "unsigned int",
+    ".u16": "unsigned short",
+    ".s16": "short",
+    ".b16": "unsigned short",
+    ".u8": "unsigned char",
+    ".s8": "signed char",
+    ".b8": "unsigned char",
+}
+
+
+def ptx_params(path: str) -> list[tuple[str, str]]:
+    """按声明顺序取出 PTX 的 `.param <type> <name>`。
+
+    只认「`.param` + 类型 + 名字」这一种形态。遇到没见过的类型直接抛错 ——
+    宁可停下，也不要猜一个尺寸把参数区排错。
+    """
+    text = Path(path).read_text(encoding="utf-8")
+    out = []
+    for m in re.finditer(r"(?<![\w.])[.]param\s+([.]\w+)\s+([%\w][\w$]*)", text):
+        ty, name = m.group(1), m.group(2)
+        if ty not in PTX_TO_C:
+            raise SystemExit(f"未支持的 PTX 参数类型 {ty}（{name}）—— 请先补映射，别猜尺寸")
+        out.append((ty, name))
+    return out
+
+
+def ptx_param_size(params: list[tuple[str, str]]) -> int:
+    """按 SB 序累加参数总大小，每个参数按自身尺寸对齐（与实测 0x160/0x168/0x16c 一致）。"""
+    total = 0
+    for ty, _ in params:
+        size = 8 if ty.endswith("64") else (2 if ty.endswith("16") else (1 if ty.endswith("8") else 4))
+        total = (total + size - 1) // size * size
+        total += size
+    return total
+
+
+def container_src_from_ptx(params: list[tuple[str, str]]) -> str:
+    """按 PTX 的参数类型生成容器源码，让两边尺寸天然一致。"""
+    parts = [f"{PTX_TO_C[ty]} p{i}" for i, (ty, _) in enumerate(params)]
+    return 'extern "C" __global__ void k(' + ", ".join(parts) + ') { }' + chr(10)
+
+
 def count_ptx_params(path: str) -> int:
     """数 PTX 里 `.param` 声明的个数（用来定容器签名）。
 
@@ -132,17 +184,35 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="e2e.") as tmp:
         work = Path(tmp)
 
-        # 1) 产容器
-        # 手写 spec 模式只有 out 一个参数；--ptx 模式按 PTX 的 .param 个数走
-        n_params = count_ptx_params(args.ptx) if args.ptx else 1
+        # 1) 产容器：**按 PTX 的实际参数类型生成**，两边尺寸才天然一致。
+        #    早期一律用 `unsigned int` 占位，遇到 `.u64` 参数会静默少拷 4 字节 ——
+        #    driver 不报错，内核读到 0，只是数值错。这是最难查的一类失败。
+        params = ptx_params(args.ptx) if args.ptx else [(".u64", "p0")]
+        expect_size = ptx_param_size(params)
         src = work / "container.cu"
-        payload = container_src(max(n_params - 1, 0))
+        payload = container_src_from_ptx(params)
         src.write_text(payload, encoding="utf-8")
         if os.environ.get("E2E_DEBUG"):
-            print(f"  [dbg] n_params={n_params} container={payload.strip()}", file=sys.stderr)
+            print(f"  [dbg] params={params} expect_size={expect_size} container={payload.strip()}",
+                  file=sys.stderr)
         cubin = work / "container.cubin"
         subprocess.run(["nvcc", "-cubin", f"-arch={ARCH}", str(src), "-o", str(cubin)],
                        check=True, capture_output=True)
+
+        # 1b) 探针断言：容器 `.nv.info` 声明的参数大小必须与 PTX 算出来的一致。
+        #     这一条把上面那个「静默少拷」的坑变成显式错误 —— 双档断言的布局档。
+        probe = subprocess.run([args.ctxas, "patch-cubin", str(cubin)],
+                               capture_output=True, text=True)
+        found = re.search(r"size=(\d+)", probe.stdout)
+        if probe.returncode != 0 or not found:
+            print("❌ patch-cubin 探针失败：", (probe.stdout + probe.stderr).strip())
+            return 1
+        got_size = int(found.group(1))
+        if got_size != expect_size:
+            print(f"❌ 参数区不一致：容器 .nv.info 说 {got_size} 字节，PTX 需要 {expect_size}")
+            return 1
+        print(f"参数区校验: 容器 {got_size} == PTX {expect_size} 字节 ✓")
+
         off, size = find_text_section(cubin)
         n_insn = size // 16
         print(f"容器 .text: {size} 字节 = {n_insn} 条指令")

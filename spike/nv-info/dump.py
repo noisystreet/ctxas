@@ -40,6 +40,7 @@ FORMAT_SIZES = {0x01: 1, 0x02: 2, 0x03: 4, 0x04: 8}
 # 字节位置靠 `-maxrregcount` 之类的「只差一项」样本 diff 出来。
 ATTR_NAMES = {
     0x0A: "EIATTR_PARAM_CBANK",
+    0x19: "PARAM_SIZE(2nd copy)",
     0x17: "EIATTR_KPARAM_INFO",
     0x1B: "EIATTR_MAXREG_COUNT",
 }

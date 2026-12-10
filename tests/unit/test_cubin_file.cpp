@@ -35,6 +35,8 @@ constexpr std::uint8_t kEmptyNvInfo[] = {
 // 与文档的 `0x4 0x1c0160` 同构：size=0x1c 在高半、offset=0x160 在低半。
 constexpr std::size_t kOffsetAt = 24;
 constexpr std::size_t kParamSizeAt = 26;
+// 第二份副本：`03 19 <u16>` 在偏移 28 起，值落在 30..32。
+constexpr std::size_t kShadowAt = 30;
 
 void test_find_param_cbank_on_real_bytes() {
     const auto found = cubin::find_param_cbank(kEmptyNvInfo);
@@ -58,9 +60,11 @@ void test_patch_param_size_changes_only_that_field() {
     CHECK_EQ(blob[kOffsetAt], 0x60u);
     CHECK_EQ(blob[kOffsetAt + 1], 0x01u);
 
-    // 除这 4 字节外，整段不许有任何变化。
+    // 除「两份参数大小」之外，整段不许有任何变化。
     for (std::size_t i = 0; i < blob.size(); ++i) {
-        if (i >= kParamSizeAt && i < kParamSizeAt + 2) {
+        const bool param_size = i >= kParamSizeAt && i < kParamSizeAt + 2;
+        const bool shadow = i >= kShadowAt && i < kShadowAt + 2;
+        if (param_size || shadow) {
             continue;
         }
         CHECK_EQ(blob[i], kEmptyNvInfo[i]);
@@ -73,6 +77,43 @@ void test_patch_param_size_changes_only_that_field() {
         CHECK_EQ(after->size, 24u);
         CHECK_EQ(after->offset, 0x160u);
     }
+}
+
+void test_patch_updates_both_param_size_copies() {
+    // `.nv.info` 里参数总大小存两份：`0x0a`（PARAM_CBANK 高 16 位）与 `0x19`（内联 u16）。
+    // 只改一份 = 驱动读到自相矛盾的元数据。这条断言就是钉住「两份都改」。
+    std::vector<std::uint8_t> blob(std::begin(kEmptyNvInfo), std::end(kEmptyNvInfo));
+    CHECK(cubin::patch_param_size(blob, 24u));
+
+    const auto cbank = cubin::find_param_cbank(blob);
+    CHECK(cbank.has_value());
+    if (cbank) {
+        CHECK_EQ(cbank->size, 24u);
+    }
+
+    bool shadow_found = false;
+    for (std::size_t i = 0; i + 4 <= blob.size(); ++i) {
+        if (blob[i] == 0x03 && blob[i + 1] == 0x19) {
+            CHECK_EQ(blob[i + 2], 24u);
+            CHECK_EQ(blob[i + 3], 0u);
+            shadow_found = true;
+        }
+    }
+    CHECK(shadow_found);
+}
+
+void test_patch_fails_when_shadow_missing() {
+    // 没有第二份副本时整条操作失败 —— 不允许「只改一半」成功返回。
+    std::vector<std::uint8_t> blob(std::begin(kEmptyNvInfo), std::end(kEmptyNvInfo));
+    for (std::size_t i = 0; i + 4 <= blob.size(); ++i) {
+        if (blob[i] == 0x03 && blob[i + 1] == 0x19) {
+            blob[i + 1] = 0x18;  // 改成不认识的属性
+            break;
+        }
+    }
+    const std::vector<std::uint8_t> before(blob);
+    CHECK(!cubin::patch_param_size(blob, 24u));
+    CHECK(blob == before);
 }
 
 void test_reject_bad_size() {
@@ -119,6 +160,8 @@ void test_sections_on_non_elf() {
 int main() {
     test_find_param_cbank_on_real_bytes();
     test_patch_param_size_changes_only_that_field();
+    test_patch_updates_both_param_size_copies();
+    test_patch_fails_when_shadow_missing();
     test_reject_bad_size();
     test_missing_entry_is_nullopt();
     test_ambiguous_entry_is_nullopt();

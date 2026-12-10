@@ -9,7 +9,12 @@ constexpr std::uint8_t kFmtFixed4 = 0x04;         // 条目格式：size=4 的�
 constexpr std::uint8_t kAttrParamCbank = 0x0a;    // EIATTR_PARAM_CBANK
 constexpr std::uint16_t kEntryDataSize = 0x0008;  // 该条目的数据长度
 constexpr std::uint32_t kParamOffset = 0x160;     // c[0x0][0x160]，三个样本一致
-constexpr std::uint32_t kMaxParamSize = 4096;     // 合理性上限（防止把垃圾当 size）
+constexpr std::uint32_t kMaxParamSize = 4096;
+// 参数总大小在 `.nv.info` 里存了**两份**：`0x0a`（EIATTR_PARAM_CBANK 的高 16 位）
+// 和 `0x19`（一个 2 字节内联值，格式 `03 19 <u16>`）。两份必须一致 ——
+// 只改一份会让驱动看到自相矛盾的元数据。0x19 是靠「1/3/4 个参数 → 8/16/24」三次对照确认的。
+constexpr std::uint8_t kAttrParamSizeShadow = 0x19;
+constexpr std::uint8_t kFmtInline2 = 0x03;  // 合理性上限（防止把垃圾当 size）
 constexpr std::size_t kEntryHeaderSize = 4;
 constexpr std::size_t kEntryTotalSize = kEntryHeaderSize + kEntryDataSize;
 
@@ -155,6 +160,22 @@ std::optional<Section> find_section(std::span<const std::uint8_t> file, std::str
     return std::nullopt;
 }
 
+// 定位「参数总大小」的第二份副本（`03 19 <u16>`）。
+// 返回**值所在**的偏移（即 attr 之后那 2 字节）。找不到或有歧义返回 nullopt。
+std::optional<std::size_t> find_param_size_shadow(std::span<const std::uint8_t> nv_info) {
+    std::optional<std::size_t> found;
+    for (std::size_t i = 0; i + 4 <= nv_info.size(); ++i) {
+        if (nv_info[i] != kFmtInline2 || nv_info[i + 1] != kAttrParamSizeShadow) {
+            continue;
+        }
+        if (found) {
+            return std::nullopt;  // 歧义
+        }
+        found = i + 2;
+    }
+    return found;
+}
+
 std::optional<ParamCbank> find_param_cbank(std::span<const std::uint8_t> nv_info) {
     std::optional<ParamCbank> found;
     for (std::size_t i = 0; i + kEntryTotalSize <= nv_info.size(); ++i) {
@@ -184,12 +205,16 @@ bool patch_param_size(std::span<std::uint8_t> nv_info, std::uint32_t new_size) {
     if (new_size > kMaxParamSize) {
         return false;
     }
-    const auto found = find_param_cbank(nv_info);
-    if (!found) {
+    // 先把两处都定位到，任何一处找不到就整体失败 —— 不能只改半份元数据。
+    const auto cbank = find_param_cbank(nv_info);
+    const auto shadow = find_param_size_shadow(nv_info);
+    if (!cbank || !shadow) {
         return false;
     }
-    const std::uint32_t packed = (new_size << 16) | (found->offset & 0xFFFFu);
-    write_le32(nv_info, found->entry_offset + kEntryHeaderSize + 4, packed);
+    const std::uint32_t packed = (new_size << 16) | (cbank->offset & 0xFFFFu);
+    write_le32(nv_info, cbank->entry_offset + kEntryHeaderSize + 4, packed);
+    nv_info[*shadow] = static_cast<std::uint8_t>(new_size & 0xFFu);
+    nv_info[*shadow + 1] = static_cast<std::uint8_t>((new_size >> 8) & 0xFFu);
     return true;
 }
 
