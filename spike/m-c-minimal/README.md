@@ -392,3 +392,55 @@ ELF 头、段表、偏移、对齐、`.shstrtab`、`.symtab`/`.strtab`、两个 
 还没写 `build_nv_info()` —— 上面这些规则够了，但 `0x1c`（frame size）在
 非空 kernel 下会变（base 16 / local 912 / bigtext 3184），需要先弄清它跟什么相关，
 否则生成的 `.nv.info` 只对空 kernel 成立。下一轮做。
+
+---
+
+## 第九轮：`build_nv_info()` 出来了，与 ptxas 逐字节相同
+
+### 先做了 `0x1c` 的实验
+
+之前不敢写生成器，因为 `0x1c` 在非空 kernel 下会变（base 16 / local 912 / bigtext 3184）。
+先测它到底有没有约束：
+
+| 样本 | 0x1c 改成 0 | 16 | 64 | 912 | 4096 |
+| --- | --- | --- | --- | --- | --- |
+| empty（原值 16） | ✅ | ✅ | ✅ | ✅ | ✅ |
+| local（原值 912） | ✅ | ✅ | ✅ | ✅ | ✅ |
+
+**2 个样本 × 5 个值，全部通过 —— driver 根本不校验 `0x1c`。** 所以统一写 16。
+
+（它大概记的是栈帧大小；对我们这种不用栈的 kernel 本来就无关。）
+
+### 生成器
+
+`build_nv_info(params)` 按第八轮的条目规则拼 8 条固定 + N 条 KPARAM。
+
+**最硬的一条验证**：`build_nv_info({{8}})` 与 ptxas 给 empty kernel 产的 64 字节**逐字节相同**
+（单测 `test_empty_kernel_matches_real_bytes`）。
+
+### 一个被我拆错又抓回来的地方
+
+`EIATTR_KPARAM_INFO` 的 12 字节，第一版我写成：
+
+```
+[8] = size tag, [9] = 0xf0
+```
+
+实际是：
+
+```
+[8..10] = 0xf000（两个字节的常量）,  [10] = size tag,  [11] = 0
+```
+
+逐字节比对立刻报 `got 0x21 want 0x00` —— 这种「差一个字节位置」的错，
+结构测试完全发现不了，只有拿真字节比才会露。
+
+### 现在的账
+
+| 部件 | 状态 |
+| --- | --- |
+| `.nv.info.<kernel>` | ✅ 自产（逐字节对齐 ptxas） |
+| `.nv.constant0.<kernel>` | ✅ 自产（零缓冲） |
+| 其余（ELF 头、段表、phdr、shstrtab、symtab、note、rel.action） | ✅ 自产 |
+
+**只剩 `.note.nv.tkinfo` 里的 ptxas 版本串是照抄的**（含义未解、选择不猜）。
