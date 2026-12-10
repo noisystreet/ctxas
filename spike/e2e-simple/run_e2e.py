@@ -184,38 +184,31 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="e2e.") as tmp:
         work = Path(tmp)
 
-        # 1) 产容器：**按 PTX 的实际参数类型生成**，两边尺寸才天然一致。
-        #    早期一律用 `unsigned int` 占位，遇到 `.u64` 参数会静默少拷 4 字节 ——
-        #    driver 不报错，内核读到 0，只是数值错。这是最难查的一类失败。
+        # 1) 产容器：**固定模板**（一个 u64 参数的空 kernel）。
+        #
+        # 参数区不再靠「按 PTX 类型生成 .cu 源码」去凑 —— 那样有两个问题：
+        #   * 尺寸对不上时 driver 静默少拷（数值错、不报错）；
+        #   * 得维护一张 PTX 类型 → C 类型的映射表。
+        # 现在改成「模板随便、参数区由 ctxas 自己重建」：
+        # `.nv.info` / `.nv.constant0` 都用 `build_nv_info` / `build_constant0` 生成
+        # （这两个生成器已与 ptxas 逐字节对齐）。
         params = ptx_params(args.ptx) if args.ptx else [(".u64", "p0")]
+        param_sizes = [8 if ty.endswith("64") else (2 if ty.endswith("16") else
+                       (1 if ty.endswith("8") else 4)) for ty, _ in params]
         expect_size = ptx_param_size(params)
         src = work / "container.cu"
-        payload = container_src_from_ptx(params)
+        payload = 'extern "C" __global__ void k(unsigned long long o) { }' + chr(10)
         src.write_text(payload, encoding="utf-8")
         if os.environ.get("E2E_DEBUG"):
-            print(f"  [dbg] params={params} expect_size={expect_size} container={payload.strip()}",
+            print(f"  [dbg] params={params} param_sizes={param_sizes} expect_size={expect_size}",
                   file=sys.stderr)
         cubin = work / "container.cubin"
         subprocess.run(["nvcc", "-cubin", f"-arch={ARCH}", str(src), "-o", str(cubin)],
                        check=True, capture_output=True)
 
-        # 1b) 探针断言：容器 `.nv.info` 声明的参数大小必须与 PTX 算出来的一致。
-        #     这一条把上面那个「静默少拷」的坑变成显式错误 —— 双档断言的布局档。
-        probe = subprocess.run([args.ctxas, "patch-cubin", str(cubin)],
-                               capture_output=True, text=True)
-        found = re.search(r"size=(\d+)", probe.stdout)
-        if probe.returncode != 0 or not found:
-            print("❌ patch-cubin 探针失败：", (probe.stdout + probe.stderr).strip())
-            return 1
-        got_size = int(found.group(1))
-        if got_size != expect_size:
-            print(f"❌ 参数区不一致：容器 .nv.info 说 {got_size} 字节，PTX 需要 {expect_size}")
-            return 1
-        print(f"参数区校验: 容器 {got_size} == PTX {expect_size} 字节 ✓")
-
         off, size = find_text_section(cubin)
         n_insn = size // 16
-        print(f"容器 .text: {size} 字节 = {n_insn} 条指令")
+        print(f"模板 .text: {size} 字节 = {n_insn} 条指令")
 
         # 2) 得到 SASS 序列：要么走 PTX 前端，要么用脚本里手写的那份
         if args.ptx:
@@ -250,12 +243,34 @@ def main() -> int:
             print(f"❌ 尺寸不符：ours {len(ours)} vs 容器 {size}")
             return 1
 
-        # 4) 覆盖容器 .text
-        patched = bytearray(cubin.read_bytes())
-        patched[off : off + size] = ours
+        # 4) 用 ctxas 自己组装：替换 `.text` + 重建参数区（一步完成）。
+        #
+        # 不再「手工覆盖字节」——那样参数区仍是模板的 8 字节。
+        # `--params` 会把 `.nv.info` / `.nv.constant0` 一起按目标参数表重写，
+        # 两者由同一套对齐规则生成（`param_total_size`），不会各算一遍。
         out_cubin = work / "ours.cubin"
-        out_cubin.write_bytes(bytes(patched))
-        print(f"已把 {len(ours)} 字节写入 .text（偏移 0x{off:x}）")
+        param_arg = ",".join(str(v) for v in param_sizes)
+        r = subprocess.run([args.ctxas, "rebuild-cubin", str(cubin), "-o", str(out_cubin),
+                            "--text", str(text_bin), f"--params={param_arg}"],
+                           capture_output=True, text=True)
+        if r.returncode != 0:
+            print("❌ rebuild-cubin 失败：", (r.stdout + r.stderr).strip())
+            return 1
+        print(f"已用 ctxas 组装：{len(ours)} 字节 .text + 参数区 [{param_arg}]")
+
+        # 4b) 探针回读：组装后的参数区必须等于 PTX 算出来的大小。
+        #     这一步是旁路的 —— `--params` 是「我们说它该多大」，探针是「文件里真是多大」。
+        probe = subprocess.run([args.ctxas, "patch-cubin", str(out_cubin)],
+                               capture_output=True, text=True)
+        found = re.search(r"size=(\d+)", probe.stdout)
+        if probe.returncode != 0 or not found:
+            print("❌ patch-cubin 探针失败：", (probe.stdout + probe.stderr).strip())
+            return 1
+        got_size = int(found.group(1))
+        if got_size != expect_size:
+            print(f"❌ 参数区不一致：组装后 {got_size} 字节，PTX 需要 {expect_size}")
+            return 1
+        print(f"参数区回读: {got_size} == PTX {expect_size} 字节 ✓")
 
         # 5) 跑
         verdict = run_cubin(out_cubin, args.args, args.expect)
