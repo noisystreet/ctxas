@@ -59,6 +59,16 @@ enum class Op : std::uint16_t {
     Uldc64 = 0x7ab9,        // ULDC.64 URn, c[0][off]（global memory descriptor）
     Nop = 0x7918,           // NOP（填充用）
     Bra = 0x0947,           // BRA（谓词号 + 取反位在 opcode 高 4 位，见 spike/mb-branch）
+    // FADD / FMUL：与 ImadMov 同一套「立即数 vs 常量 bank 差 bit 9」规则。
+    // 实测三种形态（spike/sass-fadd），w3 恒为 0x000fca00：
+    //   FADD R5, R5, c[0x0][0x16c]  0x05057621 0x00005b00 0x00000000 0x000fca00
+    //   FADD R5, R5, 1              0x05057421 0x3f800000 0x00000000 0x000fca00
+    //   FMUL R5, R5, c[0x0][0x16c]  0x05057a20 0x00005b00 0x00400000 0x000fca00
+    // 立即数就是 IEEE-754 位模式原值（1.0f → 0x3f800000），不做变换。
+    // FMUL 的 word2 是 0x00400000，FADD 是 0 —— 未测 FMUL 立即数源，故不设 FmulImm。
+    FaddConst = 0x7621,  // FADD Rd, Rs, c[0][off]
+    FaddImm = 0x7421,    // FADD Rd, Rs, <float imm>
+    FmulConst = 0x7a20,  // FMUL Rd, Rs, c[0][off]
     // ISETP：opcode 本身不分比较关系，关系在 word2 的 bit 12..14。
     // 寄存器源 0x720c / 立即数源 0x780c（差 0x600），见 spike/sass-pred。
     IsetpReg = 0x720c,
