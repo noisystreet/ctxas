@@ -111,6 +111,11 @@ int bits_of_type(const std::string& type) {
     if (type == ".b32" || type == ".u32" || type == ".s32") {
         return 32;
     }
+    // `.f32` 与 `.u32` 占同样的槽位：参数区里两者都是 4 字节，
+    // 读写指令也走同一条（ld.param.f32 → MOV，st.global.f32 → STG.E）。
+    if (type == ".f32") {
+        return 32;
+    }
     return 0;
 }
 
@@ -266,6 +271,18 @@ bool setp_cmp(const std::string& head, sass::CmpCode& out) {
 bool parse_u32(const std::string& tok, std::uint32_t& out) {
     if (tok.empty()) {
         return false;
+    }
+    // PTX 的浮点立即数写作 `0f3F800000`：`0f` 前缀 + IEEE-754 位模式的八位 hex。
+    // 这个位模式就是要写进 word1 的原值（实测 FADD Rd, Rs, 1 → w1 = 0x3f800000），
+    // 所以不做任何数值转换。strtoul(...,0) 不认 `0f` 前缀，得单独处理。
+    if (tok.size() == 10 && tok[0] == '0' && tok[1] == 'f') {
+        char* fp_end = nullptr;
+        const unsigned long bits = std::strtoul(tok.c_str() + 2, &fp_end, 16);
+        if (fp_end == nullptr || *fp_end != '\0') {
+            return false;
+        }
+        out = static_cast<std::uint32_t>(bits);
+        return true;
     }
     char* end_ptr = nullptr;
     const unsigned long value = std::strtoul(tok.c_str(), &end_ptr, 0);
@@ -518,7 +535,9 @@ bool Emitter::emit_ld_param(const std::vector<Token>& t, std::size_t begin, std:
         }
         return true;
     }
-    if (type == "ld.param.u32") {
+    // `ld.param.f32` 与 `.u32` 走同一条：实测 ptxas 就是发 MOV Rd, c[0x0][off]，
+    // MOV 不区分浮点/整型。
+    if (type == "ld.param.u32" || type == "ld.param.f32") {
         Insn insn;
         insn.op = Op::ImadMovConst;
         insn.dst = reg;

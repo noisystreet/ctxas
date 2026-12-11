@@ -147,6 +147,49 @@ int main() {
         CHECK(found);
     }
 
+    // --- 2c) f32 加法：参数类型、ld.param.f32、add.f32 三处都要认 ---
+    {
+        const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.visible .entry k(.param .u64 k_param_0, .param .f32 k_param_1, .param .f32 k_param_2)
+{
+    .reg .b64 %rd<2>;
+    .reg .f32 %f<4>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.f32 %f1, [k_param_1];
+    ld.param.f32 %f2, [k_param_2];
+    add.f32 %f3, %f1, %f2;
+    st.global.f32 [%rd1], %f3;
+    ret;
+}
+)PTX";
+        const std::vector<std::string> got = lower_to_text(ptx);
+        // ctxas 不做 ptxas 那种 ld.param→FADD 的常量合并，所以两个操作数各自装进
+        // 寄存器，FADD 拿到的是**寄存器源**形态。这正是 FaddReg 存在的理由。
+        bool found_fadd = false;
+        for (const std::string& line : got) {
+            if (line.rfind("FADD R", 0) == 0 && line.find(", R") != std::string::npos &&
+                line.find("c[0x0]") == std::string::npos) {
+                found_fadd = true;
+            }
+        }
+        CHECK(found_fadd);
+        // 两个 f32 参数要各占 4 字节：0x160 是 u64 指针，所以它们在 0x168 / 0x16c。
+        bool has_168 = false;
+        bool has_16c = false;
+        for (const std::string& line : got) {
+            if (line.find("c[0x0][0x168]") != std::string::npos) {
+                has_168 = true;
+            }
+            if (line.find("c[0x0][0x16c]") != std::string::npos) {
+                has_16c = true;
+            }
+        }
+        CHECK(has_168);
+        CHECK(has_16c);
+    }
+
     // --- 2b) 算术：寄存器源 / 立即数源都要选对形态 ---
     {
         const std::string ptx = R"PTX(

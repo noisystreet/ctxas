@@ -1,0 +1,28 @@
+//
+// 浮点算术 kernel：out[0] = x + y，三个参数都是 f32（指针是 u64）。
+// 对应 min_add.ptx 的浮点版，用来验证 FADD 这条路。
+//
+// 注意：这里**故意只做加法**，不跟 xor —— 浮点没有位运算，
+// 而 `st.global.f32` 与 `st.global.u32` 走同一条 STG.E。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+	.visible .entry k(
+		.param .u64 k_param_0,
+		.param .f32 k_param_1,
+		.param .f32 k_param_2
+	)
+{
+	.reg .b64 	%rd<2>;
+	.reg .f32 	%f<8>;
+
+	ld.param.u64 	%rd1, [k_param_0];
+	ld.param.f32 	%f1, [k_param_1];
+	ld.param.f32 	%f2, [k_param_2];
+	add.f32 	%f3, %f1, %f2;
+	st.global.f32 	[%rd1], %f3;
+	ret;
+
+}
