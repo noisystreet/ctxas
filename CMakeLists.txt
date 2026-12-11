@@ -49,7 +49,40 @@ target_link_libraries(ctxas_core PRIVATE ctxas_warnings)
 add_executable(ctxas src/cli/main.cpp)
 target_link_libraries(ctxas PRIVATE ctxas_core ctxas_warnings)
 
+include(GNUInstallDirs)
+
+# 只装 CLI —— ctxas_core 是 static lib，不对外发布（消费方目前只有本仓 cli 与测试）。
+install(TARGETS ctxas RUNTIME DESTINATION ${CMAKE_INSTALL_BINDIR})
+
 include(CTest)
 if(BUILD_TESTING)
     add_subdirectory(tests)
 endif()
+
+# ---- 打包 ----------------------------------------------------------------
+#
+# `make package` 出一份 .deb。**只管装二进制**：本项目是学习性质的工具，
+# 不做 systemd 单元 / 配置文件 / 头文件分发。
+#
+# 生成器按平台择一：Debian 系出 DEB，其余回退 TGZ（CPack 的默认），
+# 这样在非 Debian 机器上 `make package` 不会硬失败。
+set(CPACK_PACKAGE_NAME "ctxas")
+set(CPACK_PACKAGE_VENDOR "noisystreet")
+set(CPACK_PACKAGE_VERSION ${PROJECT_VERSION})
+set(CPACK_PACKAGE_DESCRIPTION_SUMMARY
+    "PTX toolchain: validate / lower / repack cubin (learning project, not production-grade)")
+set(CPACK_PACKAGE_CONTACT "noisystreet <noisystreet@users.noreply.github.com>")
+set(CPACK_RESOURCE_FILE_LICENSE "${CMAKE_CURRENT_SOURCE_DIR}/LICENSE")
+
+set(CPACK_DEBIAN_PACKAGE_MAINTAINER "noisystreet <noisystreet@users.noreply.github.com>")
+set(CPACK_DEBIAN_PACKAGE_SECTION "devel")
+# 自动算动态库依赖（libstdc++ 之类），别手写死了版本。
+set(CPACK_DEBIAN_PACKAGE_SHLIBDEPS ON)
+
+if(EXISTS "/usr/bin/dpkg-deb")
+    set(CPACK_GENERATOR "DEB")
+else()
+    set(CPACK_GENERATOR "TGZ")
+endif()
+
+include(CPack)

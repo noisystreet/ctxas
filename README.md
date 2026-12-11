@@ -83,6 +83,12 @@ make lint                  # clang-tidy（未装则跳过）
 
 退出码：`0` 通过 / `1` 有诊断 / `2` 用法或 IO 错误。
 
+打包（Debian 系出 `.deb`，其余平台回退 `.tgz`；只装 `usr/bin/ctxas`）：
+
+```bash
+cmake --build build --target package     # 产物在 build/ 下
+```
+
 一个完整的「带 `if` 的 kernel 走完全链路」的记录（含与 ptxas 的形态对照）在
 [`spike/e2e-if/README.md`](spike/e2e-if/README.md)。
 
