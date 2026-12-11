@@ -185,6 +185,8 @@ ctxas/
 - [spike/mb-branch/README.md](spike/mb-branch/README.md) — BRA 编码（谓词 / 偏移 / 两遍改造）
 - [spike/e2e-if/README.md](spike/e2e-if/README.md) — 带 if 的 kernel 端到端，含与 ptxas 的形态对照
 - [docs/mb-gaps.md](docs/mb-gaps.md) — 指令编码缺口（setp / f32 / 容器打包等）与已解部分
+- [docs/adding-an-instruction.md](docs/adding-an-instruction.md) — **加一条 SASS 指令的检查单**
+  （改哪几个文件、怎么验、反向验证怎么做）
 - [spike/nv-info/README.md](spike/nv-info/README.md) — .nv.info 格式（M-c 的前置）
 - [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) ·
   [CHANGELOG.md](CHANGELOG.md)
