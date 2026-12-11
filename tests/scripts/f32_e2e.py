@@ -1,21 +1,22 @@
 #!/usr/bin/env python3
-"""f32 e2e：PTX → SASS → text → cubin → 真跑 GPU，校验 1.5 + 2.5 == 4.0。
+"""浮点二元运算 e2e：PTX → SASS → text → cubin → 真跑 GPU，校验数值。
 
-这是 ctxas 第一次让**自己产的 SASS** 在显卡上跑出结果（此前 rebuild_smoke 只
-替换 text，用的仍是 nvcc 编的指令）。
+这是 ctxas 让**自己产的 SASS** 在显卡上执行的用例（rebuild_smoke 换 text 但跑
+的仍是 nvcc 的指令，不算）。
 
-## 两个坑（都踩过）
+用法：f32_e2e.py <ctxas> <ptx> <期望值>
+  例：f32_e2e.py ./build/ctxas tests/cases/min_add_f32.ptx 4.0
 
-1. **容器不能用空 kernel**。`void k(...) { }` 里 ptxas 看不到 f32 参数的用途，
-   不会为它们分配常量槽，`c[0x0][0x168]` 读到的是垃圾。必须让容器真的用上参数。
-2. **不要传 `--params`**。这个开关会重算 `.nv.info` 的参数字节数，对本来正确的
-   容器反而是破坏 —— 实测传了就是「kernel 跑完不写结果」，不传就正常。
+## 四个坑（都踩过）
 
-## 尺寸约束
-
-`rebuild-cubin --text` 要求与容器 `.text` 同尺寸。所以 SASS 要：
-- 去掉 lower 多产的 stack pointer 初始化那条（ptxas 的样本里它也没被用到）
-- 末尾补 NOP 到容器尺寸（base2 是 24 条 = 384 字节）
+1. **容器不能用空 kernel**。`void k(...){}` 里 ptxas 看不到 f32 参数的用途，
+   不会为它们分配常量槽，`c[0x0][0x168]` 读到的是垃圾。
+2. **不要传 `--params`**。它重算 `.nv.info` 的参数字节数，对本来正确的容器是
+   破坏 —— 表现为「sync 成功但结果仍为 0」，很像编码错误。
+3. **ctypes 要传设备指针的值**（`dptr.value`），不是变量的地址（`addressof`）。
+   传错表现为 `sync -> 700`。排查时先跑一遍**未替换 text 的原生容器**做对照，
+   能立刻分清是脚本问题还是 SASS 问题。
+4. **`--text` 要求与容器 `.text` 同尺寸**，SASS 要补 NOP 到容器尺寸。
 """
 import ctypes
 import shutil
@@ -27,16 +28,21 @@ from pathlib import Path
 
 SKIP = 77
 ARCH = "sm_89"
-# 容器的 .text 尺寸（24 条 × 16 字节）。换容器时要跟着改。
-TEXT_INSNS = 24
 
+# 容器：**必须真的用上三个参数**（见坑 1）。用 `a + b` 即可 —— 它的 .text 尺寸
+# 与 `a * b` 相同（都是 8 条真指令），而内容反正会被 --text 整个替换掉。
 CONTAINER_SRC = (
     'extern "C" __global__ void k(unsigned long long o, float a, float b) '
     "{ ((float*)o)[0] = a + b; }\n"
 )
+# 容器的 .text 条数（24 × 16 = 384 字节）。换容器时要跟着改。
+TEXT_INSNS = 24
+
+FLOAT_A = 1.5
+FLOAT_B = 2.5
 
 
-def run_cuda(cubin_path: Path) -> str:
+def run_cuda(cubin_path: Path, expect: float) -> str:
     """加载 cubin、启动 k(1.5, 2.5)、读回结果。返回 'ok' 或失败描述。"""
     cu = ctypes.CDLL("libcuda.so.1")
     cu.cuInit(0)
@@ -59,10 +65,10 @@ def run_cuda(cubin_path: Path) -> str:
             return "cuMemAlloc 失败"
         cu.cuMemsetD8_v2(dptr, 0, 4)
 
-        # **必须传设备指针的值**，不是 ctypes 变量的地址（踩过，表现为 700）。
+        # 坑 3：传设备指针的**值**。
         p0 = ctypes.c_uint64(dptr.value)
-        p1 = ctypes.c_uint32(struct.unpack("<I", struct.pack("<f", 1.5))[0])
-        p2 = ctypes.c_uint32(struct.unpack("<I", struct.pack("<f", 2.5))[0])
+        p1 = ctypes.c_uint32(struct.unpack("<I", struct.pack("<f", FLOAT_A))[0])
+        p2 = ctypes.c_uint32(struct.unpack("<I", struct.pack("<f", FLOAT_B))[0])
         params = (ctypes.c_void_p * 3)(
             ctypes.cast(ctypes.byref(p0), ctypes.c_void_p),
             ctypes.cast(ctypes.byref(p1), ctypes.c_void_p),
@@ -76,18 +82,18 @@ def run_cuda(cubin_path: Path) -> str:
         out = ctypes.c_uint32()
         cu.cuMemcpyDtoH_v2(ctypes.byref(out), ctypes.c_void_p(dptr.value), 4)
         value = struct.unpack("<f", struct.pack("<I", out.value))[0]
-        if abs(value - 4.0) > 1e-6:
-            return f"结果 {value}，期望 4.0（位模式 {out.value:#010x}）"
+        if abs(value - expect) > 1e-6:
+            return f"结果 {value}，期望 {expect}（位模式 {out.value:#010x}）"
         return "ok"
     finally:
         cu.cuCtxDestroy_v2(ctx)
 
 
 def main() -> int:
-    if len(sys.argv) < 3:
-        print("用法: f32_e2e.py <ctxas> <min_add_f32.ptx>")
+    if len(sys.argv) < 4:
+        print("用法: f32_e2e.py <ctxas> <ptx> <期望值>")
         return 2
-    ctxas, ptx = sys.argv[1], Path(sys.argv[2])
+    ctxas, ptx, expect = sys.argv[1], Path(sys.argv[2]), float(sys.argv[3])
     if shutil.which("nvcc") is None:
         print("SKIP: 没有 nvcc")
         return SKIP
@@ -112,7 +118,7 @@ def main() -> int:
             return 1
 
         lines = sass.read_text(encoding="utf-8").splitlines()
-        # 去掉 stack pointer 那条（容器里没用到它，且会挤掉尺寸）。
+        # 去掉 stack pointer 那条：容器里用不到它，留着会挤掉尺寸。
         body = [ln for ln in lines if ln.strip() and not ln.startswith("IMAD.MOV.U32 R1,")]
         if len(body) > TEXT_INSNS:
             print(f"❌ 指令数 {len(body)} 超过容器的 {TEXT_INSNS} 条")
@@ -127,7 +133,7 @@ def main() -> int:
             print(f"❌ emit-text 失败: {r.stderr[:200]}")
             return 1
 
-        # 注意：**不加 --params**（见文件头坑 2）。
+        # 坑 2：**不加 --params**。
         out = work / "out.cubin"
         r = subprocess.run([ctxas, "rebuild-cubin", str(base), "-o", str(out), "--text", str(text)],
                            capture_output=True, text=True)
@@ -135,14 +141,14 @@ def main() -> int:
             print(f"❌ rebuild-cubin 失败: {r.stderr[:200]}")
             return 1
 
-        verdict = run_cuda(out)
+        verdict = run_cuda(out, expect)
         if verdict.startswith("SKIP"):
             print(verdict)
             return SKIP
         if verdict != "ok":
             print(f"❌ {verdict}")
             return 1
-        print(f"✅ 1.5 + 2.5 = 4.0（ctxas 产的 SASS，{TEXT_INSNS} 条指令）")
+        print(f"✅ {FLOAT_A} op {FLOAT_B} = {expect}（ctxas 产的 SASS，{TEXT_INSNS} 条指令）")
         return 0
 
 
