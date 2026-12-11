@@ -34,6 +34,7 @@ add_library(ctxas_core STATIC
     src/sass/parse.cpp
     src/codegen/lower.cpp
     src/cubin/cubin_file.cpp
+    src/cubin/elf_layout.cpp
     src/cubin/writer.cpp
     src/cubin/symtab.cpp
     src/cubin/note.cpp
