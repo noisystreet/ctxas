@@ -12,6 +12,7 @@
 #include <string>
 #include <vector>
 
+#include "ctxas/cubin/cubin_file.hpp"
 #include "ctxas/cubin/nv_info.hpp"
 
 namespace ctxas::cubin {
@@ -78,5 +79,15 @@ std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
 // 减法实验的结论：这些段清零后驱动照样能 load+launch（见 spike/cubin-s1/）。
 // `.shstrtab` 由 build() 自己补，也必须排掉。
 [[nodiscard]] bool is_droppable_section(std::string_view name);
+
+// 把 `read_sections` 读出来的段转成 build() 的入参。
+//
+// 三件容易出错的事都在这里（都有实测依据）：
+//   1. SHT_NULL 与原 `.shstrtab` **真跳过**（后者由 build() 重建，留着会成两份）；
+//   2. 可丢段不真删、只写 SHT_NULL 占位 —— `.symtab` 的 `st_shndx` 是段索引，删段会全失效；
+//   3. `sh_link` / `.nv.info.*` 的 `sh_info` 是索引，统一换成段名（重排后索引就变了）。
+[[nodiscard]] std::vector<OutSection> to_out_sections(const std::vector<std::uint8_t>& raw,
+                                                     const std::vector<Section>& sections,
+                                                     bool keep_debug);
 
 }  // namespace ctxas::cubin

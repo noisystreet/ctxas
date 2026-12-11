@@ -460,4 +460,56 @@ bool is_droppable_section(std::string_view name) {
            name == ".nv.callgraph" || name == ".nv.info";
 }
 
+// 必须**真跳过**（连占位都不留）的段：
+//   * SHT_NULL —— writer 自己在索引 0 补一个；
+//   * 原 `.shstrtab` —— writer 会重建，留着就成两份（实测会让整体索引 +1 而崩）。
+bool skip_section(const Section& sec) {
+    return sec.type == 0 || sec.name.empty() || sec.name == ".shstrtab";
+}
+
+// 把读出来的段转成 writer 的入参：索引形式的 sh_link 换成段名。
+std::vector<OutSection> to_out_sections(const std::vector<std::uint8_t>& raw,
+                                        const std::vector<Section>& secs, bool keep_debug) {
+    std::vector<OutSection> out;
+    // `sh_link` 是「段表第几项」（**含**索引 0 的 SHT_NULL），所以下面查名字时
+    // 必须用完整的 secs —— 不能只在「保留的段」里找，否则整体错位一位。
+    // `sections()` 会把 SHT_NULL 一起返回（name 为空、type 为 0），这里依赖这一点。
+    const auto name_of = [&secs](std::uint32_t idx) -> std::string {
+        return idx < secs.size() ? std::string(secs[idx].name) : std::string();
+    };
+    for (const auto& sec : secs) {
+        if (skip_section(sec)) {
+            continue;
+        }
+        if (!keep_debug && is_droppable_section(sec.name)) {
+            // 不真删，写成 SHT_NULL 占位 —— 段索引必须保持不变。
+            // `.symtab` 里每个符号的 `st_shndx` 是段索引，删段会让它们全部失效
+            // （实测：真删 4 段 -> CUresult=999）。这也是 drop_sections.py 的「清零不删」手法。
+            OutSection placeholder;
+            placeholder.name = std::string(sec.name);
+            out.push_back(std::move(placeholder));
+            continue;
+        }
+        OutSection o;
+        o.name = std::string(sec.name);
+        o.type = sec.type;
+        o.flags = sec.flags;
+        o.align = sec.align == 0 ? 1 : sec.align;
+        o.info = sec.info;
+        o.entsize = sec.entsize;
+        // `.nv.info.<k>` / `.nv.constant0.<k>` 的 sh_info 是**段索引**（指向 `.text`）。
+        // 段被重排后字面值就失效了 —— 实测 driver 会浮点异常崩，所以改成按名字引用。
+        const bool info_is_section =
+            sec.name.rfind(".nv.info.", 0) == 0 || sec.name.rfind(".nv.constant0.", 0) == 0;
+        if (info_is_section && sec.info < secs.size()) {
+            o.info_name = std::string(secs[sec.info].name);
+        }
+        o.link_name = name_of(sec.link);
+        o.data.assign(raw.begin() + static_cast<std::ptrdiff_t>(sec.offset),
+                      raw.begin() + static_cast<std::ptrdiff_t>(sec.offset + sec.size));
+        out.push_back(std::move(o));
+    }
+    return out;
+}
+
 }  // namespace ctxas::cubin
