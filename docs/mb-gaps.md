@@ -137,9 +137,21 @@ golden 一接上就抓到两件事：
 
 **现状**：参数类型只认 `.u64` / `.u32`；浮点运算（`FMUL` / `FADD` / `FFMA`）完全没碰。
 
-**注意**：`f32` 参数的大小是 4 字节，但**它不是 `.u32`** —— PTX 的类型系统区分它们，
-`.nv.info` 里的 KPARAM size tag 也可能不同。这一点要先确认（拿 `.f32` 参数的
-empty kernel 看 `.nv.info` 与 `.u32` 有没有差别）。
+**已确认（spike，2026-12-11）**：`.f32` 与 `.u32` 参数的 `.nv.info` **逐字节相同**。
+
+```
+u32: k(float* o, unsigned int a)  -> .nv.info.k 80B  031bff00... 041c0400 60000000
+f32: k(float* o, float a)         -> .nv.info.k 80B  031bff00... 041c0400 60000000
+```
+
+KPARAM 的 size tag 不区分浮点/整型，都按 4 字节算。**所以 `build_nv_info` 不用改**，
+`f32` 与 `u32` 走同一条路径。
+
+**缺的只是指令**：`ld.param.f32`（可能复用 `MOV`）、`FADD` / `FMUL` / `FFMA`。
+这三条要各做一轮 spike（编码 + golden + 反向验证），照
+[adding-an-instruction.md](adding-an-instruction.md) 的检查单走。
+
+复现：`spike/nv-info/dump_params.py`（改 `.cu` 的参数类型即可）。
 
 ## 建议顺序
 
