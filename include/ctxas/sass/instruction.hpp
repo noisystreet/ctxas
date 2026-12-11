@@ -21,6 +21,29 @@ inline constexpr int kRz = 255;
 // 因此 M-a 不需要实现调度计算，但**必须**用这个非零值。
 inline constexpr std::uint32_t kControlWord = 0x000fc000;
 
+// 以下几组是**跨指令共用**或**与默认值不同**的 word2/word3 常量。
+// 单条指令独占的修饰字（MOV 的 0x0f00、SHF 的 0x06ff 等）留在 encode.cpp 就地，
+// 提出来反而要多跳一层。
+
+// IMAD.MOV 与 LOP3 共用同一个骨架（LOP3 把 LUT 填进 byte1）。
+inline constexpr std::uint32_t kImadLop3Word2 = 0x078e00ff;
+
+// EXIT 与 BRA 的 word2 同值。
+// **注意**：函数末尾那种「跳到自己」的死代码 BRA 是 0x0383ffff —— 那是异类，
+// 别拿它当样本改这个常量（踩过，见 spike/mb-branch 与 docs/mb-branch 的教训）。
+inline constexpr std::uint32_t kExitBraWord2 = 0x03800000;
+
+// ISETP 的 word2 骨架与控制字。两个都与其余指令不同：
+//   word2 = 0x03f00070 | (cmp << 12) | (dst_pred << 17)
+//   word3 = 0x000fe400（不是 kControlWord）
+inline constexpr std::uint32_t kIsetpWord2 = 0x03f00070;
+inline constexpr std::uint32_t kIsetpWord3 = 0x000fe400;
+
+// 访存的 word2：宽度标志在 byte1。u32/u8 各一档，未测的宽度不猜。
+inline constexpr std::uint32_t kStgWord2U32 = 0x0c101904;
+inline constexpr std::uint32_t kStgWord2U8 = 0x0c101104;
+inline constexpr std::uint32_t kLdgWord2U32 = 0x0c1e1900;
+
 // opcode 的取值直接来自实测（word0 的 bit 0..15）。
 // 注意 `ImadMovConst` 与 `ImadMovImm` 只差 bit 9：这是"源是常量 bank 还是立即数"的标记。
 enum class Op : std::uint16_t {

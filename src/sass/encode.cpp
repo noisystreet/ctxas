@@ -169,17 +169,17 @@ std::uint32_t word2_of_reg(const Insn& insn) {
     switch (insn.op) {
         case Op::ImadMovImm:
         case Op::ImadMovConst:
-            return 0x078e00ffu;
+            return kImadLop3Word2;
         case Op::MovConst:
             return 0x00000f00u;
         case Op::Iadd3:
             return 0x07ffe0ffu;
         case Op::Lop3:
-            return 0x078e00ffu | (static_cast<std::uint32_t>(insn.lut) << 8);
+            return kImadLop3Word2 | (static_cast<std::uint32_t>(insn.lut) << 8);
         case Op::ShfL:
             return 0x000006ffu;
         case Op::Exit:
-            return 0x03800000u;
+            return kExitBraWord2;
         case Op::Uldc64:
             return 0x00000a00u;
         case Op::Nop:
@@ -193,16 +193,16 @@ std::uint32_t word2_of_reg(const Insn& insn) {
 // 访存的 word2：宽度标志在 byte1（bit 72..79）。实测 u32 = 0x19、u8 = 0x11，差 bit 75。
 std::uint32_t word2_of_mem(const Insn& insn) {
     if (insn.op == Op::LdgE) {
-        return 0x0c1e1900u;  // 观测只有 u32 一档；.U8 的 LDG 未测，不猜
+        return kLdgWord2U32;  // 观测只有 u32 一档；.U8 的 LDG 未测，不猜
     }
-    return insn.width == MemWidth::U8 ? 0x0c101104u : 0x0c101904u;
+    return insn.width == MemWidth::U8 ? kStgWord2U8 : kStgWord2U32;
 }
 
 // 控制字。ISETP 实测是 0x000fe400，与其余指令共用的 kControlWord 不同 ——
 // 这一点在 spike/sass-pred 的样本里直接可见，不需要额外推测。
 std::uint32_t word3_for(const Insn& insn) {
     if (is_isetp(insn.op)) {
-        return 0x000fe400u;
+        return kIsetpWord3;
     }
     return kControlWord;
 }
@@ -215,7 +215,7 @@ std::uint32_t word2_for(const Insn& insn) {
         // **注意**：函数末尾那种「跳到自己」的死代码 BRA 是 0x0383ffff —— 那是异类。
         // 两条真条件分支（@!P0 BRA +0x220 / @!P1 BRA +0x120）都是 0x03800000。
         // 一度拿那条死代码当样本改成 0x0383ffff，是错的。
-        return 0x03800000u;
+        return kExitBraWord2;
     }
     if (insn.op == Op::S2R) {
         // SR 编号在 byte1（`sr << 8`）。改这一字节能让 nvdisasm 在
@@ -225,7 +225,7 @@ std::uint32_t word2_for(const Insn& insn) {
     if (is_isetp(insn.op)) {
         // 骨架 0x03f00070；比较码在 bit 12..14（`code << 12`），目标谓词在 bit 17..19。
         // 依据 spike/sass-pred/probe_cmpcode.py 的改字节实测。
-        return 0x03f00070u | (static_cast<std::uint32_t>(insn.cmp) << 12) |
+        return kIsetpWord2 | (static_cast<std::uint32_t>(insn.cmp) << 12) |
                (static_cast<std::uint32_t>(insn.dst) << 17);
     }
     return is_mem(insn.op) ? word2_of_mem(insn) : word2_of_reg(insn);
