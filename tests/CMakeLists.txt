@@ -59,3 +59,10 @@ add_test(NAME cli_usage_error
 add_test(NAME rebuild_smoke
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/rebuild_smoke.py" $<TARGET_FILE:ctxas>)
 set_tests_properties(rebuild_smoke PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# 浮点端到端：ctxas lower 出的 SASS 真跑 GPU，校验 1.5 + 2.5 == 4.0。
+# 这是**唯一**让 ctxas 自产指令在显卡上执行并核对数值的用例。
+add_test(NAME f32_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/f32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_add_f32.ptx")
+set_tests_properties(f32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)

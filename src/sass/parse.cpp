@@ -120,7 +120,32 @@ bool op_from_mnemonic(const std::string& mnemonic, Op& out) {
         out = Op::ShfL;
         return true;
     }
+    // 浮点：这里只能定到「FADD/FMUL 大类」，Const/Imm/Reg 三形态由 find_source
+    // 按第二源的类型再改（与 encode 侧的 refine_fp_op 对称）。
+    if (mnemonic.rfind("FADD", 0) == 0) {
+        out = Op::FaddConst;
+        return true;
+    }
+    if (mnemonic.rfind("FMUL", 0) == 0) {
+        out = Op::FmulConst;
+        return true;
+    }
     return false;
+}
+
+// 浮点源的类型定了之后才能确定是 Const/Reg/Imm 哪一个变体。
+// 抽出来是为了压 find_source 的 CCN（它已经贴着上限）。
+void refine_fp_from_source(Insn& insn, bool from_reg) {
+    if (!is_fp_arith(insn.op)) {
+        return;
+    }
+    if (from_reg) {
+        insn.op = is_fmul(insn.op) ? Op::FmulReg : Op::FaddReg;
+    } else if (insn.op == Op::FaddConst) {
+        // FMUL 的立即数源没实测过，保持 Const —— 编码时会被 validate 拦下，
+        // 总好过静默编出一个错的 FMUL。
+        insn.op = Op::FaddImm;
+    }
 }
 
 // 源操作数：`c[0x0][off]` 优先，其次寄存器（reg-reg 形态），最后纯立即数。
@@ -135,11 +160,13 @@ bool find_source(const std::vector<std::string>& ops, Insn& insn) {
     }
     // 第二源是寄存器。**必须按 op 限定**：`IMAD.MOV.U32 Rd, RZ, RZ, src` 也有 4 个操作数，
     // 但它的 src 在 ops[3]，ops[2] 是个占位 RZ —— 不限定就会把占位符当成源（第一版就这么错了）。
-    const bool three_src = insn.op == Op::Iadd3 || insn.op == Op::Lop3 || insn.op == Op::ShfL;
+    // 浮点也走这里：`FADD Rd, Rs, Rt` 的第二源同样在 ops[2]。
+    const bool three_src = has_second_reg_src(insn.op);
     if (three_src && ops.size() > 2) {
         const int reg = parse_reg(ops[2]);
         if (reg >= 0) {
             insn.src2_reg = reg;
+            refine_fp_from_source(insn, true);
             return true;
         }
     }
@@ -148,6 +175,7 @@ bool find_source(const std::vector<std::string>& ops, Insn& insn) {
         if (parse_hex(tok, value)) {
             insn.imm = value;
             insn.imm_is_const = false;
+            refine_fp_from_source(insn, false);
             return true;
         }
     }

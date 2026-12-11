@@ -126,6 +126,12 @@ enum class MemWidth : std::uint8_t {
     return op == Op::FmulConst || op == Op::FmulReg;
 }
 
+// 第二源（第三个操作数）是寄存器的指令。解析时用它决定要不要读 ops[2] ——
+// `IMAD.MOV.U32 Rd, RZ, RZ, src` 的 src 在 ops[3]，ops[2] 只是占位 RZ。
+[[nodiscard]] inline bool has_second_reg_src(Op op) {
+    return op == Op::Iadd3 || op == Op::Lop3 || op == Op::ShfL || is_fp_arith(op);
+}
+
 [[nodiscard]] inline bool is_isetp(Op op) {
     return op == Op::IsetpReg || op == Op::IsetpImm;
 }
