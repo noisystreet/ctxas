@@ -584,7 +584,7 @@ bool Emitter::emit_st_global(const std::vector<Token>& t, std::size_t begin, std
 // PTX 算术助记符 → (SASS op, LUT)。`sub` 不换 opcode，靠 negate 位。
 // 算术助记符判定。抽出来是为了让 `emit_stmt` 的分派链不至于把 CCN 顶穿。
 bool is_arith(const std::string& head) {
-    static const char* kPrefixes[] = {"add.", "sub.", "and.", "or.", "xor.", "shl."};
+    static const char* kPrefixes[] = {"add.", "sub.", "and.", "or.", "xor.", "shl.", "mul."};
     for (const char* prefix : kPrefixes) {
         if (head.rfind(prefix, 0) == 0) {
             return true;
@@ -616,6 +616,19 @@ bool is_load_or_mov(const std::string& head) {
 }
 
 bool arith_op(const std::string& head, Insn& insn) {
+    // 浮点必须先判：`add.f32` 也以 `add.` 开头，落到下面会被当成整数 IADD3。
+    // 这里只设 op，立即数/常量那一档由调用方按 imm_is_const 改成 Imm 变体。
+    if (head.find(".f32") != std::string::npos) {
+        if (head.rfind("add.", 0) == 0) {
+            insn.op = Op::FaddConst;
+            return true;
+        }
+        if (head.rfind("mul.", 0) == 0) {
+            insn.op = Op::FmulConst;
+            return true;
+        }
+        return false;  // sub/mul 以外的 f32 运算暂不支持，交给调用方报错
+    }
     if (head.rfind("add.", 0) == 0) {
         insn.op = Op::Iadd3;
         return true;

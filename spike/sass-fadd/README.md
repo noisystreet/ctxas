@@ -1,7 +1,7 @@
-# `f32`：元数据不用改，只缺 `FADD`（**半成品，编码未测全**）
+# `f32`：元数据不用改，只缺浮点运算指令
 
-> **本文是半成品**：只测了 `FADD` 的「常量 bank 作第二源」一种形态。
-> 寄存器源、立即数源、`FMUL` / `FFMA` 都还没测。**不要照这个动手写编码器。**
+> **未实现**：编码值已测齐（三种形态），但 `word3` 还有一处对不上账，
+> 见「卡点」。**在解开之前不要动手写编码器。**
 
 ## 已确认的两件事（可以直接用）
 
@@ -27,48 +27,82 @@ STG.E [R2.64], R5                  ← 存 float 也是同一条
 见 [../nv-info/README.md](../nv-info/README.md) 第三轮：`.u32` 与 `.f32` 参数的
 `.nv.info.k` **逐字节相同**。`build_nv_info()` 一行不用改。
 
-## 已拿到的 FADD 编码（**只有一种形态**）
+## 三种形态的实测编码
+
+| 形态 | w0 | w1 | w2 | w3 |
+| --- | --- | --- | --- | --- |
+| `FADD Rd, Rs, c[0][off]` | `0x7621`+dst+src | `off << 6` | `0x00000000` | `0x000fca00` |
+| `FADD Rd, Rs, <imm>` | `0x7421`+dst+src | **IEEE 位模式原值** | `0x00000000` | `0x000fca00` |
+| `FMUL Rd, Rs, c[0][off]` | `0x7a20`+dst+src | `off << 6` | `0x00400000` | `0x000fca00` |
+
+逐字样本：
 
 ```
-FADD R5, R5, c[0x0][0x16c]     0x05057621 0x00005b00 0x00000000 0x000fca00
+FADD R5, R5, c[0x0][0x16c]   0x05057621 0x00005b00 0x00000000 0x000fca00
+FADD R5, R5, 1               0x05057421 0x3f800000 0x00000000 0x000fca00
+FMUL R5, R5, c[0x0][0x16c]   0x05057a20 0x00005b00 0x00400000 0x000fca00
 ```
 
-| 字段 | 观测 |
-| --- | --- |
-| opcode | `0x7621` |
-| dst | word0 byte2（`R5` → `0x00050000`） |
-| src1 | word0 byte3（`R5` → `0x05000000`） |
-| src2（常量 bank） | word1 = 偏移 `<< 6`（`0x16c` → `0x5b00`） |
-| word2 | `0x00000000` |
-| word3 | `0x000fca00`（**又是个新值**，不是 `kControlWord`） |
+三条独立样本的 w3 **全是 `0x000fca00`** —— 不是单条样本定常量（对比 `BRA` 那次的坑）。
 
-留作对照的 `MOV`：
+几条直接能用的规律：
+
+- **常量源 / 立即数源 = opcode 差 `0x200`**（bit 9），与 `ImadMovImm`/`ImadMovConst` 同一套规则，
+  `encode.cpp` 里已有 `kConstBankBit` 可以直接复用。
+- **浮点立即数就是 IEEE-754 位模式原值**（`1.0f` → `0x3f800000`），不做任何变换。
+- **`FMUL` 的 w2 是 `0x00400000`**，`FADD` 是 `0x0`。
+
+## 还差的两项（**动手前要补**）
+
+1. **`FMUL` 立即数源**：没测。bit 9 那套规则大概率照搬，但没验就不设 `FmulImm`。
+2. **`FFMA`**：`f_r`（`a*b` 再 `a+t`）被 ptxas 融合成了 `FFMA R5, R5, R0, c[0x0][0x168]`，
+   要测它得构造 ptxas 融不掉的情况。**暂时不需要** —— `f32` 的加减乘不强制走 FFMA。
+
+## 卡点：word2 / word3 的对账（**解了一半**）
+
+### word2：已解决，代码是对的
+
+`tests/golden/sass/iadd3_reg.txt` 的期望字节：
 
 ```
-MOV R5, c[0x0][0x168]          0x00057a02 0x00005a00 0x00000f00 0x000fe200
+IADD3 R5, R5, c[0x0][0x16c], RZ   10 7a 05 05 | 00 5b 00 00 | ff e0 ff 07 | 00 ca 0f 00
+                                   w0=0x05057a10  w1=0x00005b00  w2=0x07ffe0ff  w3=0x000fca00
 ```
 
-## 还没测的（**动手前必须补**）
+`w2 = 0x07ffe0ff`，与 `word2_of_reg()` 里 `case Op::Iadd3` 的返回值**完全一致**。
+**本文早先记的 `0x000fe200` 是错位的**（那不是 IADD3 的 w2）。这条不用改代码。
 
-1. **寄存器源**：`FADD R5, R5, R6` 的 opcode 与 word1（可能像 `IADD3` 那样换 opcode 位）
-2. **立即数源**：`FADD R5, R5, 1.0` 怎么编码（浮点立即数可能不是原值，要看 `src2` 是否再编码）
-3. **`FMUL` / `FFMA`** 的 opcode（大概率与 `0x7621` 同族，但没验不猜）
-4. **`w3 = 0x000fca00` 是否随源变化** —— `FADD` 与 `MOV` 的 w3 不同（`0x000fca00` vs `0x000fe200`），
-   可能是延迟标志。**按 `BRA` 的教训，不能拿单条样本定死常量**。
+### word3：**新发现的矛盾，未解决**
 
-## 下一步
+```
+golden 期望 w3 = 0x000fca00
+代码 kControlWord = 0x000fc000        （include/ctxas/sass/instruction.hpp:22）
+                    差 0x0a00 —— bit 9..11
+```
 
-照 [docs/adding-an-instruction.md](../../docs/adding-an-instruction.md) 走：
+`word3_for()` 只有两个分支（`is_isetp` → `kIsetpWord3`，否则 → `kControlWord`），
+`Iadd3` 走后者，按理该编出 `0x000fc000`。但 golden 认 `0x000fca00` 且测试是绿的
+—— **说明中间还有一层没读到的处理**（可能是 `encode()` 之后有 OR 控制位的后处理，
+也可能 `kControlWord` 在别处被改）。
 
-1. 先把上面 4 项补齐（`probe_field` 或造 4 种 `.cu` 变体）
-2. 再改 `Op` / `encode` / `parse` / `lower` 四处
-3. golden + 反向验证
-4. e2e 跑一个浮点 kernel（`o[0] = a + b`，`a=1.5, b=2.5` 期望 `4.0`）
+**这一条是 `FADD` 能否直接复用 `kControlWord` 的前提**：
+spike 三条样本的 w3 都指向 `0x000fca00`，与 `IADD3` 一致，所以大概率跟着同一条路径走。
+但**必须先把 `0x0a00` 的来源找出来**，否则编出来的字节能解码、却过不了 golden。
+
+## 下一步（顺序不能乱）
+
+1. **找到 `0x0a00` 从哪来** —— 搜 `0x0a00` / `0xca00`，或看 `encode()` 之后
+   还有没有别的改写（bytes 拼装 / writer 层）
+2. 解开后，照本页三种形态加 `FaddConst` / `FaddImm` / `FmulConst`
+3. `FMUL` 只需额外一个 `w2 = 0x00400000`
+4. golden + 反向验证 + e2e
 
 ## 复现
 
 ```bash
-nvcc -cubin -arch=sm_89 f1.cu -o f1.cubin && nvdisasm -c f1.cubin
+cd /tmp/nvi
+printf 'extern "C" __global__ void k(float* o, float a, float b) { o[0] = a + b; }\n' > f_c.cu
+nvcc -cubin -arch=sm_89 f_c.cu -o f_c.cubin && nvdisasm -c f_c.cubin
 # 或直接用库里的一行命令：
-python3 ../lib/cubin_tool.py f1.cubin
+python3 <repo>/ctxas/spike/lib/cubin_tool.py f_c.cubin
 ```

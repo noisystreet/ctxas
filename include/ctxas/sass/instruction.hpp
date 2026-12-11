@@ -107,6 +107,12 @@ enum class MemWidth : std::uint8_t {
     return op == Op::Bra;
 }
 
+// 浮点算术（FADD / FMUL）。从 switch 里抽出来是为了压 CCN：
+// word2_of_reg 与 format_reg_insn 各自已经贴着 12 的上限。
+[[nodiscard]] inline bool is_fp_arith(Op op) {
+    return op == Op::FaddConst || op == Op::FaddImm || op == Op::FmulConst;
+}
+
 [[nodiscard]] inline bool is_isetp(Op op) {
     return op == Op::IsetpReg || op == Op::IsetpImm;
 }
