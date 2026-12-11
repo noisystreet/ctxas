@@ -662,6 +662,24 @@ bool arith_op(const std::string& head, Insn& insn) {
 
 // `add.u32 %r3, %r1, %r2;` → IADD3 R3, R1, R2, RZ
 //
+// 浮点的具体形态要等第二源解析完才知道：寄存器 → Reg 变体，普通数字 → Imm 变体，
+// 常量 bank → 保持 arith_op 定的 Const 变体。抽出来是为了压 emit_arith 的 CCN。
+bool refine_fp_op(Insn& insn, std::string& why) {
+    const bool mul = is_fmul(insn.op);
+    if (insn.src2_reg >= 0) {
+        insn.op = mul ? Op::FmulReg : Op::FaddReg;
+        return true;
+    }
+    if (!insn.imm_is_const) {
+        if (mul) {
+            why = "FMUL 的立即数源尚未实测，暂不支持";
+            return false;
+        }
+        insn.op = Op::FaddImm;
+    }
+    return true;
+}
+
 // tokenize 把 `,` 切成独立 token，所以三个操作数在 begin+1 / +3 / +5。
 bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                          std::string& why) {
@@ -696,6 +714,11 @@ bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::si
         }
         insn.imm = imm;
         insn.imm_is_const = false;
+    }
+    // 浮点的三种形态在 arith_op 里只能定到「FADD/FMUL 大类」，具体到哪个 Op
+    // 要等第二源解析完才知道（见 refine_fp_op）。
+    if (is_fp_arith(insn.op) && !refine_fp_op(insn, why)) {
+        return false;
     }
     insns.push_back(insn);
     return true;

@@ -231,7 +231,7 @@ std::uint32_t word2_for(const Insn& insn) {
     if (is_fp_arith(insn.op)) {
         // 浮点放在这一层：word2_of_reg 的 switch 已经顶着 CCN 上限 10。
         // FADD 是 0；FMUL 多一个 0x00400000（spike/sass-fadd 实测）。
-        return insn.op == Op::FmulConst ? 0x00400000u : 0x00000000u;
+        return is_fmul(insn.op) ? 0x00400000u : 0x00000000u;
     }
     return is_mem(insn.op) ? word2_of_mem(insn) : word2_of_reg(insn);
 }
@@ -285,7 +285,7 @@ std::string addr_of(const Insn& insn) {
 std::string format_fp_arith(const Insn& insn) {
     // 浮点第二源只有常量 bank 或立即数，没有第三源（不像 IADD3 要补 RZ）。
     // 立即数原样输出十六进制位模式 —— 0x3f800000 渲染成十进制浮点会失真。
-    const char* mnemonic = insn.op == Op::FmulConst ? "FMUL " : "FADD ";
+    const char* mnemonic = is_fmul(insn.op) ? "FMUL " : "FADD ";
     return std::string(mnemonic) + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
            src_of(insn);
 }

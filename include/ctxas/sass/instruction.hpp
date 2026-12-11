@@ -69,6 +69,13 @@ enum class Op : std::uint16_t {
     FaddConst = 0x7621,  // FADD Rd, Rs, c[0][off]
     FaddImm = 0x7421,    // FADD Rd, Rs, <float imm>
     FmulConst = 0x7a20,  // FMUL Rd, Rs, c[0][off]
+    // 寄存器源统一是 0x72xx —— 与上面三个的差异不是单个固定 bit，所以单独列值。
+    // 实测（spike/sass-fadd，`volatile` 逼 ptxas 落地）：
+    //   FADD R0, R0, R3   0x00007221 0x00000003 0x00000000 0x004fca00
+    //   FMUL R7, R2, R7   0x02077220 0x00000007 0x00400000 0x008fca00
+    // word1 就是第二源的寄存器号（与 IADD3 的 src2_reg 同一位置）。
+    FaddReg = 0x7221,  // FADD Rd, Rs, Rt
+    FmulReg = 0x7220,  // FMUL Rd, Rs, Rt
     // ISETP：opcode 本身不分比较关系，关系在 word2 的 bit 12..14。
     // 寄存器源 0x720c / 立即数源 0x780c（差 0x600），见 spike/sass-pred。
     IsetpReg = 0x720c,
@@ -110,7 +117,13 @@ enum class MemWidth : std::uint8_t {
 // 浮点算术（FADD / FMUL）。从 switch 里抽出来是为了压 CCN：
 // word2_of_reg 与 format_reg_insn 各自已经贴着 12 的上限。
 [[nodiscard]] inline bool is_fp_arith(Op op) {
-    return op == Op::FaddConst || op == Op::FaddImm || op == Op::FmulConst;
+    return op == Op::FaddConst || op == Op::FaddImm || op == Op::FaddReg ||
+           op == Op::FmulConst || op == Op::FmulReg;
+}
+
+// FMUL 的 word2 多一个 0x00400000（FADD 是 0）。常量/寄存器形态都一样。
+[[nodiscard]] inline bool is_fmul(Op op) {
+    return op == Op::FmulConst || op == Op::FmulReg;
 }
 
 [[nodiscard]] inline bool is_isetp(Op op) {

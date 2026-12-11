@@ -79,6 +79,7 @@ std::string want_word3_hex(ctxas::sass::Op op) {
 }
 
 void test_branch_parse();
+void test_fp_arith();
 void test_isetp();
 void test_bra_cond_golden();
 
@@ -292,7 +293,6 @@ int main() {
             CHECK_EQ(static_cast<long long>(bytes[10]), 0x80);
             CHECK_EQ(static_cast<long long>(bytes[11]), 0x03);
         }
-
         // 负偏移要按位模式原样写进 word1（目标 = 自身 + imm + 16）。
         Insn back;
         back.op = Op::Bra;
@@ -306,6 +306,7 @@ int main() {
     }
 
     test_branch_parse();
+    test_fp_arith();
     test_isetp();
     test_bra_cond_golden();
 
@@ -363,6 +364,59 @@ void test_branch_parse() {
             CHECK_EQ(static_cast<long long>(insns[0].pred), 0);
             CHECK(insns[0].pred_not);
         }
+    }
+}
+
+// FADD / FMUL 的编码对照：样本全部来自 spike/sass-fadd 的 ptxas 实测。
+// w3 一律是 kControlWord —— 我们不复现 ptxas 的调度值（见文件头说明）。
+void test_fp_arith() {
+    using ctxas::sass::Insn;
+    using ctxas::sass::Op;
+
+    struct Case {
+        Op op;
+        int dst;
+        int src_tail;
+        int src2_reg;
+        std::uint32_t imm;
+        bool imm_is_const;
+        std::uint32_t w0;
+        std::uint32_t w1;
+        std::uint32_t w2;
+        const char* text;
+    };
+    // 实测字节（ptxas 的 w3 是调度值，我们不比；见文件头说明）。
+    //   FADD R5, R5, c[0x0][0x16c]   0x05057621 0x00005b00 0x00000000
+    //   FADD R0, R0, R3              0x00007221 0x00000003 0x00000000
+    //   FMUL R5, R5, c[0x0][0x16c]   0x05057a20 0x00005b00 0x00400000
+    const Case cases[] = {
+        {Op::FaddConst, 5, 5, -1, 0x16c, true, 0x05057621u, 0x00005b00u, 0x00000000u,
+         "FADD R5, R5, c[0x0][0x16c]"},
+        {Op::FaddReg, 0, 0, 3, 0, false, 0x00007221u, 0x00000003u, 0x00000000u, "FADD R0, R0, R3"},
+        {Op::FmulConst, 5, 5, -1, 0x16c, true, 0x05057a20u, 0x00005b00u, 0x00400000u,
+         "FMUL R5, R5, c[0x0][0x16c]"},
+    };
+    for (const Case& c : cases) {
+        Insn i;
+        i.op = c.op;
+        i.dst = c.dst;
+        i.src_tail = c.src_tail;
+        i.src2_reg = c.src2_reg;
+        i.imm = c.imm;
+        i.imm_is_const = c.imm_is_const;
+        const auto r = ctxas::sass::encode(i);
+        CHECK(r.ok());
+        // 形态档：前三个 word 必须与 ptxas 逐字节一致。
+        const std::uint32_t want[3] = {c.w0, c.w1, c.w2};
+        for (std::size_t k = 0; k < 3; ++k) {
+            std::uint32_t got = 0;
+            for (std::size_t b = 0; b < 4; ++b) {
+                got |= static_cast<std::uint32_t>(r.bytes[k * 4 + b]) << (b * 8);
+            }
+            CHECK_EQ(static_cast<long long>(got), static_cast<long long>(want[k]));
+        }
+        // 语义档：文本要能复现同一行 SASS。
+        CHECK(ctxas::sass::to_string(i) == std::string(c.text));
     }
 }
 
