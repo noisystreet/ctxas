@@ -433,4 +433,31 @@ std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
     return out;
 }
 
+bool replace_text_sections(std::vector<OutSection>& sections,
+                           const std::vector<std::uint8_t>& dot_text, std::string& why) {
+    bool touched = false;
+    for (OutSection& o : sections) {
+        if (o.name.rfind(".text.", 0) != 0) {
+            continue;
+        }
+        if (o.data.size() != dot_text.size()) {
+            why = "替换 .text 需同尺寸（段 " + std::to_string(o.data.size()) + " vs 文件 " +
+                  std::to_string(dot_text.size()) + "）";
+            return false;
+        }
+        o.data = dot_text;
+        touched = true;
+    }
+    if (!touched) {
+        why = "没有 .text.* 段可以替换";
+        return false;
+    }
+    return true;
+}
+
+bool is_droppable_section(std::string_view name) {
+    return name == ".shstrtab" || name == ".debug_frame" || name == ".rel.debug_frame" ||
+           name == ".nv.callgraph" || name == ".nv.info";
+}
+
 }  // namespace ctxas::cubin

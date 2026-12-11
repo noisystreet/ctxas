@@ -67,4 +67,16 @@ struct Header {
 std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
                                                const Header& header);
 
+// 把 `dot_text` 写进所有 `.text.*` 段。
+//
+// **要求同尺寸**：不同尺寸要重排版（改段头、移后续偏移、修 symtab 的 st_value），
+// 那是另一件事，没做。所以这里只做「等长替换」，尺寸不符直接返回 false 并给出 `why`。
+[[nodiscard]] bool replace_text_sections(std::vector<OutSection>& sections,
+                                        const std::vector<std::uint8_t>& dot_text,
+                                        std::string& why);
+
+// 减法实验的结论：这些段清零后驱动照样能 load+launch（见 spike/cubin-s1/）。
+// `.shstrtab` 由 build() 自己补，也必须排掉。
+[[nodiscard]] bool is_droppable_section(std::string_view name);
+
 }  // namespace ctxas::cubin

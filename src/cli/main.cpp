@@ -489,11 +489,7 @@ struct RebuildOptions {
     std::vector<ctxas::cubin::KernelParam> params;
 };
 
-// 减法实验的结论：这些段可以清零而不影响执行。`.shstrtab` 由 writer 自己补，也必须排掉。
-bool is_droppable(std::string_view name) {
-    return name == ".shstrtab" || name == ".debug_frame" || name == ".rel.debug_frame" ||
-           name == ".nv.callgraph" || name == ".nv.info";
-}
+// 段过滤策略在 cubin::is_droppable_section（注释也搬过去了）。
 
 // 无值开关：`--keep-debug` / `--self-symtab`。命中返回 true。
 // 抽出来是为了把 `consume_rebuild_arg` 的分支数压回 ccn 阈值内。
@@ -608,7 +604,7 @@ std::vector<ctxas::cubin::OutSection> to_out_sections(
         if (must_skip(sec)) {
             continue;
         }
-        if (!opts.keep_debug && is_droppable(sec.name)) {
+        if (!opts.keep_debug && ctxas::cubin::is_droppable_section(sec.name)) {
             // 不真删，写成 SHT_NULL 占位 —— 段索引必须保持不变。
             // `.symtab` 里每个符号的 `st_shndx` 是段索引，删段会让它们全部失效
             // （实测：真删 4 段 -> CUresult=999）。这也是 drop_sections.py 的「清零不删」手法。
