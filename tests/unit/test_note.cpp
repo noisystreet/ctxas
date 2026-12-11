@@ -11,7 +11,7 @@
 #include <string>
 #include <vector>
 
-#include "cubin/note.hpp"
+#include "ctxas/cubin/note.hpp"
 #include "support/check.hpp"
 
 namespace {

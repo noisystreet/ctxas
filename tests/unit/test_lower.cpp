@@ -6,10 +6,10 @@
 #include <string>
 #include <vector>
 
-#include "codegen/lower.hpp"
-#include "ptx/source.hpp"
-#include "ptx/token.hpp"
-#include "sass/instruction.hpp"
+#include "ctxas/codegen/lower.hpp"
+#include "ctxas/ptx/source.hpp"
+#include "ctxas/ptx/token.hpp"
+#include "ctxas/sass/instruction.hpp"
 #include "support/check.hpp"
 
 namespace {

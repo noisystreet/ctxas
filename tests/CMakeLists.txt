@@ -8,7 +8,7 @@ function(ctxas_add_unit_test name)
     target_link_libraries(${name} PRIVATE ctxas_core ctxas_warnings)
     target_include_directories(${name} PRIVATE
         "${CMAKE_CURRENT_SOURCE_DIR}"
-        "${PROJECT_SOURCE_DIR}/src")
+        "${PROJECT_SOURCE_DIR}/include")
     add_test(NAME ${name} COMMAND ${name})
 endfunction()
 

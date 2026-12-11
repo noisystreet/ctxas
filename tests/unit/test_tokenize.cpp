@@ -1,8 +1,8 @@
 #include <string>
 #include <vector>
 
-#include "ptx/source.hpp"
-#include "ptx/token.hpp"
+#include "ctxas/ptx/source.hpp"
+#include "ctxas/ptx/token.hpp"
 #include "support/check.hpp"
 
 namespace {

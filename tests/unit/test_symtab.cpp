@@ -9,7 +9,7 @@
 #include <string>
 #include <vector>
 
-#include "cubin/symtab.hpp"
+#include "ctxas/cubin/symtab.hpp"
 #include "support/check.hpp"
 
 namespace {

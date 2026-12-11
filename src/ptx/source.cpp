@@ -1,4 +1,4 @@
-#include "ptx/source.hpp"
+#include "ctxas/ptx/source.hpp"
 
 #include <fstream>
 #include <sstream>

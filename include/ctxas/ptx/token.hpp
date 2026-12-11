@@ -3,7 +3,7 @@
 #include <string>
 #include <vector>
 
-#include "ptx/source.hpp"
+#include "ctxas/ptx/source.hpp"
 
 namespace ctxas {
 

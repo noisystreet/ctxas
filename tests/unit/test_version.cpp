@@ -1,7 +1,7 @@
 #include <string>
 
+#include "ctxas/support/version.hpp"
 #include "support/check.hpp"
-#include "support/version.hpp"
 
 int main() {
     const std::string version = ctxas::version_string();

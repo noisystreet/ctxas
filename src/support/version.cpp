@@ -1,4 +1,4 @@
-#include "support/version.hpp"
+#include "ctxas/support/version.hpp"
 
 // 未定义时（例如脱离 CMake 直接编译单文件）退化成占位串，保证总能构建。
 #ifndef CTXAS_VERSION_STRING

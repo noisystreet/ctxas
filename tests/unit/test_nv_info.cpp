@@ -7,7 +7,7 @@
 #include <cstdint>
 #include <vector>
 
-#include "cubin/nv_info.hpp"
+#include "ctxas/cubin/nv_info.hpp"
 #include "support/check.hpp"
 
 namespace {

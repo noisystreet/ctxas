@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "sass/instruction.hpp"
+#include "ctxas/sass/instruction.hpp"
 
 namespace ctxas::sass {
 

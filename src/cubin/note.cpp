@@ -1,4 +1,4 @@
-#include "cubin/note.hpp"
+#include "ctxas/cubin/note.hpp"
 
 #include <array>
 #include <cstring>

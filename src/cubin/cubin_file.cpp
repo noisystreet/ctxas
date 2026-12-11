@@ -1,4 +1,4 @@
-#include "cubin/cubin_file.hpp"
+#include "ctxas/cubin/cubin_file.hpp"
 
 #include <cstring>
 

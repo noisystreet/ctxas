@@ -8,7 +8,7 @@
 #include <array>
 #include <cstdint>
 
-#include "sass/instruction.hpp"
+#include "ctxas/sass/instruction.hpp"
 
 namespace ctxas::sass {
 

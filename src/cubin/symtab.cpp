@@ -1,4 +1,4 @@
-#include "cubin/symtab.hpp"
+#include "ctxas/cubin/symtab.hpp"
 
 #include <algorithm>
 

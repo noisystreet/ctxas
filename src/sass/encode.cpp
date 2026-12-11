@@ -9,11 +9,11 @@
 //   word3: 控制字（统一填 kControlWord，不做调度）
 #include <cstdint>
 
-#include "sass/encode.hpp"
+#include "ctxas/sass/encode.hpp"
 
 #include <cstdio>
 
-#include "sass/instruction.hpp"
+#include "ctxas/sass/instruction.hpp"
 
 namespace ctxas::sass {
 namespace {

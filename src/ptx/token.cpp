@@ -1,4 +1,4 @@
-#include "ptx/token.hpp"
+#include "ctxas/ptx/token.hpp"
 
 namespace ctxas {
 

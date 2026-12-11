@@ -2,8 +2,8 @@
 
 #include <vector>
 
-#include "check/diagnostic.hpp"
-#include "ptx/token.hpp"
+#include "ctxas/check/diagnostic.hpp"
+#include "ctxas/ptx/token.hpp"
 
 namespace ctxas {
 

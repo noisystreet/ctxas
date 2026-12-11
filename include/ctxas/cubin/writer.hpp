@@ -12,7 +12,7 @@
 #include <string>
 #include <vector>
 
-#include "cubin/nv_info.hpp"
+#include "ctxas/cubin/nv_info.hpp"
 
 namespace ctxas::cubin {
 

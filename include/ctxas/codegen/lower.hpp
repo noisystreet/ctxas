@@ -12,8 +12,8 @@
 #include <string>
 #include <vector>
 
-#include "ptx/token.hpp"
-#include "sass/instruction.hpp"
+#include "ctxas/ptx/token.hpp"
+#include "ctxas/sass/instruction.hpp"
 
 namespace ctxas::codegen {
 

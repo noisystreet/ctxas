@@ -1,9 +1,9 @@
-#include "cubin/writer.hpp"
+#include "ctxas/cubin/writer.hpp"
 
-#include "cubin/cubin_file.hpp"
-#include "cubin/note.hpp"
-#include "cubin/nv_info.hpp"
-#include "cubin/symtab.hpp"
+#include "ctxas/cubin/cubin_file.hpp"
+#include "ctxas/cubin/note.hpp"
+#include "ctxas/cubin/nv_info.hpp"
+#include "ctxas/cubin/symtab.hpp"
 
 #include <algorithm>
 #include <array>

@@ -20,17 +20,17 @@
 #include <string_view>
 #include <vector>
 
-#include "check/arch.hpp"
-#include "check/extern_func.hpp"
-#include "codegen/lower.hpp"
-#include "cubin/cubin_file.hpp"
-#include "cubin/writer.hpp"
-#include "ptx/source.hpp"
-#include "ptx/token.hpp"
-#include "sass/encode.hpp"
-#include "sass/instruction.hpp"
-#include "sass/parse.hpp"
-#include "support/version.hpp"
+#include "ctxas/check/arch.hpp"
+#include "ctxas/check/extern_func.hpp"
+#include "ctxas/codegen/lower.hpp"
+#include "ctxas/cubin/cubin_file.hpp"
+#include "ctxas/cubin/writer.hpp"
+#include "ctxas/ptx/source.hpp"
+#include "ctxas/ptx/token.hpp"
+#include "ctxas/sass/encode.hpp"
+#include "ctxas/sass/instruction.hpp"
+#include "ctxas/sass/parse.hpp"
+#include "ctxas/support/version.hpp"
 
 namespace {
 

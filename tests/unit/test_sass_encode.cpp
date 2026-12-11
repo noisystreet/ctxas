@@ -12,9 +12,9 @@
 #include <string>
 #include <vector>
 
-#include "sass/encode.hpp"
-#include "sass/instruction.hpp"
-#include "sass/parse.hpp"
+#include "ctxas/sass/encode.hpp"
+#include "ctxas/sass/instruction.hpp"
+#include "ctxas/sass/parse.hpp"
 #include "support/check.hpp"
 
 namespace {
