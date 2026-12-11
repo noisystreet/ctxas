@@ -121,7 +121,8 @@ def find_text_section(cubin: Path) -> tuple[int, int]:
     raise SystemExit("找不到 .text.<k> 段")
 
 
-def run_cubin(path: Path, extra_args=None, expected: int = EXPECTED) -> str:
+def run_cubin(path: Path, extra_args=None, expected: int = EXPECTED,
+              grid=(1, 1, 1), block=(1, 1, 1)) -> str:
     cu = ctypes.CDLL("libcuda.so.1")
     if cu.cuInit(0) != 0:
         return "SKIP: cuInit 失败（无设备/驱动）"
@@ -157,7 +158,8 @@ def run_cubin(path: Path, extra_args=None, expected: int = EXPECTED) -> str:
         if os.environ.get("E2E_DEBUG"):
             print(f"  [dbg] keep={[o.value for o in keep]} addrs={[hex(a) for a in addrs]}",
                   file=sys.stderr)
-        rc = cu.cuLaunchKernel(fn, 1, 1, 1, 1, 1, 1, 0, None, params, None)
+        rc = cu.cuLaunchKernel(fn, grid[0], grid[1], grid[2], block[0], block[1], block[2],
+                               0, None, params, None)
         if rc != 0:
             return f"❌ launch 失败（CUresult={rc}）"
         rc = cu.cuCtxSynchronize()
@@ -179,6 +181,8 @@ def main() -> int:
     ap.add_argument("--args", nargs="*", type=int, default=[],
                     help="kernel 参数里 out 之后的 u32（按 ABI 顺序）")
     ap.add_argument("--expect", type=int, default=EXPECTED, help="期望写回 out[0] 的值")
+    ap.add_argument("--grid", nargs=3, type=int, default=[1, 1, 1], help="grid 维度")
+    ap.add_argument("--block", nargs=3, type=int, default=[1, 1, 1], help="block 维度")
     args = ap.parse_args()
 
     with tempfile.TemporaryDirectory(prefix="e2e.") as tmp:
@@ -273,7 +277,8 @@ def main() -> int:
         print(f"参数区回读: {got_size} == PTX {expect_size} 字节 ✓")
 
         # 5) 跑
-        verdict = run_cubin(out_cubin, args.args, args.expect)
+        verdict = run_cubin(out_cubin, args.args, args.expect,
+                            grid=tuple(args.grid), block=tuple(args.block))
         print("驱动:", verdict)
         return 0 if verdict.startswith("✅") or verdict.startswith("SKIP") else 1
 

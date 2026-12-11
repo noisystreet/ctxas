@@ -119,6 +119,10 @@ std::uint32_t word0_for(const Insn& insn) {
         // 目标是 uniform register（URn），同样占 byte2；没有 byte3 源。
         return opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
     }
+    if (insn.op == Op::S2R) {
+        // 与寄存器型同形：dst 在 byte2。opcode 自带，不碰源类型位。
+        return opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
+    }
     if (is_isetp(insn.op)) {
         // 第一源在 byte3；byte2 恒为 0 —— 目标谓词不在 word0 里（在 word2 的 bit 17..19）。
         // **不走** apply_src_type_bits：寄存器源/立即数源是两个不同的 opcode，已经区分过了。
@@ -135,7 +139,7 @@ std::uint32_t word0_for(const Insn& insn) {
 }
 
 std::uint32_t word1_for(const Insn& insn) {
-    if (has_no_operands(insn.op)) {
+    if (has_no_operands(insn.op) || insn.op == Op::S2R) {
         return 0;
     }
     if (is_mem(insn.op)) {
@@ -212,6 +216,11 @@ std::uint32_t word2_for(const Insn& insn) {
         // 两条真条件分支（@!P0 BRA +0x220 / @!P1 BRA +0x120）都是 0x03800000。
         // 一度拿那条死代码当样本改成 0x0383ffff，是错的。
         return 0x03800000u;
+    }
+    if (insn.op == Op::S2R) {
+        // SR 编号在 byte1（`sr << 8`）。改这一字节能让 nvdisasm 在
+        // SR_TID.X/.Y/.Z 与 SR_CTAID.X 之间切换 —— 见 spike/sass-s2r/。
+        return static_cast<std::uint32_t>(insn.sr) << 8;
     }
     if (is_isetp(insn.op)) {
         // 骨架 0x03f00070；比较码在 bit 12..14（`code << 12`），目标谓词在 bit 17..19。
@@ -386,7 +395,42 @@ std::string format_isetp(const Insn& insn) {
     return out;
 }
 
+const char* sr_name(std::uint8_t sr) {
+    switch (sr) {
+        case 0x00:
+            return "SR_LANEID";
+        case 0x21:
+            return "SR_TID.X";
+        case 0x22:
+            return "SR_TID.Y";
+        case 0x23:
+            return "SR_TID.Z";
+        case 0x25:
+            return "SR_CTAID.X";
+        case 0x26:
+            return "SR_CTAID.Y";
+        case 0x27:
+            return "SR_CTAID.Z";
+        default:
+            return nullptr;
+    }
+}
+
+std::string format_s2r(const Insn& insn) {
+    std::string out = "S2R " + reg_name(insn.dst) + ", ";
+    const char* n = sr_name(insn.sr);
+    if (n != nullptr) {
+        out += n;
+    } else {
+        out += "SR" + std::to_string(static_cast<int>(insn.sr));
+    }
+    return out;
+}
+
 std::string to_string(const Insn& insn) {
+    if (insn.op == Op::S2R) {
+        return format_s2r(insn);
+    }
     if (is_isetp(insn.op)) {
         return format_isetp(insn);
     }

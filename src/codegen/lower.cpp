@@ -594,6 +594,23 @@ bool is_arith(const std::string& head) {
 }
 
 // 装载类（参数 / 立即数搬移）合成一类，省一个分派分支。
+// PTX 的特殊寄存器名 -> 编号。只列实测过的，不猜。
+// 编号来源：spike/sass-s2r/ —— 改 S2R 的 w2 byte1 能让 nvdisasm 在
+// SR_TID.X/.Y/.Z 与 SR_CTAID.X/.Y/.Z 之间切换。
+bool special_reg_num(const std::string& name, std::uint8_t& out) {
+    static const std::pair<const char*, std::uint8_t> kMap[] = {
+        {"%tid.x", 0x21},   {"%tid.y", 0x22},   {"%tid.z", 0x23},
+        {"%ctaid.x", 0x25}, {"%ctaid.y", 0x26}, {"%ctaid.z", 0x27},
+    };
+    for (const auto& [n, v] : kMap) {
+        if (name == n) {
+            out = v;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool is_load_or_mov(const std::string& head) {
     return head.rfind("ld.", 0) == 0 || head == "mov.u32";
 }
@@ -717,6 +734,19 @@ int Emitter::pred_of(const std::string& tok, std::string& why) const {
 bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                         std::size_t end, std::string& why) {
     if (head == "mov.u32") {
+        // `mov.u32 %r, %tid.x` 是读特殊寄存器，不是立即数搬移 —— 走 S2R。
+        std::uint8_t sr = 0;
+        if (end - begin == 4 && special_reg_num(t[begin + 3].text, sr)) {
+            Insn insn;
+            insn.op = Op::S2R;
+            insn.dst = reg_of(t[begin + 1].text, why);
+            if (insn.dst < 0) {
+                return false;
+            }
+            insn.sr = sr;
+            insns.push_back(insn);
+            return true;
+        }
         return emit_mov_imm(t, begin, end, why);
     }
     return emit_ld_param(t, begin, end, why);

@@ -40,6 +40,9 @@ enum class Op : std::uint16_t {
     // 寄存器源 0x720c / 立即数源 0x780c（差 0x600），见 spike/sass-pred。
     IsetpReg = 0x720c,
     IsetpImm = 0x780c,
+    // S2R：读特殊寄存器（threadIdx / blockIdx …）。dst 在 byte2，SR 编号在 word2 的 byte1。
+    // 依据 spike/sass-s2r/：改 w2 byte1 能让 nvdisasm 在 SR_TID.X/.Y/.Z 之间切换。
+    S2R = 0x7919,
 };
 
 // ISETP 的比较码，落在 word2 的 bit 12..14（`code << 12`）。
@@ -110,6 +113,8 @@ struct Insn {
     bool pred_not = false;
     // 仅 ISETP：比较码；`dst` 此时是**目标谓词**编号（0..7），不是寄存器。
     CmpCode cmp = CmpCode::EQ;
+    /// 仅 S2R：特殊寄存器编号（0x21 = SR_TID.X，0x25 = SR_CTAID.X …）。
+    std::uint8_t sr = 0;
 };
 
 // 供诊断/单测用的可读形式，例如 `IADD3 R5, R5, c[0x0][0x16c], RZ`。

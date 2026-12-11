@@ -285,6 +285,38 @@ bool rel_to_cmp(const std::string& rel, CmpCode& out) {
     return false;
 }
 
+// `SR_TID.X` -> 0x21 … 只认实测过的（spike/sass-s2r/）。
+bool sr_from_name(const std::string& name, std::uint8_t& out) {
+    static const std::pair<const char*, std::uint8_t> kMap[] = {
+        {"SR_LANEID", 0x00},  {"SR_TID.X", 0x21},   {"SR_TID.Y", 0x22},   {"SR_TID.Z", 0x23},
+        {"SR_CTAID.X", 0x25}, {"SR_CTAID.Y", 0x26}, {"SR_CTAID.Z", 0x27},
+    };
+    for (const auto& [n, v] : kMap) {
+        if (name == n) {
+            out = v;
+            return true;
+        }
+    }
+    return false;
+}
+
+// `S2R R5, SR_TID.X`
+ParseResult parse_s2r_ops(const std::vector<std::string>& ops) {
+    ParseResult result;
+    if (ops.size() != 2) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::S2R;
+    insn.dst = parse_reg(ops[0]);
+    if (insn.dst < 0 || !sr_from_name(ops[1], insn.sr)) {
+        return result;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
 // `ISETP.<rel>.U32.AND P0, PT, R0, R3, PT`
 // 中间那个 PT（第二个谓词源）固定忽略 —— 目前只支持 PT。
 // `P0, PT, R0, R3, PT` -> 填进 insn。失败返回 false。
@@ -419,6 +451,9 @@ ParseResult parse_insn_body(const std::string& text) {
     }
     if (mnemonic.rfind("ULDC", 0) == 0) {
         return parse_uldc_insn(operands);
+    }
+    if (mnemonic == "S2R") {
+        return parse_s2r_ops(split_operands(operands));
     }
     if (is_control_mnemonic(mnemonic)) {
         return parse_control(mnemonic, operands);
