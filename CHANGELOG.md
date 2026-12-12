@@ -7,6 +7,17 @@
 
 ### Added
 
+- **R3 未知指令名（2026-12-12）**：语句位置的基础助记符必须在「hacc 产物指令表」里。
+  表来自 `spike/instruction-set/`（`collect_mnemonics.py` 扫 98 个真实产物 → 40 个基础助记符，
+  快照 `mnemonics.txt`）。**判据：对 hacc 全部 98 个产物普查，「未知指令」诊断 0 条。**
+  三个实测把它从「看起来能用」打成「真的能用」：
+  ① hacc 的 assert 路径是 `trap; exit;` —— **一行两条指令**，按行统计会漏掉 `exit`；
+  ② `call.uni (retval0),` 折行后的 `forward_use,` / `param0` 不是指令；
+  ③ 向量操作数 `{%f1, %f2}` 里的 `{` 不是块边界 —— 第一版当成边界，
+  **98 个产物里 17 个误报**（每个寄存器都被报成「未知指令 %r1」）。
+  负例 `tests/cases/unknown_mnemonic.ptx`（`shl.b32` → `shll.b32`）；
+  反向验证：删掉 `exit` → `trap; exit;` 用例红（`got 1, want 0`），恢复后 20/20。
+
 - **许可证：Apache-2.0**（2026-12-09）。不含 LLVM exception —— 本仓不链、不派生 LLVM 代码，
   那条例外在这里没有适用场景（与 `hacc` 的 `Apache-2.0 WITH LLVM-exception` 的差异已写进 README）。
 - **工程骨架（2026-12-09）**：CMake + CTest、`.clang-format` / `.clang-tidy`、lizard CCN 门禁、

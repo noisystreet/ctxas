@@ -16,6 +16,7 @@ ctxas_add_unit_test(test_version)
 ctxas_add_unit_test(test_tokenize)
 ctxas_add_unit_test(test_check_extern)
 ctxas_add_unit_test(test_check_arch)
+ctxas_add_unit_test(test_check_mnemonic)
 ctxas_add_unit_test(test_sass_encode)
 ctxas_add_unit_test(test_lower)
 ctxas_add_unit_test(test_cubin_file)
@@ -49,6 +50,12 @@ add_test(NAME cli_check_arch_mismatch
     COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 1
             "sm_80.*与 --arch=sm_89 不一致"
             check "${CTXAS_CASES}/hacc_device_call.ptx" --arch=sm_89)
+
+# R3 负例：真实产物里把 `shl.b32` 改成 `shll.b32`，必须报未知指令。
+add_test(NAME cli_check_unknown_mnemonic
+    COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 1
+            "未知指令 shll"
+            check "${CTXAS_CASES}/unknown_mnemonic.ptx")
 
 # 用法错误必须走 2（而不是与「PTX 有问题」的 1 混在一起）。
 add_test(NAME cli_usage_error

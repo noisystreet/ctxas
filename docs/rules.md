@@ -9,7 +9,7 @@
 | --- | --- | --- | --- |
 | R1 | `.extern .func` 只有声明、却被 `call` 调用 | 会退化成未定义外部调用 | ✅ |
 | R2 | `.target` 与 `--arch=` 不一致 / 缺少 `.target` | 目标架构不可确认 | ✅ |
-| R3 | 未知指令名（拼错） | 指令表外 | ⬜ |
+| R3 | 未知指令名（拼错） | hacc 产物指令表（基础名） | ✅ |
 | R4 | 操作数个数/类型不符（如 `bar.red` 三操作数、`shf.*.b32`） | 指令签名表 | ⬜ |
 | R5 | 架构门槛（`shf.*` ≥ sm_32、`atom.add.f64` ≥ sm_60、`cp.async` ≥ sm_80） | 指令版本表 | ⬜ |
 | R6 | 地址空间不匹配（`cp.async` 的 dst 必须 shared） | 操作数地址空间 | ⬜ |
@@ -53,3 +53,33 @@ PTX 里静默生成 `.extern .func` + `call.uni`，只有 ptxas 或真机才暴�
 **负例**：`hacc_device_call.ptx`（真实产物，`sm_80`）+ `--arch=sm_89`
 
 **反向验证**：把比较改成恒假 → 单元测试与 CLI 集成**双红**；恢复 → 全绿。
+
+---
+
+## R3 未知指令名
+
+**触发**：语句位置的基础助记符不在 `src/check/mnemonic.cpp` 的 `kMnemonics` 表里。
+
+**表从哪来**：[`../spike/instruction-set/`](../spike/instruction-set/) —— 98 个 hacc 真实产物
+统计出的 40 个基础助记符。**不凭记忆列**，理由见该目录 README。
+
+**只管基础名**：`ld.global.nc.f32` 比的是 `ld`。修饰符链的组合是开放的、没有可核对的表，
+硬做只会误杀；而 hacc 侧真正贵的错（内建名写错，如 `vote.sync.ballotx`）会退化成
+`.extern .func`，由 R1 接住。
+
+**不算指令的东西**（每一条都是实测踩出来的，漏一个就误报）：
+
+- 伪指令与声明（`.reg` / `.param` / `.loc` …）：到 `;` 为止都是它的操作数；
+- 标签前缀（`$L__BB0_1:`）：剥掉后**继续**看同一语句后面的指令；
+- 向量操作数里的 `{` `}`：`st.shared.v4.f32 [%rd1], {%f1, %f2, %f3, %f4};`；
+- 跨行实参：`call.uni (retval0),` 折行后的 `forward_use,` / `(` / `param0`；
+- 同一行的第二条指令：`trap; exit;`（按 `;` 切，不按行看）。
+
+**实现**：`src/check/mnemonic.cpp`
+
+**正例**：hacc 全部 98 个 PTX 产物 —— 「未知指令」诊断数 **0**（普查脚本见 spike README）。
+
+**负例**：`tests/cases/unknown_mnemonic.ptx`（真实产物里 `shl.b32` → `shll.b32`，期望 1 条）
+
+**反向验证**：把 `exit` 从表里删掉 → `test_check_mnemonic` 的 `trap; exit;` 用例红
+（`got 1, want 0`）；恢复 → 20/20 绿。

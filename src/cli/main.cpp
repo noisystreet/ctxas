@@ -22,6 +22,7 @@
 
 #include "ctxas/check/arch.hpp"
 #include "ctxas/check/extern_func.hpp"
+#include "ctxas/check/mnemonic.hpp"
 #include "ctxas/codegen/lower.hpp"
 #include "ctxas/cubin/cubin_file.hpp"
 #include "ctxas/cubin/writer.hpp"
@@ -96,6 +97,9 @@ int run_check(const CheckOptions& opts) {
     const std::vector<ctxas::Token> tokens = ctxas::tokenize(lines);
     std::vector<ctxas::Diagnostic> diagnostics = ctxas::check_extern_funcs(tokens);
     for (const ctxas::Diagnostic& d : ctxas::check_arch(tokens, opts.arch)) {
+        diagnostics.push_back(d);
+    }
+    for (const ctxas::Diagnostic& d : ctxas::check_mnemonics(tokens)) {
         diagnostics.push_back(d);
     }
 

@@ -10,6 +10,7 @@
 | --- | --- | --- |
 | `hacc_device_call.ptx` | **hacc 真实产物**：`hacc/build/tests/e2e_device_call.ptx`（`md5 8ef4e68…`，逐字节相同） | 正例：`call.uni` 目标都有定义 → 不得误报；`--arch=sm_89` 时用它当 R2 负例 |
 | `extern_undefined.ptx` | 人工注入 | R1 负例：`.extern .func` 未定义却被调用 |
+| `unknown_mnemonic.ptx` | 人工注入（基底同上） | R3 负例：`shl.b32` → `shll.b32`，期望 1 条「未知指令 shll」 |
 
 ## 刷新正例的方法
 

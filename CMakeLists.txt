@@ -30,6 +30,7 @@ add_library(ctxas_core STATIC
     src/ptx/token.cpp
     src/check/extern_func.cpp
     src/check/arch.cpp
+    src/check/mnemonic.cpp
     src/sass/encode.cpp
     src/sass/parse.cpp
     src/codegen/lower.cpp

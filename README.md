@@ -166,8 +166,9 @@ ctxas/
 ## 已知边界
 
 - 只支持 **hacc 产出的 PTX 子集**（不是通用 PTX 实现）；子集外应明确报错，不做「尽力猜」。
-- 规则覆盖以 [docs/rules.md](docs/rules.md) 为准；当前只做了「`.extern .func` 未定义」
-  与「`.target` 与 `--arch` 不一致」两条，指令名 / 操作数 / 架构门槛 / 地址空间等规则待做。
+- 规则覆盖以 [docs/rules.md](docs/rules.md) 为准；当前做了三条：`.extern .func` 未定义、
+  `.target` 与 `--arch` 不一致、**未知指令名**（表来自 `spike/instruction-set/`）。
+  操作数签名 / 架构门槛 / 地址空间等规则待做。
 - **SASS 编码只覆盖实测过的指令**（见 `src/sass/instruction.hpp` 的 `Op`）：
   `nvdisasm` 只反汇编、不给 opcode 数值，每条新指令都得靠差分或改字节验证，未验的不猜。
 - S1 结论只覆盖**空 kernel**；带参数 / shared / 多 kernel / `__launch_bounds__` 未验。

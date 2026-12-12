@@ -12,8 +12,8 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | `c503e74`（+ 本次文档与署名提交） |
-| `make check` | **18/18**，零 SKIP |
-| 已实现校验规则 | R1 / R2（见 [rules.md](rules.md)） |
+| `make check` | **20/20**，零 SKIP |
+| 已实现校验规则 | R1 / R2 / R3（见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
 | 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
@@ -22,14 +22,14 @@
 
 - [x] R1 `.extern .func` 未定义却被调用
 - [x] R2 `.target` 与 `--arch` 不一致
-- [ ] **R3 未知指令名** —— 前置：一张「hacc 产出指令全集」表
+- [x] R3 未知指令名 —— 白名单来自 `spike/instruction-set/`（98 个 hacc 产物 → 40 个基础助记符）
 - [ ] **R5 架构门槛** —— `shf.*` ≥ sm_32、`atom.add.f64` ≥ sm_60、`cp.async` ≥ sm_80
 - [ ] R4 操作数个数/类型（指令签名表）
 - [ ] R6 地址空间（`cp.async` 的 dst 必须 `shared`）
 - [ ] 多条诊断时的输出顺序与退出码细则
 
-> R3 / R5 先做：R3 靠统计现成 PTX 产物就能定表（hacc 侧已有 20～25 条 opcode 的口径），
-> R5 的事实 hacc 早已实测过。两者都不需要新的逆向工作。
+> R5 是 M0 剩下的最优先项：门槛值可以逐条用 `ptxas -arch=sm_XX` 当 oracle 交叉验证，
+> 不需要猜。R3 的教训同样适用 —— **先普查、再定表**，别凭印象写版本号。
 >
 > **为什么 M0 优先**：它是本项目**唯一**不依赖 SASS 逆向、不依赖 GPU 的方向，
 > 也是 README/plan 宣称的核心价值（G1「不装 toolkit 也能拦语义缺陷」）。
