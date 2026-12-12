@@ -23,7 +23,7 @@
 - 规则表：[docs/rules.md](docs/rules.md)
 - 协作约定：[AGENTS.md](AGENTS.md)
 
-## 状态（2026-12-11）
+## 状态（2026-12-12）
 
 > **状态真相在 [docs/TODO.md](docs/TODO.md)**（基线 commit、测试计数、下一步）。
 > 本节只写粗粒度阶段，不抄数字 —— 抄一份就是漂移源。
@@ -35,8 +35,8 @@
 
 | 期 | 内容 | 状态 |
 | --- | --- | --- |
-| M0 | PTX 解析 + 语义校验 | 进行中 |
-| M1 | 与 hacc 质量门接线 | 未开工 |
+| M0 | PTX 解析 + 语义校验 | 进行中（R1/R2/R3/R5 已实现，R4/R6 待做） |
+| M1 | 与 hacc 质量门接线 | **已完成**：4 条产物各一份语义校验 + 1 条负向注入，见 `hacc:tests/CMakeLists.txt` |
 | M2 | cubin 产出（指令选择 / 寄存器分配 / ELF 打包） | 主体跑通，已上机验证（覆盖范围有限，见 `spike/`） |
 | M3 | 借驱动 JIT + 缓存 | 未开工（与 M2 互斥） |
 
@@ -50,7 +50,9 @@
 已核过的事实（都有脚本 + 实测输出，见 [`spike/`](spike/)）：
 
 - 本工具链**运行链路不经过 `ptxas`**：hacc 只产 PTX，coolrt 用 `cuModuleLoadData` 让驱动 JIT；
-  `ptxas` 只出现在 hacc 质量门的兜底测试里（具体哪几条见 hacc 那边）。
+  `ptxas` 只出现在 hacc 质量门的兜底测试里（具体哪几条见 hacc 那边）。hacc 的质量门现在还有
+  **一组 ctxas 语义校验**（M1）：没装 CUDA toolkit 的机器上，未知指令名 / 架构门槛 / 未定义外部
+  调用由它拦，`ptxas` 那边只是 SKIP。
 - **LLVM 无捷径**：`llc -filetype=obj`（NVPTX）直接报「不支持该文件类型」，`llvm-mc` 也不支持 PTX 汇编。
 - **cubin 容器可自产**：把 nvcc 产物拆开、按我们自己的布局重新打包后，
   `cuModuleLoadData` + `cuModuleGetFunction` + `cuLaunchKernel` + `cuCtxSynchronize` 全成功；
@@ -208,5 +210,8 @@ ctxas/
 ## 尚未完成
 
 - ~~建仓决策~~：已 `git init` 并推到 `github.com:noisystreet/ctxas`（`main`）。
-- **逐条待办以 [docs/TODO.md](docs/TODO.md) 为准**（活清单）。最靠前的三块：
-  M0 的 R3/R5 校验规则、M1 的 `hacc_add_ctxas_test()` 接线、`lower` 的 `ld.global`。
+- ~~M0 的 R3 / R5 与 M1 接线~~：2026-12-12 完成 —— R3 白名单来自 98 个 hacc 产物的普查，
+  R5 的 13 条门槛全部用 ptxas 实测，M1 在 hacc 侧接了 4 条产物 + 1 条负向注入。
+- **逐条待办以 [docs/TODO.md](docs/TODO.md) 为准**（活清单）。当前最靠前的两块：
+  M0 剩下的 R4（操作数签名）/ R6（地址空间），以及 `lower` 的 `ld.global`
+  —— 没有它，任何**读输入数组**的 kernel 都编不了。
