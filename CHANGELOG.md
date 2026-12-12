@@ -7,6 +7,17 @@
 
 ### Added
 
+- **M1 接线完成（2026-12-12，改的是 hacc 仓）**：`hacc/tests/CMakeLists.txt` 新增
+  `hacc_add_ctxas_test()`，与 `hacc_add_ptxas_test()` 并列 —— 4 条 PTX 兜底
+  （`atomic_incdec` / `atomic64` / `cp_async` / `wmma`）各配一份 ctxas 语义校验，
+  外加一条负向 `golden_device_ptx_ctxas_negative`。**hacc `make check` 360 → 365。**
+  这是本项目「不装 CUDA toolkit 也能拦 PTX 语义缺陷」（plan §3 G1）第一次真正生效：
+  此前 ptxas 不在时那 4 条只是 SKIP。
+  **三态都验过**：找到 ctxas → 真跑（`OK（426 个 token）`）；清掉
+  `-DHACC_CTXAS_EXECUTABLE:STRING=` → 5 条记 **SKIP 而非 FAIL**；把注入改成不改文件 →
+  负向测试立刻红（「这道关口是空转的」），恢复后绿。
+  本仓侧改动只有 `docs/TODO.md`；接线代码在 `hacc` 仓（同一轮提交）。
+
 - **R5 架构门槛（2026-12-12）**：指令要求的最低 `.target` 高于文件声明的 `.target` 时报错。
   13 条门槛全部用 **ptxas 当 oracle 实测**（`spike/feature-gates/`）：`shf.{l,r}.wrap` 32、
   `atom.global.{max,min}.{u64,s64}` 32、`atom.global.add.f64` 60、`cp.async` 80、

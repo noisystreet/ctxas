@@ -11,7 +11,7 @@
 
 | 项 | 值 |
 | --- | --- |
-| 基线 commit | `c503e74`（+ 本次文档与署名提交） |
+| 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
 | `make check` | **22/22**，零 SKIP |
 | 已实现校验规则 | R1 / R2 / R3 / R5（见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
@@ -36,12 +36,17 @@
 > **为什么 M0 优先**：它是本项目**唯一**不依赖 SASS 逆向、不依赖 GPU 的方向，
 > 也是 README/plan 宣称的核心价值（G1「不装 toolkit 也能拦语义缺陷」）。
 
-## M1 · 与 hacc 质量门接线（M0 之后立刻做）
+## M1 · 与 hacc 质量门接线（✅ 已完成 2026-12-12）
 
-- [ ] `hacc_add_ctxas_test()`（与 `hacc_add_ptxas_test()` 并列；**只加测试注册，不改 hacc `src/`**）
-- [ ] 四条 ptxas 兜底各接一份 ctxas 断言：`atomic_incdec` / `atomic64` / `cp_async` / `wmma`
-- [ ] 硬指标：故意写错内建名（如 `vote.sync.ballot` → `vote.sync.ballotx`），ctxas 必须红
-- [ ] `ptxas` 降级为可选交叉验证：找不到只记 SKIP，不影响 `check-strict` 对 ctxas 的判定
+- [x] `hacc_add_ctxas_test()`（与 `hacc_add_ptxas_test()` 并列；**只加测试注册，不改 hacc `src/`**）
+- [x] 四条 ptxas 兜底各接一份 ctxas 断言：`atomic_incdec` / `atomic64` / `cp_async` / `wmma`
+- [x] 硬指标：把真实产物的助记符写坏（`ld.param` → `lld.param`），ctxas 必须红
+      （`hacc/tests/scripts/check_ctxas_negative.sh`；反向验证：注入改成不改文件 → 该测试立刻红）
+- [x] `ptxas` 降级为可选交叉验证（找不到只记 SKIP，不影响 `check-strict` 对 ctxas 的判定）；
+      反过来 ctxas 找不到时同样记 SKIP（实测 5 条 SKIP、不是 FAIL）
+
+> 实测：hacc `make check` **365/365**（原 360 + 5 条），三态（找到 / 清掉 / 负向）都验过。
+> 接线的持久化证据在 `hacc/tests/CMakeLists.txt` 顶部注释与 `hacc/CHANGELOG.md`。
 
 ## M2 · cubin 产出
 
