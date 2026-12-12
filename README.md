@@ -23,7 +23,10 @@
 - 规则表：[docs/rules.md](docs/rules.md)
 - 协作约定：[AGENTS.md](AGENTS.md)
 
-## 状态（2026-12-10）
+## 状态（2026-12-11）
+
+> **状态真相在 [docs/TODO.md](docs/TODO.md)**（基线 commit、测试计数、下一步）。
+> 本节只写粗粒度阶段，不抄数字 —— 抄一份就是漂移源。
 
 **M2 主体已跑通**：PTX → SASS → cubin 全链路可用（`lower` / `emit-text` / `rebuild-cubin`）。
 带 `if` 的 kernel 能产出自产 cubin，并被 `nvdisasm` 正确反汇编。
@@ -107,7 +110,8 @@ ctxas/
 ├── .clang-format / .clang-tidy      格式与静态检查（与 hacc 同风格）
 ├── .pre-commit-config.yaml          提交钩子：空白/大文件/私钥/markdown 行宽/project check
 ├── docs/
-│   ├── plan.md                      分期、门禁、风险、开放问题（唯一真相）
+│   ├── TODO.md                      活清单与状态真相（基线 / 下一步 / 待决策）
+│   ├── plan.md                      分期、门禁、风险、开放问题
 │   ├── ARCHITECTURE.md              模块边界、依赖方向、数据模型、开放决策
 │   └── rules.md                     校验规则表（R1/R2 已实现）
 ├── src/
@@ -170,6 +174,7 @@ ctxas/
 
 ## 文档索引
 
+- [docs/TODO.md](docs/TODO.md) — **活清单**：当前基线、下一步、待决策（**进度只看这里**）
 - [docs/plan.md](docs/plan.md) — 分期（M0–M3）、S1–S3 门禁、风险、开放问题
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 模块边界、数据模型、Open Decisions
 - [docs/rules.md](docs/rules.md) — 规则表与反向验证记录
@@ -202,5 +207,5 @@ ctxas/
 ## 尚未完成
 
 - ~~建仓决策~~：已 `git init` 并推到 `github.com:noisystreet/ctxas`（`main`）。
-- 规则 R3–R6、M1 的 `hacc_add_ctxas_test()` 钩子、S2 差分实验、fuzz 加固。
-  完整清单见 [docs/plan.md §11](docs/plan.md) 与 [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) 的 Open Decisions。
+- **逐条待办以 [docs/TODO.md](docs/TODO.md) 为准**（活清单）。最靠前的三块：
+  M0 的 R3/R5 校验规则、M1 的 `hacc_add_ctxas_test()` 接线、`lower` 的 `ld.global`。

@@ -1,8 +1,9 @@
 # ctxas 计划：PTX 工具链（对标 `ptxas` 的位置）
 
-> 状态：**计划（尚未开工）**。本文只写方案与验收口径，不含实现。
-> 生成时间：2026-12-09。基线：hacc `7f4d7b0`（`make check` 360/360）、
-> coolruntime `6f1dfa1`（20/20）、coblas `f4da6ef`（8/8）。
+> 状态：**进行中**。M0 只做完 R1/R2、M1 未开工；M2 主体已跑通（容器基本自产）。
+> **进度与基线一律以 [TODO.md](TODO.md) 为准**（活清单）；本文只写分期与验收口径。
+> 生成时间：2026-12-09（立项）。立项时的基线快照：hacc `7f4d7b0`、coolruntime `6f1dfa1`、
+> coblas `f4da6ef` —— **这是立项快照，别当当前值用**。
 > 事实核查材料：[`../spike/ptxas-feasibility/`](../spike/ptxas-feasibility/)（`sh run.sh` 可复现）。
 
 ---
@@ -185,8 +186,12 @@ LLVM 的 NVPTX 只做 **IR → PTX 输出**，不做 PTX 汇编、也不产 ELF 
   （只装低半 → 野地址）。`ULDC.64 UR4` 经单变量隔离后确认**本例非必需**（去掉仍跑出 42），
   保守保留但不算结论。
   **算术语义已落地**（`add`/`sub`/`and`/`or`/`xor`/`shl`，寄存器源与立即数源都支持）。
-  **剩下：控制流**。`spike/sass-pred/` 已定位 ISETP 字段，但建议单独立项
-  （要同时动编码 / CFG liveness / 容器属性三层）**）。
+  **控制流第一批已落地（2026-12-10）**：`BRA`（谓词 + 偏移回填）/ `ISETP`（八种比较码全实测）/
+  谓词前缀 `@P0`·`@!P0` / 标签两遍回填；带 `if` 的 kernel 已上机跑对（`spike/e2e-if/`）。
+  **f32 第一批也已落地（2026-12-11）**：`FADD` / `FMUL` 的三种源形态 + `ld.param.f32`，
+  真机 e2e 通过。**仍缺**（清单见 [TODO.md](TODO.md)）：`ld.global`、整数 `mul`/`shr`、
+  shared / `bar.sync`、原子、`wmma` / `cp.async`；以及**寄存器分配改 CFG liveness**
+  —— 现在是区间法，循环回边会回收仍活着的 vreg（静默错值，不报错）。
   寄存器源（reg-reg）编码也已落地（[`../spike/sass-regop/`](../spike/sass-regop/README.md)）：
   opcode bit11 清掉 = word1 放寄存器号；`IADD3/LOP3/SHF` 的 reg-reg 形态经 round-trip 验证。
   规模已量化（hacc 52 个 PTX 产物统计）：约 **20～25 条 opcode**
@@ -220,7 +225,7 @@ LLVM 的 NVPTX 只做 **IR → PTX 输出**，不做 PTX 汇编、也不产 ELF 
 | 想查什么 | 去哪 |
 | --- | --- |
 | ctxas 的目标、分期、验收 | **本文** |
-| ctxas 的活待办（开工后） | `ctxas/docs/TODO.md`（开工时新建） |
+| ctxas 的活待办与当前基线 | **`ctxas/docs/TODO.md`**（已建，状态真相） |
 | hacc 对 cubin 的诉求与 M6 决策 | `hacc:docs/TODO.md`（只在那边留指针，不在本文复制） |
 | 驱动 JIT / `cuModuleLoadDataEx` 的能力现状 | `coolrt:docs/TODO.md` B.4（R9 已完成） |
 | 跨仓纪律与踩坑 | `agent_space/s2-handoff.md` |
@@ -287,21 +292,21 @@ ELF 的接受度（这是 S1，还没做）；`ptxas` 在禁网环境下的许�
 
 ## 11. 尚未完成
 
-- [ ] 建仓决策（§9 Q3）→ 若独立仓：`AGENTS.md` / `CHANGELOG.md` / `Makefile` / CI 口径
-- [ ] M0 的规则表（把 §5 M0 的 6 条写成 `docs/rules.md`，一条一例）
-- [ ] M1 的 CMake 钩子（`hacc_add_ctxas_test()`）
-- [x] **S1（cubin 容器可自产）** —— ✅ 2026-12-09 通过（`spike/cubin-s1/`）
-- [x] **S2 第一轮（差分定位字段）** —— ✅ 2026-12-09（`spike/sass-s2/`）。已定位 opcode / 寄存器 /
-      立即数 / 常量偏移 / LOP3 LUT / IADD3 取反位；并发现「共享编码」能显著压缩枚举量。
-- [x] **S2 第二步（调度位 word3）** —— ✅ 2026-12-09（`spike/word3/`）。结论：**填 `0x000fc000`
-      （NOP/BRA 原值）通用可用**，三个 kernel（16 / 16 / 104 条，含真分支与依赖链）数值全对；
-      填 `0` 会 hang（单条 `EXIT` 改 0 就挂）。→ **M-a 不必先实现调度计算**，可按 format 分批推进。
-      附带证据：填固定值后依赖链仍算对，支持「Volta+ 有硬件互锁、软件 stall 退化为性能优化」。
-- [ ] **S2 遗留（不阻塞 M-a）**：内存依赖（STG→LDG 同址）、`BAR.SYNC`、`SHFL`/`VOTE` 是否
-      需要 word3 里的等掩码 —— coblas 的内核满地访存，做 M-a 之前应补测。
-- [ ] S2 其余待测：谓词字段（`@P0`）、`ISETP`/`BRA` 等控制流、64 位地址与 LDG/STG 偏移、
-      LOP3 的其它布尔组合（`a&~b` 等）
-- [ ] **S3（性能）**：朴素实现 vs `ptxas -O3` 的落后倍数；`ptxas -O0` 可作为「不算调度时」的对照基线
-- [ ] **真 kernel 的 S1 复验**：带参数（`.nv.constant0` 里的参数布局）/ shared / 多 kernel / `__launch_bounds__`
-      —— 现结论只覆盖空 kernel，别当成已验
-- [ ] 把本文结论回写 `hacc:docs/TODO.md` 的 M6 条目（现在那边只写着「cubin 属后续阶段」）
+> **逐条待办与状态以 [TODO.md](TODO.md) 为准**（本节只留分期层面的结转项，
+> 免得两处各写一份清单再漂移）。
+
+- [x] 建仓决策（§9 Q3）→ **已定：独立 git 仓**；`AGENTS.md` / `CHANGELOG.md` / `Makefile` / CI 齐备
+- [x] M0 的规则表 → `docs/rules.md`（R1/R2 已实现；R3–R6 待做，见 TODO.md）
+- [ ] M1 的 CMake 钩子（`hacc_add_ctxas_test()`）—— **未开工**，是 M0 之后的下一步
+- [x] **S1（cubin 容器可自产）** —— 2026-12-09 通过（`spike/cubin-s1/`）
+- [x] **S2（差分定位字段）** —— 2026-12-09（`spike/sass-s2/`）。已定位 opcode / 寄存器 / 立即数 /
+      常量偏移 / LOP3 LUT / IADD3 取反位；并发现「共享编码」能显著压缩枚举量
+- [x] **S2 第二步（调度位 word3）** —— 2026-12-09（`spike/word3/`）：**填 `0x000fc000` 通用可用**，
+      填 `0` 会 hang。→ **M-a 不必先实现调度计算**，可按 format 分批推进
+- [x] **S2 遗留的谓词与控制流** —— `ISETP` 八种比较码、`BRA` 偏移与谓词前缀均已实测落地
+- [ ] **S2 仍待测**：内存依赖（STG→LDG 同址）、`bar.sync`、`shfl`/`vote` 是否需 word3 等掩码
+- [ ] **S3（性能）未做** —— plan 原把它列为 M2 门禁，但 M-a 是直接开工的。
+      见 TODO.md「待决策」：要么补测（朴素实现 vs `ptxas -O3`），要么明确登记「不做」
+- [ ] **真 kernel 的 S1 复验**：多 kernel / `__launch_bounds__` / 多参数布局
+      —— 现有结论只覆盖单 kernel，别当成已验
+- [ ] 把本项目结论回写 `hacc:docs/TODO.md`（那边目前只写「cubin 属后续阶段」）

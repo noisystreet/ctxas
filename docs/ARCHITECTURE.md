@@ -11,7 +11,7 @@
 ## Goals
 
 - 不依赖 CUDA toolkit 也能做 PTX 语义校验（M0/M1）。
-- cubin 产出（M2，已过 S1 门禁；S2/S3 待做）。
+- cubin 产出（M2，已过 S1/S2 门禁；**S3 性能未做**，见 `docs/TODO.md`「待决策」）。
 - 诊断带 `<file>:<line>`，能被脚本稳定断言。
 
 ## Non-Goals
@@ -38,7 +38,7 @@
         │ cli/main     │ 参数解析 + 输出 `ctxas: <file>:<line>: <msg>`；退出码 0/1/2
         └──────────────┘
 
-M2（计划中）：check 之后接 sass/（指令编码）→ elf/（cubin 打包）→ cli as
+M2（已落地）：codegen/lower（PTX → Insn）→ sass/（编码 / 解码）→ cubin/（ELF 打包）→ cli
 ```
 
 ## Module Boundaries
@@ -49,8 +49,9 @@ M2（计划中）：check 之后接 sass/（指令编码）→ elf/（cubin 打�
 | `ptx/` | 源文件按行读取、token 流 | `support/` |
 | `check/` | 语义规则，一条规则一个函数 | `ptx/`、`support/` |
 | `cli/` | 参数解析、诊断打印、退出码 | `check/`、`ptx/`、`support/` |
-| `sass/`（计划） | SASS 指令编码表 + 编码器 | `ptx/` |
-| `elf/`（计划） | cubin 段布局与打包 | `sass/` |
+| `codegen/`（已实现） | PTX 语句 → `Insn` 序列（寄存器分配 / 标签偏移回填 / 谓词池） | `ptx/`、`sass/` |
+| `sass/`（已实现） | SASS 指令编码表 + 编解码器 | `ptx/` |
+| `cubin/`（已实现） | cubin 段布局、ELF/符号表/note/`.nv.info` 生成与打包 | `sass/` |
 
 **禁止反向依赖**：`ptx/` 不得 include `check/`；`check/` 不得 include `cli/`。
 规则函数不得直接 `printf`——诊断一律以返回值上抛，由 `cli/` 统一打印（否则无法单测）。
@@ -85,7 +86,7 @@ M2（计划中）：check 之后接 sass/（指令编码）→ elf/（cubin 打�
 | 决策 | 选项 | 负责人 | 期限 |
 | --- | --- | --- | --- |
 | ~~**许可证**~~ | ✅ **已定：Apache-2.0**（不含 LLVM exception；不链 LLVM，理由见 README「许可证」） | 用户 | 已定（2026-12-09） |
-| **是否独立 git 仓** | 独立仓 / 并入 `hacc/tools/` | 用户 | M0 收尾前 |
-| **SASS 编码来源** | 自测差分表 / 社区表 + 许可证审核 / 放弃 M-a | 用户 | S2 |
-| **M2 性能目标** | 与 `ptxas -O3` 对齐 / 只求能跑（教学用） | 用户 | S3 之后 |
-| **fuzz 加固** | 现在做 / 等规则变多再做 | 维护者 | M0 之后 |
+| ~~**是否独立 git 仓**~~ | ✅ **已定：独立仓**（`github.com:noisystreet/ctxas`） | 用户 | 已定（2026-12-10） |
+| ~~**SASS 编码来源**~~ | ✅ **已定：自测差分表**（不抄社区表；每条编码注明实测方式） | 用户 | 已定（2026-12-09） |
+| **M2 性能目标** | 与 `ptxas -O3` 对齐 / 只求能跑（教学用） | 用户 | **S3 未做，仍未决** |
+| **fuzz 加固** | 现在做 / 等规则变多再做 | 维护者 | 未决（规则变多后再做） |

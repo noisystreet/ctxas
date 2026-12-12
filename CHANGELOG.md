@@ -100,8 +100,40 @@
   与 ptxas 的 "adjusting 16 to lower bound of 24" 对得上）。
 - **作废一条旧结论**：容器里 MAXREG 本来就是 `0xff`（255，已是上限），所以之前 min_multi 用 R14
   报的 `CUresult=715` **不是 REG 计数导致的** —— 上一轮那个归因是没验证的推测。715 的真因仍未知。
-- `.nv.info` 的整体条目格式**仍未解开**：4 字节头的两种切分假设都只能对上前两条。
-  已确认的事实：全局 `.nv.info` 恒 36 字节（3×12），`.nv.info.k` 每多一个参数 +16 字节（KPARAM）。
+- **`.nv.info` 条目格式**：2026-12-09 时「仍未解开」，**2026-12-10 已解开**（见下）。
+  当前事实：全局 `.nv.info` 恒 36 字节（3×12），`.nv.info.k` 每多一个参数 +16 字节（KPARAM）。
+
+- **M-c 容器自产闭环（2026-12-10）**：把 cubin 的每一段都换成自己算的。
+  - `writer` 补上 **program header 表**（3 个：`PT_PHDR` + 两个 `PT_LOAD`）与 `sh_entsize`
+    （`.symtab` 24 / `.rel.*` 16）；写 0 会让 driver 无法遍历符号表。这是「结构全对却 load 崩」的缺口。
+  - `.nv.rel.action`：16 字节里**只有首字节 `0x73`** 有意义（清零照跑、改成 `0x74` 报 200）；
+    sm_90 起没有这个段。
+  - `.nv.constant0.<k>`：**就是 `0x160 + 参数总大小` 个全零字节**，参数由 driver 在 launch 时填。
+  - `.nv.info` 条目切分：4 字节头按 `fmt` 分两种（`0x04` 带 size 数据、`0x03` 值内联）；
+    `EIATTR_KPARAM_INFO`（`0x17`）的 12 字节切法逐条对上 → `build_nv_info()` 与 ptxas
+    **逐字节相同**（单测 `test_empty_kernel_matches_real_bytes`）；`0x1c`（帧大小）实测
+    driver 不校验，统一写 16。
+  - `.symtab` / `.strtab` 自产（`--self-symtab`）；两个 `.note.nv.*` 自产（`--sm=N`），
+    `--sm=89` 时与 ptxas 逐字节相同；`.note.nv.tkinfo` 的工具名署 `ctxas`（见 `fix` 段）。
+  - `rebuild-cubin` 的三种组合固化成 ctest（`rebuild_smoke`），全部走真机 load+launch+sync。
+
+- **控制流（2026-12-10）**：`BRA` 编码（谓词拼在 opcode 高 4 位、word1 = 目标−自身−16）、
+  `ISETP` 八种比较码全部实测、`lower` 翻译 `setp` / `@%p bra`、`emit-text` 侧两遍标签回填。
+  带 `if` 的 kernel 已上机跑对（`spike/e2e-if/`），含反向验证。
+
+- **S2R（2026-12-10）**：`%tid.x/.y/.z` / `%ctaid.x/.y/.z` → `S2R`，多线程 kernel 能编译并上机跑对。
+
+- **公开 API 与重构（2026-12-10）**：抽出 `include/ctxas/` 作为对外边界；cli 的段转换与
+  过滤策略下沉到 `cubin::`（cli 762 → 705 行）；`word2/word3` 的共用常量提到 `instruction.hpp`；
+  CPack 打 `.deb`（非 Debian 平台回退 `.tgz`）；新增「加一条 SASS 指令」的检查单文档。
+
+- **f32（2026-12-11）**：`FADD` / `FMUL` 三种源形态（reg / imm / const）+ `ld.param.f32`；
+  `.f32` 与 `.u32` 的 `.nv.info` **逐字节相同**（所以 `build_nv_info` 不用改）。
+  真机 e2e 通过（`f32_e2e_add` / `f32_e2e_mul`，脚本参数化）。
+
+- **`tkinfo` 署名（2026-12-11）**：`.note.nv.tkinfo` 里的工具名由 `ptxas\0` **同长替换**为
+  `ctxas\0`（AGENTS 硬约束 3「如实署名」）；`rebuild_smoke` 的判据改成「把 `ctxas` 换回
+  `ptxas` 后逐字节相同」—— 既锁署名，也锁其余字节没漂。版本串仍是模板（未解，登记在 TODO）。
 
 ### Notes
 
@@ -109,7 +141,22 @@
   R2 把架构比较改成恒假 → 同样双红；恢复后全绿。
 - 实现过程中 **R1 有真 bug**：第一版把 `.extern .func` 里的 `.func` 在下一轮当成定义，
   于是「只有声明没有定义」的负例被自己的声明洗白 —— 由负例抓出，已修并写进注释。
+- **死代码样本不能代表正常编码**：拿「跳到自己」的 `BRA`（`w2=0x0383ffff`）定常量，
+  两条真条件分支都是 `0x03800000` —— 已回退。真样本要用循环回边才逼得出来。
+- **断言要挑「默认值 ≠ 正确值」的输入**：只用 `%p1`（编号 0）时，「谓词没回传」与
+  「正确回传 P0」编出的字节完全一样，反向验证红不了；换成 `%p2` 才有效。
+- **注入要让编译通过**：注释掉函数调用会触发 `-Werror=unused-function` 直接编译失败，
+  测的其实是旧二进制。2026-12-11 的署名改动又踩一次，最终改成「把替换目标改回原值」。
+- **「能跑」不等于「对了」**：`tkinfo` 署名缺失时 4 组 load+launch **照常通过** ——
+  driver 从不校验那个工具名串，只能靠形态断言锁。
+- **文档漂移一次清了 47 个提交**：2026-12-09 之后的 M-c 全链条、控制流、S2R、f32 全都没进本文件，
+  `.nv.info`「仍未解开」的说法也早已过期。今后进度只记 `docs/TODO.md` + 本文件，别抄第三份。
 
 ### Fixed
+
+- `.symtab` 的 `sh_info` 重建符号表后没同步（`k` 在下标 11 而段头写 8；driver 不在意但逻辑错）。
+- `BRA` 的 `word2`/`word3` 曾照抄 `EXIT`，后用真条件分支重造 golden 并回退错值。
+- `rebuild-cubin` 的错误信息丢失（失败时只看到退出码）。
+- `encode` 的立即数形态与常量 bank 形态曾共用 opcode（实测差 bit 9）。
 
 ### Removed

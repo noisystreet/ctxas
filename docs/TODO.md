@@ -1,0 +1,78 @@
+# ctxas 待办（活清单）
+
+> 本文件是 **ctxas 的状态真相**：做到哪、下一步做什么、什么被刻意不做。
+> `docs/plan.md` 只写分期与验收口径，`spike/*/README.md` 只写探针结论，
+> `AGENTS.md` 只写协作约定 —— 三者都不记「进度」。
+>
+> 更新纪律：整个功能落地时**当轮**改本文件 + `CHANGELOG.md`。
+> 测试计数是**多副本**的（本文件 / README / handoff），改一处等于没改。
+
+## 基线
+
+| 项 | 值 |
+| --- | --- |
+| 基线 commit | `c503e74`（+ 本次文档与署名提交） |
+| `make check` | **18/18**，零 SKIP |
+| 已实现校验规则 | R1 / R2（见 [rules.md](rules.md)） |
+| 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
+| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul`；无卡时记 SKIP（rc=77） |
+| 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
+
+## M0 · PTX 校验（当前主线）
+
+- [x] R1 `.extern .func` 未定义却被调用
+- [x] R2 `.target` 与 `--arch` 不一致
+- [ ] **R3 未知指令名** —— 前置：一张「hacc 产出指令全集」表
+- [ ] **R5 架构门槛** —— `shf.*` ≥ sm_32、`atom.add.f64` ≥ sm_60、`cp.async` ≥ sm_80
+- [ ] R4 操作数个数/类型（指令签名表）
+- [ ] R6 地址空间（`cp.async` 的 dst 必须 `shared`）
+- [ ] 多条诊断时的输出顺序与退出码细则
+
+> R3 / R5 先做：R3 靠统计现成 PTX 产物就能定表（hacc 侧已有 20～25 条 opcode 的口径），
+> R5 的事实 hacc 早已实测过。两者都不需要新的逆向工作。
+>
+> **为什么 M0 优先**：它是本项目**唯一**不依赖 SASS 逆向、不依赖 GPU 的方向，
+> 也是 README/plan 宣称的核心价值（G1「不装 toolkit 也能拦语义缺陷」）。
+
+## M1 · 与 hacc 质量门接线（M0 之后立刻做）
+
+- [ ] `hacc_add_ctxas_test()`（与 `hacc_add_ptxas_test()` 并列；**只加测试注册，不改 hacc `src/`**）
+- [ ] 四条 ptxas 兜底各接一份 ctxas 断言：`atomic_incdec` / `atomic64` / `cp_async` / `wmma`
+- [ ] 硬指标：故意写错内建名（如 `vote.sync.ballot` → `vote.sync.ballotx`），ctxas 必须红
+- [ ] `ptxas` 降级为可选交叉验证：找不到只记 SKIP，不影响 `check-strict` 对 ctxas 的判定
+
+## M2 · cubin 产出
+
+### 容器（M-c）：已基本自产
+
+- [x] ELF 头 / 段表 / program header / `.shstrtab` / `.symtab` / `.strtab`
+- [x] `.note.nv.cuinfo`（逐字节对齐 ptxas）、`.note.nv.tkinfo`（arch 可换）
+- [x] `.note.nv.tkinfo` 的**工具名署 `ctxas`**（同长替换 `ptxas\0`→`ctxas\0`）
+- [x] `.nv.rel.action`（只有首字节 `0x73` 有意义）、`.nv.info`（逐字节对齐）、`.nv.constant0`（零缓冲）
+- [ ] `tkinfo` 的**版本串**自产 —— 需要先解出 desc 里的字符串偏移表；当前「选择不猜」
+- [ ] 去掉 `rebuild-cubin` 对 `base.cubin` 的依赖（现在仍需一份 ptxas 产物当模板）
+
+### 指令（`lower`）：按「能让多少真实 kernel 编过」排
+
+- [ ] **`ld.global`** —— 现在只认 `ld.param.u64/u32/f32`，任何**读输入数组**的 kernel 都编不了
+- [ ] 整数 `mul` / `shr` —— `arith_op` 缺这两条（hacc 产物里高频）
+- [ ] `selp` / `cvt` / `div` / `rem` / `mad`·`fma`
+- [ ] `ld.shared` / `st.shared` / `bar.sync`
+- [ ] 原子（`atom.*`）
+- [ ] **寄存器分配改 CFG liveness** —— 现在是区间法，循环回边会回收仍活着的 vreg → 静默错值
+- [ ] `wmma` / `cp.async` 这类多指令序列（最后做）
+- [ ] 多 kernel 一个模块、`__launch_bounds__`、多参数布局的真 kernel 复验
+
+## 待决策 / 已登记但不排期
+
+- [ ] **S3（性能）从未做**：plan §5 把它列为 M2 门禁之一，但 M-a 是直接开工的。
+      要么补测（朴素实现 vs `ptxas -O3` 的落后倍数），要么明确登记成「不做」。
+- [ ] `ARCHITECTURE.md` 的 Open Decisions 有三条已过期：「是否独立 git 仓」（已定独立仓）、
+      「SASS 编码来源」（已定自测差分）、「fuzz 加固」（未决，规则变多后再做）
+
+## 已关闭
+
+- 建仓（独立 git 仓 + pre-commit + CI，已推 `github.com:noisystreet/ctxas`）
+- S1（容器可自产）/ S2（字段差分）/ 调度字 word3 / 寄存器源 / 访存 / 谓词 / 分支 / note / symtab
+- f32 参数与 `add.f32` / `mul.f32`（含真机 e2e 与反向验证）
+- S2R（`%tid` / `%ctaid`），多线程 kernel 能上机跑对
