@@ -30,6 +30,25 @@ void pad4(std::vector<std::uint8_t>& out) {
     }
 }
 
+// 工具名必须署名 `ctxas`，不能冒用 `ptxas`（AGENTS 硬约束 3）。
+//
+// 只做**同长替换**：`ptxas\0` -> `ctxas\0`（都是 6 字节），所以 desc 大小与
+// 后面的字符串偏移全都不变。换成长度不同的串要重算偏移表，而那张表还没解出来 ——
+// 那一步留给「desc 全自产」，现在不猜。
+//
+// 驱动不校验这个串（`spike/cubin-s1/` 与 plan §5 S1 硬约束 3 实测）；
+// rebuild 路径下另有 `rebuild_smoke` / `f32_e2e_*` 在真机上兜住。
+void sign_as_ctxas(std::vector<std::uint8_t>& desc) {
+    constexpr std::array<std::uint8_t, 6> kFrom = {'p', 't', 'x', 'a', 's', 0};
+    constexpr std::array<std::uint8_t, 6> kTo = {'c', 't', 'x', 'a', 's', 0};
+    for (std::size_t i = 0; i + kFrom.size() <= desc.size(); ++i) {
+        if (std::memcmp(desc.data() + i, kFrom.data(), kFrom.size()) == 0) {
+            std::memcpy(desc.data() + i, kTo.data(), kTo.size());
+            return;  // 只改第一处：模板里工具名只出现一次
+        }
+    }
+}
+
 }  // namespace
 
 std::optional<ParsedNote> parse_note(std::span<const std::uint8_t> blob) {
@@ -103,6 +122,7 @@ std::optional<std::vector<std::uint8_t>> build_tkinfo(const std::vector<std::uin
     if (!patched) {
         return std::nullopt;  // 模板里没有 arch 串 —— 不猜
     }
+    sign_as_ctxas(desc);  // 署名 ctxas，不冒用 ptxas
     return build_note(kTkinfoType, desc);
 }
 

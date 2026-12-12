@@ -11,7 +11,9 @@
 //   .note.nv.tkinfo    type=0x7d0  desc = 6 个 u32 + 一串字符串
 //                      其中含 `"-arch sm_89 -m 64 "` —— 换 arch 必须一起改
 //
-// tkinfo 的 desc 里还有 ptxas 的版本串，含义未完全解出，所以**沿用模板、只替换 arch**。
+// tkinfo 的 desc 里还有版本串，含义未完全解出，所以**沿用模板、只改两件事**：
+//   1. arch 数字（`-arch sm_XY`，同位同长替换）；
+//   2. 工具名 `ptxas\0` -> `ctxas\0`（同长替换，AGENTS 硬约束 3「如实署名」）。
 // 这条路线能保证换 arch 时元数据自洽，又不至于瞎猜那些未知字段。
 #pragma once
 
@@ -41,9 +43,11 @@ std::vector<std::uint8_t> build_note(std::uint32_t type, const std::vector<std::
 // `.note.nv.cuinfo`：`02 00 <sm> 00 86 00 00 00`。`sm` 是 89 这种两位数。
 std::vector<std::uint8_t> build_cuinfo(std::uint16_t sm);
 
-// `.note.nv.tkinfo`：把模板 desc 里的 arch 数字改成 `sm`。
+// `.note.nv.tkinfo`：把模板 desc 里的 arch 数字改成 `sm`，并把工具名署成 `ctxas`。
 //
 // 模板里必须有 `-arch sm_XY` 这一段；找不到就返回 nullopt —— 不猜、不生成半对的元数据。
+// 工具名是**同长替换**（`ptxas\0` -> `ctxas\0`）：找不到就原样保留，不报错 ——
+// 模板未必来自 ptxas（可能来自本工具的上一次产出），签名缺失不该让重建失败。
 std::optional<std::vector<std::uint8_t>> build_tkinfo(const std::vector<std::uint8_t>& tmpl_desc,
                                                       std::uint16_t sm);
 

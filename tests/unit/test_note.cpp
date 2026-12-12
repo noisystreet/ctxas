@@ -6,6 +6,7 @@
 // tkinfo 的 desc 里有 ptxas 的版本串（含义未解），所以只验「arch 替换」这一件事：
 // 给一个含 `-arch sm_89` 的样本，换 sm_80 后那段字符串必须变成 `sm_80`，且长度不变
 // （长度一变，desc 里的字符串偏移表就全错 —— 这是沿用模板的前提）。
+#include <algorithm>
 #include <array>
 #include <cstdint>
 #include <string>
@@ -17,6 +18,25 @@
 namespace {
 
 namespace cubin = ctxas::cubin;
+
+// 字节序列里有没有这段 ASCII（含结尾 `\0` 时必须显式传进去）。
+bool contains(const std::vector<std::uint8_t>& hay, const std::string& needle) {
+    if (needle.empty() || hay.size() < needle.size()) {
+        return false;
+    }
+    return std::search(hay.begin(), hay.end(), needle.begin(), needle.end()) != hay.end();
+}
+
+// 造一个「工具名 + arch 串」的最小 desc：模拟 ptxas 模板的形状。
+std::vector<std::uint8_t> make_tkinfo_desc(const std::string& tool) {
+    std::vector<std::uint8_t> desc;
+    desc.insert(desc.end(), tool.begin(), tool.end());
+    desc.push_back(0);
+    const std::string tail = "-arch sm_89 -m 64 ";
+    desc.insert(desc.end(), tail.begin(), tail.end());
+    desc.push_back(0);
+    return desc;
+}
 
 // ptxas 产出的 `.note.nv.cuinfo` 原文（sm_89）。
 constexpr std::uint8_t kRealCuinfo89[] = {
@@ -83,6 +103,30 @@ void test_tkinfo_rejects_missing_arch() {
     CHECK(!cubin::build_tkinfo(tmpl, 89).has_value());
 }
 
+void test_tkinfo_signs_as_ctxas() {
+    // 模板来自 ptxas（真实形状）时，产物必须署 ctxas —— AGENTS 硬约束 3。
+    const auto got = cubin::build_tkinfo(make_tkinfo_desc("ptxas"), 89);
+    CHECK(got.has_value());
+    if (!got) {
+        return;
+    }
+    CHECK(contains(*got, std::string("ctxas\0", 6)));
+    CHECK(!contains(*got, std::string("ptxas\0", 6)));
+    // 同长替换：desc 大小不变（"ptxas\0" 6 + arch 串 19 = 25）。
+    CHECK_EQ((*got)[4], 25u);  // descsz 的低字节
+}
+
+void test_tkinfo_sign_is_idempotent() {
+    // 模板已经署 ctxas（本工具上一次的产出）时，重建不得冒出 ptxas。
+    const auto got = cubin::build_tkinfo(make_tkinfo_desc("ctxas"), 89);
+    CHECK(got.has_value());
+    if (!got) {
+        return;
+    }
+    CHECK(contains(*got, std::string("ctxas\0", 6)));
+    CHECK(!contains(*got, std::string("ptxas\0", 6)));
+}
+
 void test_note_name_is_padded() {
     const auto note = cubin::build_cuinfo(89);
     // name 段从偏移 12 开始，长 12 字节，正好 4 对齐，不需要额外 padding。
@@ -99,6 +143,8 @@ int main() {
     test_note_header_shape();
     test_tkinfo_rewrites_arch_without_resizing();
     test_tkinfo_rejects_missing_arch();
+    test_tkinfo_signs_as_ctxas();
+    test_tkinfo_sign_is_idempotent();
     test_note_name_is_padded();
     return ctxas::test::summary("test_note");
 }

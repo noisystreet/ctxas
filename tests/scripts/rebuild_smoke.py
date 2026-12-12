@@ -123,12 +123,12 @@ def main() -> int:
                 continue
             print(f"✅ {label}: {out.stat().st_size} 字节，load+launch+sync 通过")
 
-        # 最后一条：`--sm=89` 时 note 必须与 ptxas 产物逐字节相同。
+        # 最后一条：`--sm=89` 时 note / .nv.info 必须与 ptxas 产物对得上。
         out = work / "r.cubin"
         subprocess.run([ctxas, "rebuild-cubin", str(base), "-o", str(out),
                         "--keep-debug", "--sm=89", "--params=8"], check=True,
                        capture_output=True)
-        for name in (".note.nv.cuinfo", ".note.nv.tkinfo", ".nv.info.k", ".nv.constant0.k"):
+        for name in (".note.nv.cuinfo", ".nv.info.k", ".nv.constant0.k"):
             a = section(base.read_bytes(), name)
             b = section(out.read_bytes(), name)
             if not a or a != b:
@@ -136,6 +136,26 @@ def main() -> int:
                 failed += 1
             else:
                 print(f"✅ {name}: {len(a)} 字节逐字节相同")
+
+        # tkinfo 是**唯一**例外：工具名必须署 ctxas（AGENTS 硬约束 3），
+        # 所以判据改成「把 ctxas 换回 ptxas 后逐字节相同」——
+        # 既锁住署名，也锁住其余字节一个都没漂。
+        a = section(base.read_bytes(), ".note.nv.tkinfo")
+        b = section(out.read_bytes(), ".note.nv.tkinfo")
+        if not a or not b:
+            print("❌ .note.nv.tkinfo: 段缺失")
+            failed += 1
+        elif b"ctxas\x00" not in b:
+            print("❌ .note.nv.tkinfo: 没有署 ctxas")
+            failed += 1
+        elif b"ptxas\x00" in b:
+            print("❌ .note.nv.tkinfo: 仍含 ptxas")
+            failed += 1
+        elif a != b.replace(b"ctxas\x00", b"ptxas\x00", 1):
+            print("❌ .note.nv.tkinfo: 除工具名外还有字节差异")
+            failed += 1
+        else:
+            print(f"✅ .note.nv.tkinfo: {len(a)} 字节，除工具名（ptxas→ctxas）外逐字节相同")
 
         return 1 if failed else 0
 
