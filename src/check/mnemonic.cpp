@@ -4,6 +4,8 @@
 #include <string>
 #include <string_view>
 
+#include "ctxas/ptx/statement.hpp"
+
 namespace ctxas {
 namespace {
 
@@ -30,73 +32,16 @@ std::string base_of(const std::string& text) {
     return text.substr(0, text.find('.'));
 }
 
-// 谓词前缀 `@%p1` / `@!%p2` 与标签 `$L__BB0_1:` 都不是指令，也不结束语句 ——
-// 它们后面跟着的才是指令名。
-bool is_prefix_or_label(const std::string& text) {
-    return !text.empty() && (text[0] == '@' || text[0] == '$' || text.back() == ':');
-}
-
-bool is_pseudo(const std::string& text) {
-    return !text.empty() && text[0] == '.';
-}
-
-bool is_structural(const std::string& text) {
-    return text == "," || text == "(" || text == ")" || text == "[" || text == "]";
-}
-
-// `{` / `}` 只有在**块位置**才是语句边界。向量操作数里的花括号不是：
-//   `st.shared.v4.f32 [%rd1], {%f1, %f2, %f3, %f4};`
-// 把它当边界，后面每个寄存器都会被当成指令名（普查时实测误报 17 个文件）。
-// 块位置的判据：前一个 token 是 `)`（签名收尾）/ `{` / `}` / `;`；
-// 向量位置正好相反 —— 前面是逗号或寄存器名。
-bool is_block_brace(const std::string& text, const Token* prev) {
-    if (text != "{" && text != "}") {
-        return false;
-    }
-    if (prev == nullptr) {
-        return true;
-    }
-    const std::string& before = prev->text;
-    return before == ")" || before == "{" || before == "}" || before == ";";
-}
-
-bool is_statement_boundary(const std::string& text, const Token* prev) {
-    return text == ";" || is_block_brace(text, prev);
-}
-
 }  // namespace
 
 std::vector<Diagnostic> check_mnemonics(const std::vector<Token>& tokens) {
     std::vector<Diagnostic> out;
-    bool at_statement_start = true;
-    for (std::size_t i = 0; i < tokens.size(); ++i) {
-        const Token& tok = tokens[i];
-        const std::string& text = tok.text;
-        const Token* prev = (i == 0) ? nullptr : &tokens[i - 1];
-        if (is_statement_boundary(text, prev)) {
-            at_statement_start = true;
-            continue;
-        }
-        if (is_prefix_or_label(text)) {
-            continue;
-        }
-        if (!at_statement_start) {
-            continue;
-        }
-        // 伪指令（`.reg` / `.entry` / `.param` …）：到 `;` 为止都是它的操作数，不查表。
-        if (is_pseudo(text)) {
-            at_statement_start = false;
-            continue;
-        }
-        if (is_structural(text)) {
-            continue;
-        }
-        const std::string base = base_of(text);
+    for (const std::size_t i : instruction_positions(tokens)) {
+        const std::string base = base_of(tokens[i].text);
         if (!in_table(base)) {
             out.push_back(
-                {tok.line, "未知指令 " + base + "（不在 hacc 产物指令表里，拼写错误？）"});
+                {tokens[i].line, "未知指令 " + base + "（不在 hacc 产物指令表里，拼写错误？）"});
         }
-        at_statement_start = false;
     }
     return out;
 }

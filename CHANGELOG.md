@@ -7,6 +7,22 @@
 
 ### Added
 
+- **R5 架构门槛（2026-12-12）**：指令要求的最低 `.target` 高于文件声明的 `.target` 时报错。
+  13 条门槛全部用 **ptxas 当 oracle 实测**（`spike/feature-gates/`）：`shf.{l,r}.wrap` 32、
+  `atom.global.{max,min}.{u64,s64}` 32、`atom.global.add.f64` 60、`cp.async` 80、
+  `activemask`/`vote.sync`/`shfl.sync` 30、`ld.global.nc` 32、`wmma` 70。
+  **关键手法**：门槛判定看文件里的 `.target` 而不是 `-arch` ——
+  `.target sm_75` + `cp.async` 即使 `-arch=sm_80` 也报「requires .target sm_80」，
+  所以固定 `-arch=sm_89` 就能测出 sm_20 起的老架构门槛（CUDA 13.4 的 `-arch` 只支持 ≥75）。
+  **两条订正**：① 这是 ptxas 汇编门槛，不是硬件语义门槛 —— `bar.red.*` 与
+  `atom.global.inc.u32` 在 ptxas 层**没有**门槛（sm_20 就接受），plan 早期
+  「`bar.red` ≥ sm_80」的说法在汇编层不成立；② 同族指令共用一档（已交叉实测），
+  所以规则按前缀收，不逐条枚举。
+  负例 `tests/cases/gate_too_low.ptx`（真实 `e2e_cp_async.ptx` 把 `.target` 降到 sm_75，5 条）；
+  普查 hacc 98 个产物零误报；反向验证：门槛 80→75 → 单测与 CLI 双红，恢复后 22/22。
+- **抽出 `ptx/statement`**：把「token 流里哪个位置是指令名」的状态机从 R3 内部提出来，
+  R3 与 R5 共用。判据含「向量操作数里的花括号不是块边界」等五条实测修正。
+
 - **R3 未知指令名（2026-12-12）**：语句位置的基础助记符必须在「hacc 产物指令表」里。
   表来自 `spike/instruction-set/`（`collect_mnemonics.py` 扫 98 个真实产物 → 40 个基础助记符，
   快照 `mnemonics.txt`）。**判据：对 hacc 全部 98 个产物普查，「未知指令」诊断 0 条。**

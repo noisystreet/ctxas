@@ -11,7 +11,7 @@
 | R2 | `.target` 与 `--arch=` 不一致 / 缺少 `.target` | 目标架构不可确认 | ✅ |
 | R3 | 未知指令名（拼错） | hacc 产物指令表（基础名） | ✅ |
 | R4 | 操作数个数/类型不符（如 `bar.red` 三操作数、`shf.*.b32`） | 指令签名表 | ⬜ |
-| R5 | 架构门槛（`shf.*` ≥ sm_32、`atom.add.f64` ≥ sm_60、`cp.async` ≥ sm_80） | 指令版本表 | ⬜ |
+| R5 | 架构门槛（`shf.*` ≥ sm_32、`atom.add.f64` ≥ sm_60、`cp.async` ≥ sm_80） | 指令版本表 | ✅ |
 | R6 | 地址空间不匹配（`cp.async` 的 dst 必须 shared） | 操作数地址空间 | ⬜ |
 
 ---
@@ -83,3 +83,33 @@ PTX 里静默生成 `.extern .func` + `call.uni`，只有 ptxas 或真机才暴�
 
 **反向验证**：把 `exit` 从表里删掉 → `test_check_mnemonic` 的 `trap; exit;` 用例红
 （`got 1, want 0`）；恢复 → 20/20 绿。
+
+---
+
+## R5 架构门槛
+
+**触发**：某条指令要求的最低 `.target sm_NN` 高于文件声明的 `.target`。
+
+**表从哪来**：[`../spike/feature-gates/`](../spike/feature-gates/) —— 用 `ptxas` 当 oracle 逐条
+实测（`probe_gates.py`，快照 `gates.txt`）。关键手法：**门槛判定看文件里的 `.target`，不看
+`-arch`**，所以固定 `-arch=sm_89` 就能测出 sm_20 起的老架构门槛。
+
+**13 条**（按前缀收，同族已交叉实测）：`shf.{l,r}.wrap` 32、`atom.global.{max,min}.{u64,s64}` 32、
+`atom.global.add.f64` 60、`cp.async` 80、`activemask` / `vote.sync` / `shfl.sync` 30、
+`ld.global.nc` 32、`wmma` 70。
+
+**这是 ptxas 汇编门槛，不是硬件语义门槛**：`bar.red.*`、`atom.global.inc.u32` 在 ptxas 层
+**没有**门槛（sm_20 就接受），本规则不报它们 —— plan 早期「`bar.red` ≥ sm_80」的说法在
+ptxas 层不成立，已订正。低 arch 上它们被展开成 CAS 循环是**性能**问题，不是汇编错误。
+
+**实现**：`src/check/arch_gate.cpp`（语句定位复用 `src/ptx/statement.cpp`）
+
+**正例**：hacc 全部 98 个 PTX 产物（`.target sm_80` / `sm_89`）—— 门槛诊断 **0** 条。
+
+**负例**：`tests/cases/gate_too_low.ptx`（真实 `e2e_cp_async.ptx`，`.target` 从 `sm_80` 改成
+`sm_75`，期望 **5 条**：3 条 `cp.async.ca` + `commit_group` + `wait_group`）
+
+**反向验证**：把 `cp.async` 的门槛从 80 改成 75 → `test_arch_gate` 第 44 行红
+（`got 0, want 1`）+ `cli_check_arch_gate` 报「退出码 0，期望 1」；恢复 → 22/22 绿。
+
+**不重复报**：缺 `.target` 时本规则直接返回空（那是 R2 的职责，同一个问题不报两次）。

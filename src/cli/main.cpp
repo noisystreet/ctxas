@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "ctxas/check/arch.hpp"
+#include "ctxas/check/arch_gate.hpp"
 #include "ctxas/check/extern_func.hpp"
 #include "ctxas/check/mnemonic.hpp"
 #include "ctxas/codegen/lower.hpp"
@@ -100,6 +101,9 @@ int run_check(const CheckOptions& opts) {
         diagnostics.push_back(d);
     }
     for (const ctxas::Diagnostic& d : ctxas::check_mnemonics(tokens)) {
+        diagnostics.push_back(d);
+    }
+    for (const ctxas::Diagnostic& d : ctxas::check_arch_gates(tokens)) {
         diagnostics.push_back(d);
     }
 

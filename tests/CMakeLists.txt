@@ -17,6 +17,7 @@ ctxas_add_unit_test(test_tokenize)
 ctxas_add_unit_test(test_check_extern)
 ctxas_add_unit_test(test_check_arch)
 ctxas_add_unit_test(test_check_mnemonic)
+ctxas_add_unit_test(test_arch_gate)
 ctxas_add_unit_test(test_sass_encode)
 ctxas_add_unit_test(test_lower)
 ctxas_add_unit_test(test_cubin_file)
@@ -56,6 +57,12 @@ add_test(NAME cli_check_unknown_mnemonic
     COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 1
             "未知指令 shll"
             check "${CTXAS_CASES}/unknown_mnemonic.ptx")
+
+# R5 负例：真实产物（含 cp.async）把 `.target` 从 sm_80 降到 sm_75，必须报门槛不足。
+add_test(NAME cli_check_arch_gate
+    COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 1
+            "需要 .target sm_80 或更高"
+            check "${CTXAS_CASES}/gate_too_low.ptx")
 
 # 用法错误必须走 2（而不是与「PTX 有问题」的 1 混在一起）。
 add_test(NAME cli_usage_error

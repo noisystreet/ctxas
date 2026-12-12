@@ -1,0 +1,42 @@
+# oracle: /usr/local/cuda/bin/ptxas（-arch=sm_89，门槛按文件里的 .target 判）
+# 每个 target 用的 .version：sm_20=8.0; sm_21=8.0; sm_30=8.0; sm_32=8.0; sm_35=8.0; sm_37=8.0; sm_50=8.0; sm_52=8.0; sm_53=8.0; sm_60=8.0; sm_61=8.0; sm_62=8.0; sm_70=8.0; sm_72=8.0; sm_75=8.0; sm_80=8.0; sm_86=8.0; sm_89=8.0
+
+feature                  最低 target    ptxas 文案             一致
+------------------------------------------------------------------------------
+shf.l.wrap               sm_32        sm_32                ✓
+shf.r.wrap               sm_32        sm_32                ✓
+atom.global.cas.b32      sm_20        -                    ✓
+atom.global.inc.u32      sm_20        -                    ✓
+atom.global.add.f64      sm_60        sm_60                ✓
+atom.global.max.u64      sm_32        sm_32                ✓
+atom.global.max.s64      sm_32        sm_32                ✓
+atom.global.min.u64      sm_32        sm_32                ✓
+atom.global.min.s64      sm_32        sm_32                ✓
+atom.global.add.u64      sm_20        -                    ✓
+cp.async.cg              sm_80        sm_80                ✓
+cp.async.wait_group      sm_80        sm_80                ✓
+vote.sync.all            sm_30        sm_30                ✓
+shfl.sync.down           sm_30        sm_30                ✓
+cp.async.ca              sm_80        sm_80                ✓
+cp.async.commit_group    sm_80        sm_80                ✓
+bar.red.popc.u32         sm_20        -                    ✓
+bar.sync                 sm_20        -                    ✓
+activemask.b32           sm_30        sm_30                ✓
+vote.sync.ballot         sm_30        sm_30                ✓
+shfl.sync.idx            sm_30        sm_30                ✓
+ld.global.nc             sm_32        sm_32                ✓
+wmma.load.a.f16          sm_70        sm_70                ✓
+wmma.load.c.f32          sm_70        sm_70                ✓
+prmt.b32                 sm_20        -                    ✓
+brev.b32                 sm_20        -                    ✓
+popc.b32                 sm_20        -                    ✓
+clz.b32                  sm_20        -                    ✓
+cvt.rn.f16.f32           sm_20        -                    ✓
+fma.rn.f32               sm_20        -                    ✓
+mul.wide.s32             sm_20        -                    ✓
+mad.lo.s32               sm_20        -                    ✓
+sub.s64                  sm_20        -                    ✓
+membar.gl                sm_20        -                    ✓
+trap                     sm_20        -                    ✓
+
+# 全部一致
