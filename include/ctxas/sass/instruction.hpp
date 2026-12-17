@@ -185,6 +185,13 @@ struct Insn {
     std::uint8_t sr = 0;
     /// 仅 ImadWide：`mul.wide.u32`（无符号）档。有符号/无符号只差 word2 的 bit 9。
     bool wide_unsigned = false;
+    /// 仅 Iadd3：**进位输出谓词**（64 位加法的低半）。0..7，**7 = 不写进位** —— 那一档
+    /// 的 word2 正好回到普通 IADD3 的 0x07ffe0ff（见 encode.cpp 的 iadd3_word2）。
+    std::uint8_t carry_out = 7;
+    /// 仅 Iadd3：`.X` 高半的**进位输入谓词** 0..7；**-1 = 不是 `.X` 形态**。
+    /// 低半 `IADD3 Rd, Pn, Ra, Rb, RZ` + 高半 `IADD3.X Rd+1, …, Pn, !PT` 才是 64 位加，
+    /// 位域与小样本见 spike/add64/。
+    int carry_in = -1;
 };
 
 // 供诊断/单测用的可读形式，例如 `IADD3 R5, R5, c[0x0][0x16c], RZ`。

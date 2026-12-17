@@ -351,6 +351,30 @@ void check_64bit_rejected(const char* insn) {
     }
 }
 
+// `add.s64 %rd3, %rd1, %rd2;` → 两条带进位：
+//   IADD3   Rd,   P6, Ra,   Rb,   RZ     低半（进位写到保留谓词 P6）
+//   IADD3.X Rd+1,     Ra+1, Rb+1, RZ, P6, !PT   高半（进位从 P6 进）
+// 与 tests/cases/min_add64.ptx 同一份。
+const char* kAdd64 = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0,
+    .param .u64 k_param_1
+)
+{
+    .reg .b64 %rd<4>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u64 %rd2, [k_param_1];
+    add.s64 %rd3, %rd1, %rd2;
+    st.global.u32 [%rd1], %rd3;
+    ret;
+}
+)PTX";
+
 }  // namespace
 
 int main() {
@@ -633,12 +657,30 @@ int main() {
 
     // --- 64 位算术 / 比较 / 存储：宁可编不过（静默错值已修）---
     {
-        check_64bit_rejected("add.s64 %rd2, %rd1, %rd1;");
         check_64bit_rejected("sub.s64 %rd2, %rd1, %rd1;");
+        check_64bit_rejected("xor.b64 %rd2, %rd1, %rd1;");
         check_64bit_rejected("and.b64 %rd2, %rd1, %rd1;");
         check_64bit_rejected("shl.b64 %rd2, %rd1, 4;");
         check_64bit_rejected("setp.gt.s64 %p1, %rd1, %rd1;");
         check_64bit_rejected("st.global.f64 [%rd1], %rd1;");
+    }
+
+    // --- add.s64 → 两条带进位的 IADD3（64 位加：低半写进位、高半用进位）---
+    {
+        const std::vector<std::string> got = lower_to_text(kAdd64);
+        int lo_dst = -1;
+        int hi_dst = -1;
+        for (const std::string& line : got) {
+            if (line.rfind("IADD3 ", 0) == 0 && line.find(", P6, R") != std::string::npos) {
+                lo_dst = reg_number(first_operand(line));
+            }
+            if (line.rfind("IADD3.X ", 0) == 0 && line.find(", P6, !PT") != std::string::npos) {
+                hi_dst = reg_number(first_operand(line));
+            }
+        }
+        CHECK(lo_dst >= 0);
+        CHECK(hi_dst >= 0);
+        CHECK_EQ(hi_dst, lo_dst + 1);  // 高半 = 同一对寄存器的 +1
     }
 
     return ctxas::test::summary("lower");

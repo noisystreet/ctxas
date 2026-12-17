@@ -229,6 +229,78 @@ ParseResult parse_uldc_insn(const std::string& operands) {
     return result;
 }
 
+// `P0`..`P7` → 0..7，`PT` → 7（"不写谓词"那一档）；别的返回 -1。
+int parse_pred_num(const std::string& tok) {
+    if (tok == "PT") {
+        return 7;
+    }
+    if (tok.size() == 2 && tok[0] == 'P' && tok[1] >= '0' && tok[1] <= '7') {
+        return tok[1] - '0';
+    }
+    return -1;
+}
+
+// 第二源（`Rb`）的三种写法：寄存器 / 常量 bank / 立即数。填好 src2_reg 或 imm。
+bool parse_second_source(const std::string& tok, Insn& insn) {
+    const int reg = parse_reg(tok);
+    if (reg >= 0) {
+        insn.src2_reg = reg;
+        return true;
+    }
+    std::uint32_t value = 0;
+    if (parse_const(tok, value)) {
+        insn.imm = value;
+        insn.imm_is_const = true;
+        return true;
+    }
+    if (parse_hex(tok, value)) {
+        insn.imm = value;
+        insn.imm_is_const = false;
+        return true;
+    }
+    return false;
+}
+
+// IADD3 的两个「带进位」形态（64 位加法的两半，见 spike/add64/）。认出就整条填好：
+//   低半 `IADD3   Rd, Pn, Ra, Rb, RZ`      → carry_out = Pn
+//   高半 `IADD3.X Rd, Ra, Rb, RZ, Pn, !PT` → carry_in  = Pn
+// 注意低半的 `Pn` 插在 dst 之后，所以 src_tail 在 ops[2]（不是 ops[1]）——
+// find_source 那套「第二源在 ops[2]」的约定在这里不适用，故单独一条路径。
+// 带进位形态的 dst / 第一源 / 第二源（两种形态的操作数位置差一位）。
+bool parse_carry_operands(bool dot_x, const std::vector<std::string>& ops, Insn& insn) {
+    insn.dst = parse_reg(ops[0]);
+    insn.src_tail = parse_reg(ops[dot_x ? 1 : 2]);
+    if (insn.dst < 0 || insn.src_tail < 0) {
+        return false;
+    }
+    return parse_second_source(ops[dot_x ? 2 : 3], insn);
+}
+
+// IADD3 的两个「带进位」形态（64 位加法的两半，见 spike/add64/）。认出就整条填好：
+//   低半 `IADD3   Rd, Pn, Ra, Rb, RZ`      → carry_out = Pn（谓词在 ops[1]，src_tail 在 ops[2]）
+//   高半 `IADD3.X Rd, Ra, Rb, RZ, Pn, !PT` → carry_in  = Pn（谓词在 ops[4]）
+// 低半那个「谓词插在 dst 之后」的布局让 find_source 的 ops[2] 约定失效，故单独一条路径。
+bool parse_carry_forms(const std::string& mnemonic, const std::vector<std::string>& ops,
+                       Insn& insn) {
+    const bool dot_x = mnemonic.rfind("IADD3.X", 0) == 0;
+    if (!dot_x && mnemonic != "IADD3") {
+        return false;
+    }
+    if (ops.size() != (dot_x ? 6u : 5u)) {
+        return false;
+    }
+    const int pred = parse_pred_num(ops[dot_x ? 4 : 1]);
+    if (pred < 0 || !parse_carry_operands(dot_x, ops, insn)) {
+        return false;
+    }
+    if (dot_x) {
+        insn.carry_in = pred;
+    } else {
+        insn.carry_out = static_cast<std::uint8_t>(pred);
+    }
+    return true;
+}
+
 ParseResult parse_reg_insn(const std::string& mnemonic, const std::string& operands) {
     ParseResult result;
     Op op = Op::Exit;
@@ -240,7 +312,9 @@ ParseResult parse_reg_insn(const std::string& mnemonic, const std::string& opera
     const std::vector<std::string> ops = split_operands(operands);
     parse_dst_and_tail(ops, insn);
 
-    const bool have_source = find_source(ops, insn);
+    // IADD3 的带进位形态有自己的操作数布局，单独走一条路径（见 parse_carry_forms）。
+    const bool carry_form = insn.op == Op::Iadd3 && parse_carry_forms(mnemonic, ops, insn);
+    const bool have_source = carry_form || find_source(ops, insn);
     if (insn.op == Op::ImadMovImm && insn.imm_is_const) {
         insn.op = Op::ImadMovConst;
     }

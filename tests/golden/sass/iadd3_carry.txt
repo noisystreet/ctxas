@@ -1,0 +1,8 @@
+# IADD3 的带进位形态（64 位加法的两半）：ptxas 直接汇编 PTX（sm_80），见 spike/add64/
+# 低半 w2 = 0x07f1e0ff | (pred << 17)；高半(.X) w2 = 0x007fe4ff | (pred << 23)
+# 格式：<SASS 文本>	<16 字节 hex>
+IADD3 R0, P0, R0, c[0x0][0x160], RZ	107a000000580000ffe0f10700c81f00
+IADD3 R4, P1, R0, c[0x0][0x168], RZ	107a0400005a0000ffe0f30700e20f00
+IADD3 R3, P2, R0, c[0x0][0x160], RZ	107a030000580000ffe0f50700c81f00
+IADD3.X R5, R0, c[0x0][0x16c], RZ, P0, !PT	107a0500005b0000ffe47f0000ca0f00
+IADD3.X R5, R0, c[0x0][0x16c], RZ, P1, !PT	107a0500005b0000ffe4ff0000ca0f00

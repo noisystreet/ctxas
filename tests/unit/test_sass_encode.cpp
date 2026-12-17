@@ -112,6 +112,8 @@ const char* const kGoldenFiles[] = {
     "isetp_imm",
     // IMAD.WIDE（`mul.wide.s32/u32`）：有符号/无符号只差 word2 的 bit 9。
     "imad_wide",
+    // IADD3 的带进位形态（64 位加法的两半）：低半写进位、`.X` 高半用进位。
+    "iadd3_carry",
 };
 
 int main() {

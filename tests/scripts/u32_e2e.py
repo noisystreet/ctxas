@@ -5,8 +5,11 @@
 `k(unsigned long long o, unsigned n)`，与 `tests/cases/min_loop.ptx` 的
 `.param .u64 k_param_0, .param .u32 k_param_1` 对齐（0x160 / 0x168）。
 
-用法：u32_e2e.py <ctxas> <ptx> <n> <期望值>
+用法：u32_e2e.py <ctxas> <ptx> <n> <期望值> [o_offset]
   例：u32_e2e.py ./build/ctxas tests/cases/min_loop.ptx 10 45
+      u32_e2e.py ./build/ctxas tests/cases/min_add64.ptx 4294967292 42 4
+`o_offset` 是可选的：第 1 个参数（`o`）传出去的是「缓冲区首址 + o_offset」。
+64 位加法那条用它（`o = buf+4`，加 -4 落回 `buf`）—— 见 min_add64.ptx。
 
 **为什么要有它**：`min_loop.ptx` 是寄存器分配那条「循环回边回收仍活着的 vreg」的复现用例 ——
 只做形态断言（寄存器号不相撞）不够，得让它在显卡上**算出 45**（修之前是 0）。
@@ -46,8 +49,8 @@ def text_insns(cubin: bytes) -> int:
     return 0
 
 
-def run_cuda(cubin_path: Path, n: int, expect: int) -> str:
-    """加载 cubin、启动 k(devptr, n)、读回 out[0]。返回 'ok' 或失败描述。"""
+def run_cuda(cubin_path: Path, n: int, expect: int, o_offset: int = 0) -> str:
+    """加载 cubin、启动 k(devptr + o_offset, n)、读回 buf[0]。返回 'ok' 或失败描述。"""
     cu = ctypes.CDLL("libcuda.so.1")
     cu.cuInit(0)
     dev = ctypes.c_int()
@@ -65,12 +68,13 @@ def run_cuda(cubin_path: Path, n: int, expect: int) -> str:
             return "GetFunction 失败"
 
         dptr = ctypes.c_uint64()
-        if cu.cuMemAlloc_v2(ctypes.byref(dptr), 4) != 0:
+        # 16 字节：`o_offset` 会让 `o` 指到缓冲区中间（min_add64 用 buf+4）。
+        if cu.cuMemAlloc_v2(ctypes.byref(dptr), 16) != 0:
             return "cuMemAlloc 失败"
-        cu.cuMemsetD8_v2(dptr, 0, 4)
+        cu.cuMemsetD8_v2(dptr, 0, 16)
 
         # 坑：传设备指针的**值**（不是 addressof）。
-        p0 = ctypes.c_uint64(dptr.value)
+        p0 = ctypes.c_uint64(dptr.value + o_offset)
         p1 = ctypes.c_uint32(n)
         params = (ctypes.c_void_p * 2)(
             ctypes.cast(ctypes.byref(p0), ctypes.c_void_p),
@@ -95,6 +99,7 @@ def main() -> int:
         print("用法: u32_e2e.py <ctxas> <ptx> <n> <期望值>")
         return 2
     ctxas, ptx, n, expect = sys.argv[1], Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
+    o_offset = int(sys.argv[5]) if len(sys.argv) > 5 else 0
     if shutil.which("nvcc") is None:
         print("SKIP: 没有 nvcc")
         return SKIP
@@ -143,7 +148,7 @@ def main() -> int:
             print(f"❌ rebuild-cubin 失败: {r.stderr[:200]}")
             return 1
 
-        verdict = run_cuda(out, n, expect)
+        verdict = run_cuda(out, n, expect, o_offset)
         if verdict.startswith("SKIP"):
             print(verdict)
             return SKIP

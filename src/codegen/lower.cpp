@@ -26,6 +26,10 @@ using sass::Op;
 // 早期版本是「64 位从 R2 起、32 位从 R6 起」两套独立映射 —— 那会撞车：
 // 声明 `%rd<4>` 就占 R2:R3 与 R4:R5，再来 `%rd<3>` 就占到 R6:R7，而 `%r<2>` 也从 R6 起。
 constexpr int kFirstReg = 2;
+// 谓词池只有 P0..P7 八个，但**编号 7 在编码里是 PT（"不写进位"）**——
+// 所以真正能当「谓词」用的只有 P0..P6。**P6 留给 64 位加法的进位**（`IADD3 Rd, P6, …` +
+// `IADD3.X …, P6, !PT`，见 spike/add64/），用户声明的谓词只能用 P0..P5。
+constexpr int kCarryPred = 6;
 constexpr int kMaxReg = 256;
 constexpr int kGlobalDescUr = 4;
 
@@ -156,8 +160,10 @@ bool parse_reg_decl(const std::string& name, RegDecl& out) {
 
 // 按声明顺序从统一池里发寄存器；`next` 是下一次可用号。
 // 返回 false 表示寄存器用超了（必须报错，不能静默回绕）。
+// 失败时把原因写进 `why`（谓词超限 与 通用寄存器超限 是两回事，文案不能混）。
 bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
-                     std::map<std::string, RegInfo>& regs, int& next, int& next_pred) {
+                     std::map<std::string, RegInfo>& regs, int& next, int& next_pred,
+                     std::string& why) {
     // tokens[i] == ".reg"，tokens[i+1] == ".b64" 之类，tokens[i+2] == "%rd<2>"
     if (i + 2 >= tokens.size()) {
         return true;
@@ -172,7 +178,9 @@ bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
     }
     if (bits == 1) {
         // 谓词池独立编号：P0..P7 共 8 个，超了必须报错（不能回绕到 P0）。
-        if (next_pred + decl.count > 8) {
+        // **上限是 6**（不是 8）：编号 7 是 PT（不是真谓词），P6 留给 64 位加法的进位。
+        if (next_pred + decl.count > 6) {
+            why = "谓词声明超过 6 个（P0..P5 给用户，P6 留给 64 位加法的进位）";
             return false;
         }
         regs[decl.key] = RegInfo{1, next_pred, true};
@@ -181,6 +189,7 @@ bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
     }
     const int width = (bits == 64) ? 2 : 1;
     if (next + width * decl.count > kMaxReg) {
+        why = "通用寄存器声明超过 256 个";
         return false;
     }
     regs[decl.key] = RegInfo{bits, next};
@@ -609,6 +618,8 @@ class Emitter {
                     std::string& why);
     bool emit_mul_wide(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
+    bool emit_arith_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why);
     // 取 dst 与第一源两个寄存器（任一取不到就 false）。抽出来是为了压 emit_arith 的 CCN。
     bool arith_regs(const std::vector<Token>& t, std::size_t begin, Insn& insn, std::string& why);
     bool emit_bra(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -913,8 +924,7 @@ bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::si
         return emit_mul_wide(t, begin, end, why);
     }
     if (has_64bit_type(t[begin].text)) {
-        why = "不支持的 64 位算术：" + t[begin].text + "（只发一条 32 位指令会丢高半，先不编）";
-        return false;
+        return emit_arith_64(t, begin, end, why);
     }
     if (end < begin + 6) {
         why = "算术语句形态不认识";
@@ -949,6 +959,63 @@ bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::si
         return false;
     }
     insns.push_back(insn);
+    return true;
+}
+
+// 64 位算术：目前只做 `add.s64` / `add.u64` —— 一条拆成两条（进位写进保留谓词 P7）：
+//   IADD3   Rd,      P7, Ra,   Rb,   RZ         低半（进位输出）
+//   IADD3.X Rd + 1,      Ra+1, Rb+1, RZ, P7, !PT  高半（进位输入）
+// 形态与位域见 spike/add64/。其余 64 位算术（sub/and/shl/setp/st…）仍**明确报错**
+// ——只发一条 32 位指令会把高半丢掉（静默错值）。
+bool Emitter::emit_arith_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    const std::string& head = t[begin].text;
+    if (head != "add.s64" && head != "add.u64") {
+        why = "不支持的 64 位算术：" + head + "（只做了 add.s64 / add.u64）";
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "64 位加形态不认识";
+        return false;
+    }
+    Insn lo;
+    lo.op = Op::Iadd3;
+    lo.dst = reg_of(t[begin + 1].text, why, true);
+    if (lo.dst < 0) {
+        return false;
+    }
+    lo.src_tail = reg_of(t[begin + 3].text, why);
+    if (lo.src_tail < 0) {
+        return false;
+    }
+    lo.carry_out = static_cast<std::uint8_t>(kCarryPred);
+    std::string ignored;
+    const int src2 = reg_of(t[begin + 5].text, ignored);
+    if (src2 >= 0) {
+        lo.src2_reg = src2;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "64 位加的第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        lo.imm = imm;
+        lo.imm_is_const = false;
+    }
+    // 高半：同一对寄存器的 +1，进位从 P7 进；第二源若是寄存器也 +1，立即数则是 0。
+    Insn hi;
+    hi.op = Op::Iadd3;
+    hi.dst = lo.dst + 1;
+    hi.src_tail = lo.src_tail + 1;
+    hi.carry_in = kCarryPred;
+    if (lo.src2_reg >= 0) {
+        hi.src2_reg = lo.src2_reg + 1;
+    } else {
+        hi.imm = 0;
+        hi.imm_is_const = false;
+    }
+    insns.push_back(lo);
+    insns.push_back(hi);
     return true;
 }
 
@@ -1316,9 +1383,9 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
     int next_reg = kFirstReg;
     int next_pred = 0;
     for (std::size_t i = loc.body; i < loc.body_end; ++i) {
-        if (tokens[i].text == ".reg" && !record_reg_decl(tokens, i, regs, next_reg, next_pred)) {
-            result.error =
-                "第 " + std::to_string(tokens[i].line) + " 行：寄存器不够用（超过 256 个）";
+        if (tokens[i].text == ".reg" &&
+            !record_reg_decl(tokens, i, regs, next_reg, next_pred, result.error)) {
+            result.error = "第 " + std::to_string(tokens[i].line) + " 行：" + result.error;
             return result;
         }
     }

@@ -114,6 +114,13 @@ add_test(NAME u32_mulwide_e2e
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_mulwide.ptx" 7 35)
 set_tests_properties(u32_mulwide_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
+# 64 位加（add.s64 → 低半 IADD3 写进位 + 高半 IADD3.X 用进位）：
+# o = buf+4、n = -4（0xFFFFFFFC）→ 和是 buf → 写 42 到 buf[0]。高半算错就飞到 4GB 外（sync 700）。
+add_test(NAME u32_add64_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_add64.ptx" 4294967292 42 4)
+set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # rebuild-cubin 的三种组合回归（自己组装的 cubin 必须能被 driver 接受）。
 # 缺 nvcc / 无卡时脚本返回 77，ctest 记 SKIP。
 add_test(NAME rebuild_smoke

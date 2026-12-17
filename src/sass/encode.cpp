@@ -172,6 +172,19 @@ std::uint32_t imad_word2(const Insn& insn) {
     return kImadLop3Word2;
 }
 
+// IADD3 的两个「带进位」形态（64 位加法的两半，实测见 spike/add64/）：
+//   低半 IADD3   Rd, Pn, Ra, Rb, RZ      w2 = 0x07f1e0ff | (pred << 17)
+//   高半 IADD3.X Rd, Ra, Rb, RZ, Pn, !PT w2 = 0x007fe4ff | (pred << 23)
+// 谓词号 = 7（PT，即"不写进位"）时低半正好是 0x07ffe0ff —— 与既有 golden 一致。
+// 两个位域都逐值验过：低半 P0/P1/P2 → 0x07f1e0ff/0x07f3e0ff/0x07f5e0ff；
+// 高半用「改字节让 nvdisasm 判定」扫过 0..7（P0..P6 + PT）。
+std::uint32_t iadd3_word2(const Insn& insn) {
+    if (insn.carry_in >= 0) {
+        return 0x007fe4ffu | (static_cast<std::uint32_t>(insn.carry_in) << 23);
+    }
+    return 0x07f1e0ffu | (static_cast<std::uint32_t>(insn.carry_out) << 17);
+}
+
 // 寄存器型的 word2 修饰字，逐 op 实测所得：
 //   IMAD.MOV 与 LOP3 共用 0x078e00ff 的骨架（LOP3 把 LUT 填进 byte1）
 //   MOV 只要 0x00000f00；SHF 是 0x000006ff；EXIT 是 0x03800000
@@ -184,7 +197,7 @@ std::uint32_t word2_of_reg(const Insn& insn) {
         case Op::MovConst:
             return 0x00000f00u;
         case Op::Iadd3:
-            return 0x07ffe0ffu;
+            return iadd3_word2(insn);
         case Op::Lop3:
             return kImadLop3Word2 | (static_cast<std::uint32_t>(insn.lut) << 8);
         case Op::ShfL:
@@ -313,6 +326,20 @@ std::string format_imad(const Insn& insn) {
     return "IMAD.MOV.U32 " + reg_name(insn.dst) + ", RZ, RZ, " + src_of(insn);
 }
 
+// IADD3 三种写法：普通 / 带进位输出（低半）/ `.X` 带进位输入（高半）。
+std::string format_iadd3(const Insn& insn) {
+    if (insn.carry_in >= 0) {
+        return "IADD3.X " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
+               src_of(insn) + ", RZ, P" + std::to_string(insn.carry_in) + ", !PT";
+    }
+    if (insn.carry_out != 7) {
+        return "IADD3 " + reg_name(insn.dst) + ", P" + std::to_string(insn.carry_out) + ", " +
+               reg_name(insn.src_tail) + ", " + src_of(insn) + ", RZ";
+    }
+    return "IADD3 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
+           (insn.negate ? "-" : "") + src_of(insn) + ", RZ";
+}
+
 std::string format_reg_insn(const Insn& insn) {
     switch (insn.op) {
         case Op::ImadMovImm:
@@ -322,8 +349,7 @@ std::string format_reg_insn(const Insn& insn) {
         case Op::MovConst:
             return "MOV " + reg_name(insn.dst) + ", " + src_of(insn);
         case Op::Iadd3:
-            return "IADD3 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
-                   (insn.negate ? "-" : "") + src_of(insn) + ", RZ";
+            return format_iadd3(insn);
         case Op::Lop3:
             return "LOP3.LUT " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
                    src_of(insn) + ", RZ, " + lut_of(insn.lut) + ", !PT";

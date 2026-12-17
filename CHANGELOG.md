@@ -19,6 +19,19 @@
 
 ### Added
 
+- **真 64 位加法 `add.s64` / `add.u64`（2026-12-13）** —— `make check` **31 → 32**；
+  **`lower` 覆盖率 6 → 13**（上一轮为了消除静默错值把它改成报错，这轮真做了）。
+  一条拆两条：低半 `IADD3 Rd, P6, Ra, Rb, RZ`（进位写进保留谓词）+ 高半
+  `IADD3.X Rd+1, Ra+1, Rb+1, RZ, P6, !PT`。
+  位域（ptxas 实测 + 改字节让 nvdisasm 判定，`spike/add64/`）：低半
+  `w2 = 0x07f1e0ff | (pred << 17)`、`.X` 高半 `w2 = 0x007fe4ff | (pred << 23)`。
+  **编号 7 在编码里是 PT（不写进位）** → 进位只能用 P0..P6 ⇒ `kCarryPred = 6`，
+  用户谓词上限 8 → **6**（P0..P5）；谓词超限的诊断文案与「通用寄存器超 256」分开写。
+  判据：golden `iadd3_carry.txt`（5 行，逐字节对 ptxas）+ `test_lower` 形态断言 +
+  真机 `u32_add64_e2e`（`o = buf+4`、加 `-4` → 写 42 到 `buf[0]`；高半错就 700）。
+  两条反向验证（低半不写进位 / 高半用错谓词 → 单测与真机双红 → 回滚绿）。
+  `u32_e2e.py` 加可选 `o_offset`（分配 16 字节）。
+
 - **`lower` 支持 `mul.wide.s32/u32`（`IMAD.WIDE`）+ 64 位目的偶数对齐（2026-12-13）** ——
   `make check` **30 → 31**；**`lower` 能编过的 hacc 产物 6 → 13**。
   ① 编码（`spike/mul-wide/`，ptxas 直接汇编 PTX 取真字节）：opcode `0x7a25` 走与 `IADD3`
