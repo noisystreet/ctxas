@@ -332,6 +332,25 @@ void check_mul_wide_lowering(const std::vector<std::string>& got) {
     CHECK(saw);
 }
 
+// 64 位的算术 / 比较 / 存储都必须**明确报错** —— 只发一条 32 位指令 = 丢高半 = 静默错值。
+// 进位形态已经 spike 出来（`spike/add64/`），但进位谓词的分配还没做 → 在那之前「宁可编不过」。
+void check_64bit_rejected(const char* insn) {
+    const std::string ptx =
+        std::string(
+            ".version 7.0\n.target sm_89\n.address_size 64\n\n"
+            ".visible .entry k(.param .u64 k_param_0)\n{\n"
+            "    .reg .b64 %rd<4>;\n    .reg .b32 %r<4>;\n    .reg .pred %p<2>;\n"
+            "    ld.param.u64 %rd1, [k_param_0];\n    ") +
+        insn + "\n    ret;\n}\n";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") == 0);
+    CHECK(got[0].find("64 位") != std::string::npos);
+    if (!got.empty() && got[0].find("64 位") == std::string::npos) {
+        std::fprintf(stderr, "FAILED: %s → %s\n", insn, got[0].c_str());
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -610,6 +629,16 @@ int main() {
     {
         const std::vector<std::string> got = lower_to_text(kMulWide);
         check_mul_wide_lowering(got);
+    }
+
+    // --- 64 位算术 / 比较 / 存储：宁可编不过（静默错值已修）---
+    {
+        check_64bit_rejected("add.s64 %rd2, %rd1, %rd1;");
+        check_64bit_rejected("sub.s64 %rd2, %rd1, %rd1;");
+        check_64bit_rejected("and.b64 %rd2, %rd1, %rd1;");
+        check_64bit_rejected("shl.b64 %rd2, %rd1, 4;");
+        check_64bit_rejected("setp.gt.s64 %p1, %rd1, %rd1;");
+        check_64bit_rejected("st.global.f64 [%rd1], %rd1;");
     }
 
     return ctxas::test::summary("lower");

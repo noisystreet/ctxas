@@ -1,0 +1,54 @@
+# 生成：sh probe.sh
+
+## nvdisasm
+	.target	sm_80
+
+	.elftype	@"ET_EXEC"
+
+
+//--------------------- .text.k                   --------------------------
+	.section	.text.k,"ax",@progbits
+	.sectioninfo	@"SHI_REGISTERS=8"
+	.align	128
+        .global         k
+        .type           k,@function
+        .size           k,(.L_x_1 - k)
+        .other          k,@"STO_CUDA_ENTRY STV_DEFAULT"
+k:
+.text.k:
+        /*0000*/                   IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28] ;
+        /*0010*/                   S2R R0, SR_TID.X ;
+        /*0020*/                   MOV R2, c[0x0][0x160] ;
+        /*0030*/                   IMAD.MOV.U32 R3, RZ, RZ, c[0x0][0x164] ;
+        /*0040*/                   ULDC.64 UR4, c[0x0][0x118] ;
+        /*0050*/                   IADD3 R0, P0, R0, c[0x0][0x160], RZ ;
+        /*0060*/                   IADD3 R4, P1, R0, c[0x0][0x168], RZ ;
+        /*0070*/                   IMAD.X R0, RZ, RZ, c[0x0][0x164], P0 ;
+        /*0080*/                   IADD3.X R5, R0, c[0x0][0x16c], RZ, P1, !PT ;
+        /*0090*/                   STG.E.64 [R2.64], R4 ;
+        /*00a0*/                   EXIT ;
+.L_x_0:
+        /*00b0*/                   BRA `(.L_x_0);
+        /*00c0*/                   NOP;
+        /*00d0*/                   NOP;
+        /*00e0*/                   NOP;
+        /*00f0*/                   NOP;
+        /*0100*/                   NOP;
+        /*0110*/                   NOP;
+        /*0120*/                   NOP;
+        /*0130*/                   NOP;
+        /*0140*/                   NOP;
+        /*0150*/                   NOP;
+        /*0160*/                   NOP;
+        /*0170*/                   NOP;
+.L_x_1:
+
+## 带进位的两条 —— cuobjdump 的 4 个 word
+        /*0050*/                   IADD3 R0, P0, R0, c[0x0][0x160], RZ ;         /* 0x0000580000007a10 */
+                                                                                 /* 0x001fc80007f1e0ff */
+        /*0060*/                   IADD3 R4, P1, R0, c[0x0][0x168], RZ ;         /* 0x00005a0000047a10 */
+                                                                                 /* 0x000fe20007f3e0ff */
+        /*0070*/                   IMAD.X R0, RZ, RZ, c[0x0][0x164], P0 ;        /* 0x00005900ff007624 */
+        /*0080*/                   IADD3.X R5, R0, c[0x0][0x16c], RZ, P1, !PT ;  /* 0x00005b0000057a10 */
+                                                                                 /* 0x000fca0000ffe4ff */
+        /*0090*/                   STG.E.64 [R2.64], R4 ;                        /* 0x0000000402007986 */

@@ -528,6 +528,18 @@ std::string rk_of(const std::string& tok) {
     return range_key(key, index);
 }
 
+// `add.s64` / `setp.gt.s64` / `st.global.f64` …：类型后缀是 64 位。
+//
+// **64 位现在一律拒绝**：emit_arith / emit_setp / emit_st_global 都只发一条 32 位指令
+// （IADD3 / LOP3 / SHF / ISETP / STG.E U32），高半直接丢 —— 是**静默错值**。
+// 真加法的形态已经 spike 出来（`spike/add64/`：低半 `IADD3 Rd, Pn, Ra, Rb, RZ` 写进位到
+// 谓词、高半 `IADD3.X Rd+1, Ra+1, Rb+1, RZ, Pn, !PT`），但进位谓词的分配还没做
+// → 在补齐前**宁可编不过**（口径：「宁可编不过，不要静默错值」）。
+bool has_64bit_type(const std::string& head) {
+    return head.find(".s64") != std::string::npos || head.find(".u64") != std::string::npos ||
+           head.find(".b64") != std::string::npos || head.find(".f64") != std::string::npos;
+}
+
 class Emitter {
    public:
     Emitter(const std::map<std::string, RegInfo>& regs, const std::vector<Param>& params)
@@ -597,6 +609,8 @@ class Emitter {
                     std::string& why);
     bool emit_mul_wide(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
+    // 取 dst 与第一源两个寄存器（任一取不到就 false）。抽出来是为了压 emit_arith 的 CCN。
+    bool arith_regs(const std::vector<Token>& t, std::size_t begin, Insn& insn, std::string& why);
     bool emit_bra(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::uint8_t pred, bool pred_not, std::string& why);
     bool emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -758,6 +772,10 @@ bool Emitter::emit_mov_imm(const std::vector<Token>& t, std::size_t begin, std::
 // `st.global.u32 [%rd1], %r1` → STG.E [Rn.64], Rm
 bool Emitter::emit_st_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                              std::string& why) {
+    if (has_64bit_type(t[begin].text)) {
+        why = "不支持的 64 位存储：" + t[begin].text + "（STG.E 只发 32 位宽，先不编）";
+        return false;
+    }
     if (end < begin + 6) {
         why = "st.global 形态不认识";
         return false;
@@ -879,10 +897,24 @@ bool refine_fp_op(Insn& insn, std::string& why) {
 }
 
 // tokenize 把 `,` 切成独立 token，所以三个操作数在 begin+1 / +3 / +5。
+bool Emitter::arith_regs(const std::vector<Token>& t, std::size_t begin, Insn& insn,
+                         std::string& why) {
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.src_tail = reg_of(t[begin + 3].text, why);
+    return insn.src_tail >= 0;
+}
+
 bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                          std::string& why) {
     if (t[begin].text.rfind("mul.wide.", 0) == 0) {
         return emit_mul_wide(t, begin, end, why);
+    }
+    if (has_64bit_type(t[begin].text)) {
+        why = "不支持的 64 位算术：" + t[begin].text + "（只发一条 32 位指令会丢高半，先不编）";
+        return false;
     }
     if (end < begin + 6) {
         why = "算术语句形态不认识";
@@ -893,12 +925,7 @@ bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::si
         why = "不支持的算术：" + t[begin].text;
         return false;
     }
-    insn.dst = reg_of(t[begin + 1].text, why, true);
-    if (insn.dst < 0) {
-        return false;
-    }
-    insn.src_tail = reg_of(t[begin + 3].text, why);
-    if (insn.src_tail < 0) {
+    if (!arith_regs(t, begin, insn, why)) {
         return false;
     }
 
@@ -1094,6 +1121,10 @@ bool Emitter::emit_cvta_global(const std::vector<Token>& t, std::size_t begin, s
 
 bool Emitter::emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why) {
+    if (has_64bit_type(t[begin].text)) {
+        why = "不支持的 64 位比较：" + t[begin].text + "（ISETP 只比 32 位，先不编）";
+        return false;
+    }
     if (end < begin + 6) {
         why = "setp 语句形态不认识";
         return false;

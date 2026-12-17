@@ -5,6 +5,18 @@
 
 ## [Unreleased]
 
+### Changed
+
+- **64 位算术 / 比较 / 存储改成「明确报错」（2026-12-13）** —— 修的是**静默错值**。
+  `emit_arith` / `emit_setp` / `emit_st_global` 对 64 位源都只发**一条** 32 位指令
+  （`IADD3` / `LOP3` / `SHF` / `ISETP` / `STG.E U32`）→ 高半直接丢：`add.s64 %rd8, %rd3, %rd7`
+  编出来只有 `IADD3 R14, R4, R16, RZ`。现在 `has_64bit_type`（`.s64/.u64/.b64/.f64`）
+  一律拒绝（「不支持的 64 位算术：add.s64（…）」）。
+  **代价如实写：`lower` 覆盖率 13 → 6** —— 掉下去的 7 个本来就是「编得出来但算错」，不是真覆盖。
+  真形态已 spike（`spike/add64/`：低半 `IADD3 Rd, Pn, Ra, Rb, RZ` 写进位、高半
+  `IADD3.X …, Pn, !PT`），但 `.X` 位域与进位谓词的分配还没做 → 队列里。
+  判据：`test_lower` 的 `check_64bit_rejected`（add/sub/and/shl/setp/st 六条）+ 两次反向验证。
+
 ### Added
 
 - **`lower` 支持 `mul.wide.s32/u32`（`IMAD.WIDE`）+ 64 位目的偶数对齐（2026-12-13）** ——
