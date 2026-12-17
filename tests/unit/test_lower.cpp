@@ -96,6 +96,104 @@ L_skip:
 }
 )PTX";
 
+// 累加循环：out[0] = sum_{i=0}^{n-1} i。与 tests/cases/min_loop.ptx 同一份。
+// **专门用来钉寄存器分配的那条静默错值**：`%r1`（上界）在直线序里最后一次出现就在循环头的
+// `setp`，区间法会把它的物理号回收给循环体里新起的 `%r4` —— 回边之后比的是被覆盖的值
+// （真机实测出 0，正确 45）。
+const char* kLoopSum = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0,
+    .param .u32 k_param_1
+)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<5>;
+    .reg .pred %p<2>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    mov.u32 %r2, 0;
+    mov.u32 %r3, 0;
+L0:
+    setp.ge.s32 %p1, %r2, %r1;
+    @%p1 bra L1;
+    add.u32 %r4, %r3, %r2;
+    add.u32 %r3, %r4, 0;
+    add.u32 %r2, %r2, 1;
+    bra L0;
+L1:
+    st.global.u32 [%rd1], %r3;
+    ret;
+}
+)PTX";
+
+std::vector<std::string> split_by_comma(const std::string& line) {
+    std::vector<std::string> out;
+    std::string cur;
+    for (const char c : line) {
+        if (c == ',') {
+            out.push_back(cur);
+            cur.clear();
+            continue;
+        }
+        cur += c;
+    }
+    out.push_back(cur);
+    return out;
+}
+
+std::string trim_spaces(const std::string& s) {
+    const std::size_t b = s.find_first_not_of(' ');
+    if (b == std::string::npos) {
+        return {};
+    }
+    return s.substr(b, s.find_last_not_of(' ') - b + 1);
+}
+
+// 一行 SASS 的第一个操作数位（助记符之后）。`@P0 BRA 64` 这种没有目的寄存器 → "64"。
+std::string first_operand(const std::string& line) {
+    const std::size_t sp = line.find(' ');
+    if (sp == std::string::npos) {
+        return {};
+    }
+    return trim_spaces(split_by_comma(line.substr(sp + 1))[0]);
+}
+
+// 不变量：循环头 `ISETP` 读的**上界**寄存器，在循环体里不得被写成目的。
+// 写死「应该是 R4/R5」会随分配器改动而碎 —— 这条不变量就是这个 bug 本身。
+void check_loop_bound_not_clobbered(const std::vector<std::string>& got) {
+    std::size_t isetp = got.size();
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        if (got[i].rfind("ISETP", 0) == 0) {
+            isetp = i;
+            break;
+        }
+    }
+    CHECK(isetp < got.size());
+    if (isetp >= got.size()) {
+        return;
+    }
+    const std::vector<std::string> fields = split_by_comma(got[isetp]);
+    CHECK(fields.size() >= 4);
+    if (fields.size() < 4) {
+        return;
+    }
+    const std::string bound = trim_spaces(fields[3]);  // 第二个源寄存器 = 上界
+    CHECK(bound.rfind("R", 0) == 0);
+    for (std::size_t i = isetp + 1; i < got.size() && got[i] != "EXIT"; ++i) {
+        if (first_operand(got[i]) != bound) {
+            continue;
+        }
+        std::fprintf(stderr, "FAILED: 循环体把上界寄存器 %s 覆盖了：%s\n", bound.c_str(),
+                     got[i].c_str());
+        ++ctxas::test::failures();
+    }
+}
+
 }  // namespace
 
 int main() {
@@ -341,6 +439,15 @@ int main() {
                 std::printf("  got: %s\n", line.c_str());
             }
         }
+    }
+
+    // --- 循环回边：循环头读的上界寄存器，不得在循环体里被写成目的 ---
+    //
+    // 这是「寄存器分配按直线区间」那条静默错值的钉子：区间法把 `%r1`（上界）的号
+    // 回收给循环体里新起的 vreg，回边之后比的是被覆盖的值。真机 e2e（u32_loop_e2e）出 45。
+    {
+        const std::vector<std::string> got = lower_to_text(kLoopSum);
+        check_loop_bound_not_clobbered(got);
     }
 
     return ctxas::test::summary("lower");

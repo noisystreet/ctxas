@@ -4,6 +4,9 @@
 #include <cstdio>
 #include <cstdlib>
 #include <map>
+#include <set>
+#include <string>
+#include <vector>
 
 namespace ctxas::codegen {
 namespace {
@@ -373,10 +376,107 @@ bool allocate_registers(RangeTable& ranges, std::string& error) {
     return true;
 }
 
+// ---------------------------------------------------------------- CFG 活跃性
+
+// 收集遍记下的控制流事实（逐语句）。发射遍不消费它。
+struct CfgFacts {
+    std::vector<std::set<std::string>> uses;  // 语句 → 读的虚拟寄存器（range_key）
+    std::vector<std::set<std::string>> defs;  // 语句 → 写的虚拟寄存器
+    std::vector<std::string> branch_target;   // 语句 → 目标标签（空 = 不是分支）
+    std::vector<bool> branch_cond;            // 该分支带谓词 → 还会顺序往下走
+    std::vector<bool> returns;                // 语句 → 是 `ret`
+    std::map<std::string, int> label_stmt;    // 标签 → 语句号
+
+    // 逐语句追加一行（`next_stmt()` 调用），保证各向量等长、下标就是语句号。
+    void grow() {
+        uses.emplace_back();
+        defs.emplace_back();
+        branch_target.emplace_back();
+        branch_cond.push_back(false);
+        returns.push_back(false);
+    }
+};
+
+// 语句 s 的后继。**`ret` 不落到下一条**；无条件分支只走目标；带谓词的分支两条都走。
+// `cfg` 的四个向量已按语句数补齐（见 `CfgFacts::grow`），所以这里只判是否越界。
+std::vector<std::vector<int>> build_successors(const CfgFacts& cfg, int stmt_count) {
+    std::vector<std::vector<int>> succ(static_cast<std::size_t>(stmt_count));
+    for (int s = 0; s < stmt_count; ++s) {
+        if (cfg.returns[s]) {
+            continue;
+        }
+        const std::string& target = cfg.branch_target[s];
+        if (target.empty()) {
+            if (s + 1 < stmt_count) {
+                succ[s].push_back(s + 1);
+            }
+            continue;
+        }
+        const auto it = cfg.label_stmt.find(target);
+        if (it != cfg.label_stmt.end() && it->second < stmt_count) {
+            succ[s].push_back(it->second);
+        }
+        if (cfg.branch_cond[s] && s + 1 < stmt_count) {
+            succ[s].push_back(s + 1);
+        }
+    }
+    return succ;
+}
+
+// 逆向数据流求每条的 live-in：`live_in[s] = uses[s] ∪ (⋃ live_in[后继] \ defs[s])`。
+// 语句数很小，迭代到不动点即可。
+std::vector<std::set<std::string>> compute_live_in(const CfgFacts& cfg,
+                                                   const std::vector<std::vector<int>>& succ) {
+    const int n = static_cast<int>(succ.size());
+    std::vector<std::set<std::string>> live_in(static_cast<std::size_t>(n));
+    bool changed = true;
+    while (changed) {
+        changed = false;
+        for (int s = n - 1; s >= 0; --s) {
+            std::set<std::string> out;
+            for (const int t : succ[s]) {
+                out.insert(live_in[t].begin(), live_in[t].end());
+            }
+            for (const std::string& d : cfg.defs[s]) {
+                out.erase(d);  // 本语句写掉的，不再算「活着进来」
+            }
+            out.insert(cfg.uses[s].begin(), cfg.uses[s].end());
+            if (out != live_in[s]) {
+                live_in[s] = std::move(out);
+                changed = true;
+            }
+        }
+    }
+    return live_in;
+}
+
+// 把直线区间扩到**真正活跃**的范围。
+//
+// 为什么必须做：区间法只看「首次出现 / 末次出现」。循环上这会低估 —— 循环头读的 vreg
+// 在直线序里「最后一次出现」就是循环头，区间在循环体开头就结束，于是循环体里新起的
+// vreg 会拿到同一个物理寄存器 → 回边之后读回被覆盖的值。**静默错值、不报错**
+// （实测：`tests/cases/min_loop.ptx` 出 0，正确值 45）。
+void widen_ranges_for_cfg(RangeTable& ranges, const CfgFacts& cfg, int stmt_count) {
+    const std::vector<std::vector<int>> succ = build_successors(cfg, stmt_count);
+    const std::vector<std::set<std::string>> live_in = compute_live_in(cfg, succ);
+    for (int s = 0; s < stmt_count; ++s) {
+        for (const std::string& rk : live_in[static_cast<std::size_t>(s)]) {
+            const auto it = ranges.find(rk);
+            if (it == ranges.end()) {
+                continue;
+            }
+            it->second.start = std::min(it->second.start, s);
+            it->second.end = std::max(it->second.end, s);
+        }
+    }
+}
+
 class Emitter {
    public:
     Emitter(const std::map<std::string, RegInfo>& regs, const std::vector<Param>& params)
-        : regs_(regs), params_(params) {}
+        : regs_(regs), params_(params) {
+        cfg_.grow();  // 语句 0 先占一行（`next_stmt` 之后每条各一行）
+    }
 
     // 收集模式：不产出 Insn，只把每个虚拟寄存器的 def/use 位置记进 `ranges`。
     // 分配完成后再用 `set_ranges` 让它按分配结果发射。
@@ -388,7 +488,14 @@ class Emitter {
         assigned_ = ranges;
         dry_run_ = false;
     }
-    void next_stmt() { ++stmt_pos_; }
+    void next_stmt() {
+        ++stmt_pos_;
+        cfg_.grow();
+    }
+
+    // 收集遍攒下的控制流事实 + 语句总数（发射遍调用也无害）。
+    const CfgFacts& cfg() const { return cfg_; }
+    int stmt_count() const { return stmt_pos_; }
 
     void emit_exit() {
         Insn insn;
@@ -398,7 +505,10 @@ class Emitter {
 
     // 记下标签落在第几条指令上。偏移要等全部指令发完才能算，
     // 因为一条 PTX 可能展开成多条 SASS。
-    void note_label(const std::string& name) { labels_[name] = insns.size(); }
+    void note_label(const std::string& name) {
+        labels_[name] = insns.size();
+        cfg_.label_stmt[name] = stmt_pos_;  // CFG 用**语句号**，与指令号无关
+    }
 
     bool resolve_branches(std::string& why) {
         for (const auto& [idx, target] : pending_) {
@@ -441,21 +551,23 @@ class Emitter {
 
     std::map<std::string, std::size_t> labels_;
     std::vector<std::pair<std::size_t, std::string>> pending_;
-    int reg_of(const std::string& tok, std::string& why) const;
-    void record_live_range(const std::string& rk, const std::string& key, int index,
-                           int bits) const;
+    // `is_def` = 这条语句**写**这个寄存器。活跃性分析必须分清 def 与 use：
+    // 不分的话活跃集会一路回溯到函数开头，所有区间都变成 [0, n-1]，寄存器复用就没了。
+    int reg_of(const std::string& tok, std::string& why, bool is_def = false);
+    void record_live_range(const std::string& rk, const std::string& key, int index, int bits);
 
     const std::map<std::string, RegInfo>& regs_;
     const std::vector<Param>& params_;
     RangeTable* ranges_ = nullptr;          // 非空时记录生命期（收集模式）
     const RangeTable* assigned_ = nullptr;  // 非空时按分配结果取值
+    CfgFacts cfg_;                          // 逐语句的控制流事实
     bool dry_run_ = false;
     int stmt_pos_ = 0;
 };
 
-// 把一个「使用点」并进生命期区间：start 取最早，end 取最晚。
+// 把一个「使用/定义点」并进生命期区间：start 取最早，end 取最晚。
 void Emitter::record_live_range(const std::string& rk, const std::string& key, int index,
-                                int bits) const {
+                                int bits) {
     LiveRange& range = (*ranges_)[rk];
     range.key = key;
     range.index = index;
@@ -468,7 +580,7 @@ void Emitter::record_live_range(const std::string& rk, const std::string& key, i
     }
 }
 
-int Emitter::reg_of(const std::string& tok, std::string& why) const {
+int Emitter::reg_of(const std::string& tok, std::string& why, bool is_def) {
     std::string key;
     int index = 0;
     if (!split_vreg(tok, key, index) || index < 1) {
@@ -484,6 +596,10 @@ int Emitter::reg_of(const std::string& tok, std::string& why) const {
     const std::string rk = range_key(key, index);
     if (ranges_ != nullptr) {
         record_live_range(rk, key, index, it->second.bits);
+        // 逐语句的 def/use 事实（活跃性分析用）：同一条语句里 `add %r1, %r1, 1`
+        // 会同时进 uses 与 defs —— 那是对的。
+        auto& bucket = is_def ? cfg_.defs : cfg_.uses;
+        bucket[static_cast<std::size_t>(stmt_pos_)].insert(rk);
     }
     if (dry_run_) {
         return 0;  // 占位：这一遍只收集，不关心物理号
@@ -514,7 +630,7 @@ bool Emitter::emit_ld_param(const std::vector<Token>& t, std::size_t begin, std:
         why = "未知参数：" + name;
         return false;
     }
-    const int reg = reg_of(dst, why);
+    const int reg = reg_of(dst, why, true);
     if (reg < 0) {
         return false;
     }
@@ -558,7 +674,7 @@ bool Emitter::emit_mov_imm(const std::vector<Token>& t, std::size_t begin, std::
         why = "mov 形态不认识";
         return false;
     }
-    const int reg = reg_of(t[begin + 1].text, why);
+    const int reg = reg_of(t[begin + 1].text, why, true);
     if (reg < 0) {
         return false;
     }
@@ -711,7 +827,7 @@ bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::si
         why = "不支持的算术：" + t[begin].text;
         return false;
     }
-    insn.dst = reg_of(t[begin + 1].text, why);
+    insn.dst = reg_of(t[begin + 1].text, why, true);
     if (insn.dst < 0) {
         return false;
     }
@@ -794,7 +910,7 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
         if (end - begin == 4 && special_reg_num(t[begin + 3].text, sr)) {
             Insn insn;
             insn.op = Op::S2R;
-            insn.dst = reg_of(t[begin + 1].text, why);
+            insn.dst = reg_of(t[begin + 1].text, why, true);
             if (insn.dst < 0) {
                 return false;
             }
@@ -857,6 +973,9 @@ bool Emitter::emit_bra(const std::vector<Token>& t, std::size_t begin, std::size
     insn.pred_not = pred_not;
     insns.push_back(insn);
     pending_.emplace_back(insns.size() - 1, t[begin + 1].text);
+    // CFG 事实：带谓词的分支两条路都走，无条件的只走目标。
+    cfg_.branch_target[static_cast<std::size_t>(stmt_pos_)] = t[begin + 1].text;
+    cfg_.branch_cond[static_cast<std::size_t>(stmt_pos_)] = (pred != 7);
     return true;
 }
 
@@ -875,6 +994,7 @@ bool Emitter::emit_stmt(const std::vector<Token>& t, std::size_t begin, std::siz
     const std::string& head = t[b].text;
     if (head == "ret") {
         emit_exit();
+        cfg_.returns[static_cast<std::size_t>(stmt_pos_)] = true;  // CFG：ret 不落到下一条
         return true;
     }
     if (head.rfind("setp.", 0) == 0) {
@@ -1010,6 +1130,8 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
     if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, collector, result.error)) {
         return result;
     }
+    // 直线区间在循环上会低估（回边让「已经死掉」的 vreg 又活过来），按控制流扩一遍再分配。
+    widen_ranges_for_cfg(ranges, collector.cfg(), collector.stmt_count());
     if (!allocate_registers(ranges, result.error)) {
         return result;
     }

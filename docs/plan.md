@@ -194,14 +194,17 @@ LLVM 的 NVPTX 只做 **IR → PTX 输出**，不做 PTX 汇编、也不产 ELF 
   谓词前缀 `@P0`·`@!P0` / 标签两遍回填；带 `if` 的 kernel 已上机跑对（`spike/e2e-if/`）。
   **f32 第一批也已落地（2026-12-11）**：`FADD` / `FMUL` 的三种源形态 + `ld.param.f32`，
   真机 e2e 通过。**仍缺**（清单见 [TODO.md](TODO.md)）：`ld.global`、整数 `mul`/`shr`、
-  shared / `bar.sync`、原子、`wmma` / `cp.async`；以及**寄存器分配改 CFG liveness**
-  —— 现在是区间法，循环回边会回收仍活着的 vreg（静默错值，不报错）。
+  shared / `bar.sync`、原子、`wmma` / `cp.async`。
+  **寄存器分配已改按 CFG 活跃性（2026-12-13）**：直线区间看不见回边 → 循环头读的 vreg
+  会被循环体的新 vreg 抢走物理号（静默错值）。现在先求 live-in 再扩区间。
+  同轮修掉**负偏移 BRA 的符号扩展**（`w2` 低 18 位）—— 从前只验过前向分支。
   寄存器源（reg-reg）编码也已落地（[`../spike/sass-regop/`](../spike/sass-regop/README.md)）：
   opcode bit11 清掉 = word1 放寄存器号；`IADD3/LOP3/SHF` 的 reg-reg 形态经 round-trip 验证。
   规模已量化（hacc 52 个 PTX 产物统计）：约 **20～25 条 opcode**
   覆盖绝大多数用例 —— `ld/st/add/mov/mul/mad/fma/cvta/setp/selp/bra/shr/shl/and/or/xor/not/cvt/
   atom/bar/shfl/sub/ret`，外加 `wmma`(19 次) 与 `cp.async`(5 次) 这类**多指令序列**（后放）。
-- **M-b 寄存器分配**（先线性扫描，不做 bank 优化；`__launch_bounds__` 显式给上限时才能对照）。
+- **M-b 寄存器分配**（线性扫描 + **按 CFG 活跃性扩区间**，不做 bank 优化；
+  `__launch_bounds__` 显式给上限时才能对照）。
 - **M-c ELF/元数据打包**（按上面三条约束；`s1.py` 可作实现起点）。
 - **M-d `__launch_bounds__` / debug info / 多 kernel / 带参数 kernel**（参数布局落在 `.nv.constant0`）。
 

@@ -94,6 +94,13 @@ add_test(NAME cli_check_ld_space
             "ld\\.global\\.u32 用的是 \\.global 地址空间，而 __shared_A_.+ 声明在 \\.shared 段"
             check "${CTXAS_CASES}/bad_ld_space.ptx")
 
+# 循环的数值端到端：循环体里的寄存器复用 + **负偏移 BRA** 都要在真机上对。
+# `min_loop.ptx` 出 45（sum 0..9）。修「区间法回收仍活着的 vreg」之前是 0。
+add_test(NAME u32_loop_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_loop.ptx" 10 45)
+set_tests_properties(u32_loop_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # rebuild-cubin 的三种组合回归（自己组装的 cubin 必须能被 driver 接受）。
 # 缺 nvcc / 无卡时脚本返回 77，ctest 记 SKIP。
 add_test(NAME rebuild_smoke

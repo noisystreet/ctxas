@@ -13,6 +13,22 @@
 | `unknown_mnemonic.ptx` | 人工注入（基底同上） | R3 负例：`shl.b32` → `shll.b32`，期望 1 条「未知指令 shll」 |
 | `gate_too_low.ptx` | 人工注入（基底 `hacc/build/tests/e2e_cp_async.ptx`） | R5 负例：`.target sm_80` → `sm_75`，期望 5 条「需要 .target sm_80 或更高」 |
 
+## `min_*.ptx`：手写的最小 kernel（**不是**校验规则的正例）
+
+`min_store42` / `min_add` / `min_add_f32` / `min_mul_f32` / `min_multi` / `min_loop`
+是给 **codegen（`lower`）与真机 e2e** 用的最小 kernel —— **手写**，不是 hacc 产物。
+
+为什么允许这几份手写：`lower` 那一层目前只认得一小撮指令，hacc 的真实产物基本都过不了
+（99 个里 1 个能 lower），没法拿产物当 lowering 的最小用例。纪律 ③ 防的是「拿理想 PTX
+冒充校验规则的正例」，与此不冲突 —— 但**校验规则（R1–R6）的正例仍然只收真实产物**。
+
+| 文件 | 用途 |
+| --- | --- |
+| `min_store42.ptx` | 最小可跑 kernel（存 42） |
+| `min_add.ptx` / `min_add_f32.ptx` / `min_mul_f32.ptx` | 算术语义（`f32_e2e.py` 用后两个） |
+| `min_multi.ptx` | 64 位与 32 位虚拟寄存器共用同一个池，不许撞车 |
+| `min_loop.ptx` | **累加循环**（`sum 0..n-1`，n=10 → 45）：循环回边上的寄存器分配 + 负偏移 BRA。`u32_e2e.py` 真机跑，`test_lower` 另有不变量断言 |
+
 ## 刷新正例的方法
 
 ```bash

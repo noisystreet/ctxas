@@ -211,11 +211,14 @@ std::uint32_t word2_for(const Insn& insn) {
     // BRA 的 word2 与 EXIT 实测同值。放在这一层而不是 word2_of_reg 里，
     // 是因为后者的 switch 已经贴着 ccn 阈值了。
     if (is_branch(insn.op)) {
-        // 0x03800000（与 EXIT 同值）。
-        // **注意**：函数末尾那种「跳到自己」的死代码 BRA 是 0x0383ffff —— 那是异类。
-        // 两条真条件分支（@!P0 BRA +0x220 / @!P1 BRA +0x120）都是 0x03800000。
-        // 一度拿那条死代码当样本改成 0x0383ffff，是错的。
-        return kExitBraWord2;
+        // 0x03800000（与 EXIT 同值）**加上负偏移的符号扩展**。
+        //
+        // 回边（负偏移）实测 ptxas：`@P0 BRA 0x320`（-0x70）→ w1=0xffffff90、w2=0x0383ffff。
+        // 也就是说偏移的**高位在 w2 的低 18 位**里：正偏移是 0，负偏移要补成全 1（0x3ffff）。
+        // 早先注释把 0x0383ffff 当成「跳到自己那条死代码的异类」，于是负偏移编出来是
+        // `BRA 0x100000060` —— 见 spike/sass-pred/README.md 的订正。
+        const bool negative = static_cast<std::int32_t>(insn.imm) < 0;
+        return kExitBraWord2 | (negative ? 0x3ffffu : 0u);
     }
     if (insn.op == Op::S2R) {
         // SR 编号在 byte1（`sr << 8`）。改这一字节能让 nvdisasm 在

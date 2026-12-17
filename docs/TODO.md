@@ -12,10 +12,10 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **28/28**，零 SKIP |
+| `make check` | **29/29**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
-| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul`；无卡时记 SKIP（rc=77） |
+| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
 
 ## M0 · PTX 校验（✅ 规则面完成 2026-12-13）
@@ -78,7 +78,15 @@
 - [ ] `selp` / `cvt` / `div` / `rem` / `mad`·`fma`
 - [ ] `ld.shared` / `st.shared` / `bar.sync`
 - [ ] 原子（`atom.*`）
-- [ ] **寄存器分配改 CFG liveness** —— 现在是区间法，循环回边会回收仍活着的 vreg → 静默错值
+- [x] **寄存器分配改按 CFG 活跃性**（2026-12-13）—— 直线区间看不见回边：循环头读的上界
+      寄存器在直线序里「最后一次出现」就在循环头，区间在循环体开头就结束，于是循环体里
+      新起的 vreg 拿到同一个物理号 → 回边之后读回被覆盖的值（**静默错值、不报错**）。
+      现在：收集遍逐语句记 def/use + 分支 / 返回事实 → 逆向数据流求 live-in
+      （`live_in[s] = uses[s] ∪ (⋃ live_in[后继] \ defs[s])`）→ 区间扩到真活跃处，
+      再走同一个线性扫描。判据：`tests/cases/min_loop.ptx` 真机出 **45**（修之前 **0**）
+      + `test_lower` 的不变量「循环头读的上界寄存器不得在循环体里被写成目的」。
+      **顺手修掉一个被杀出来的 bug**：负偏移 BRA（循环回边）的 `w2` 少了低 18 位的符号扩展
+      → 驱动 **sync 700**（从前只验过前向分支）。见 `spike/sass-pred/` 的订正节。
 - [ ] `wmma` / `cp.async` 这类多指令序列（最后做）
 - [ ] 多 kernel 一个模块、`__launch_bounds__`、多参数布局的真 kernel 复验
 
