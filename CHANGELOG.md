@@ -7,6 +7,19 @@
 
 ### Added
 
+- **`lower` 支持 `cvta.to.global` + `ld.global`（2026-12-13）** —— `make check` **29 → 30**；
+  **`lower` 能编过的 hacc 产物 1 → 6**。
+  ① `cvta.to.global.u64` 在 SASS 里**没有指令**（ptxas 实测折掉，`spike/cvta-fold/` 可重跑）——
+  参数本来就是 global 地址。所以做成**别名**：一条 Insn 不发，记 `(dst, src)` 进 `CfgFacts::aliases`，
+  分配前把源区间扩到覆盖目的、分配后把目的的物理号改成源的（不这么做 = 目的被当独立 vreg
+  → 用途读到别的寄存器 → 静默垃圾值）。
+  ② `ld.global.u32` / `ld.global.f32` → `LDG.E`（只认**无偏移**两档，hacc 实测形态 56 + 33 次）。
+  只认 `cvta.to.global.u64`；`cvta.shared` / `cvta.to.local` 等明确报错不猜。
+  判据：`test_lower` 的 `check_cvta_aliased`（地址寄存器在 LDG.E / STG.E 里都必须是装参数那个）
+  + 真机 `u32_ldglob_e2e`（`out[0] = out[0] + 1` → **1**，容器先清零）。两条反向验证各一次。
+  **新头号阻塞**：`mul.wide.s32/u32` 共 23 个（`IMAD.WIDE`），其次 `mov.u32`（`%ntid`/`%nctaid`）12、
+  `mov.b32` 11、`寄存器不够用` 6。**覆盖率这套数字还没有脚本盯着**（已记 TODO）。
+
 - **寄存器分配改按 CFG 活跃性 + 负偏移 BRA 符号扩展（2026-12-13）** —— `make check` **28 → 29**。
   ① **静默错值**：直线区间法看不见回边 —— 循环头读的上界寄存器在直线序里「最后一次出现」
   就在循环头，区间在循环体开头就结束，于是循环体里新起的 vreg 拿到同一个物理号

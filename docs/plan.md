@@ -193,8 +193,11 @@ LLVM 的 NVPTX 只做 **IR → PTX 输出**，不做 PTX 汇编、也不产 ELF 
   **控制流第一批已落地（2026-12-10）**：`BRA`（谓词 + 偏移回填）/ `ISETP`（八种比较码全实测）/
   谓词前缀 `@P0`·`@!P0` / 标签两遍回填；带 `if` 的 kernel 已上机跑对（`spike/e2e-if/`）。
   **f32 第一批也已落地（2026-12-11）**：`FADD` / `FMUL` 的三种源形态 + `ld.param.f32`，
-  真机 e2e 通过。**仍缺**（清单见 [TODO.md](TODO.md)）：`ld.global`、整数 `mul`/`shr`、
+  真机 e2e 通过。**仍缺**（清单见 [TODO.md](TODO.md)）：`mul.wide`（`IMAD.WIDE`，23 个产物卡它）、
+  整数 `mul`/`shr`、`ld.global.u64`、
   shared / `bar.sync`、原子、`wmma` / `cp.async`。
+  **`cvta.to.global` + `ld.global.u32/f32` 已落地（2026-12-13）**：cvta 在 SASS 里没有指令
+  （ptxas 折掉）→ 当别名处理；覆盖率 1 → 6 个产物。
   **寄存器分配已改按 CFG 活跃性（2026-12-13）**：直线区间看不见回边 → 循环头读的 vreg
   会被循环体的新 vreg 抢走物理号（静默错值）。现在先求 live-in 再扩区间。
   同轮修掉**负偏移 BRA 的符号扩展**（`w2` 低 18 位）—— 从前只验过前向分支。

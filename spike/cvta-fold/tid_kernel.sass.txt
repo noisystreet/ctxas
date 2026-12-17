@@ -1,0 +1,50 @@
+# 语料：../../../hacc/build/tests/e2e_tid_kernel.ptx
+# 生成：sh probe.sh
+
+## 源 PTX 里与 cvta / 访存有关的那几行
+18:	ld.param.u64 	%rd1, [tid_kernel_param_0];
+19:	cvta.to.global.u64 	%rd2, %rd1;
+24:	st.global.u32 	[%rd2], %r3;
+
+## ptxas 汇编 + nvdisasm 反汇编（整段）
+	.target	sm_80
+
+	.elftype	@"ET_EXEC"
+
+
+//--------------------- .text.tid_kernel          --------------------------
+	.section	.text.tid_kernel,"ax",@progbits
+	.sectioninfo	@"SHI_REGISTERS=8"
+	.align	128
+        .global         tid_kernel
+        .type           tid_kernel,@function
+        .size           tid_kernel,(.L_x_1 - tid_kernel)
+        .other          tid_kernel,@"STO_CUDA_ENTRY STV_DEFAULT"
+tid_kernel:
+.text.tid_kernel:
+        /*0000*/                   IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28] ;
+        /*0010*/                   S2UR UR4, SR_CTAID.X ;
+        /*0020*/                   S2R R5, SR_TID.X ;
+        /*0030*/                   MOV R2, c[0x0][0x160] ;
+        /*0040*/                   IMAD.MOV.U32 R3, RZ, RZ, c[0x0][0x164] ;
+        /*0050*/                   BAR.SYNC.DEFER_BLOCKING 0x0 ;
+        /*0060*/                   IADD3 R5, R5, UR4, RZ ;
+        /*0070*/                   ULDC.64 UR4, c[0x0][0x118] ;
+        /*0080*/                   STG.E [R2.64], R5 ;
+        /*0090*/                   EXIT ;
+.L_x_0:
+        /*00a0*/                   BRA `(.L_x_0);
+        /*00b0*/                   NOP;
+        /*00c0*/                   NOP;
+        /*00d0*/                   NOP;
+        /*00e0*/                   NOP;
+        /*00f0*/                   NOP;
+        /*0100*/                   NOP;
+        /*0110*/                   NOP;
+        /*0120*/                   NOP;
+        /*0130*/                   NOP;
+        /*0140*/                   NOP;
+        /*0150*/                   NOP;
+        /*0160*/                   NOP;
+        /*0170*/                   NOP;
+.L_x_1:

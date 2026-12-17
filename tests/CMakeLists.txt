@@ -101,6 +101,12 @@ add_test(NAME u32_loop_e2e
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_loop.ptx" 10 45)
 set_tests_properties(u32_loop_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
+# cvta.to.global 折叠 + ld.global.u32 → LDG.E：out[0] = out[0] + 1（容器先把 out 清零 → 期望 1）。
+add_test(NAME u32_ldglob_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_ldglob.ptx" 0 1)
+set_tests_properties(u32_ldglob_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # rebuild-cubin 的三种组合回归（自己组装的 cubin 必须能被 driver 接受）。
 # 缺 nvcc / 无卡时脚本返回 77，ctest 记 SKIP。
 add_test(NAME rebuild_smoke

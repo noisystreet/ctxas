@@ -12,10 +12,10 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **29/29**，零 SKIP |
+| `make check` | **30/30**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
-| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e`；无卡时记 SKIP（rc=77） |
+| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
 
 ## M0 · PTX 校验（✅ 规则面完成 2026-12-13）
@@ -64,15 +64,23 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-13 实测）**：把 hacc `build/` 下 99 个产物喂 `ctxas lower`，只看**第一条**
-> 错误 —— **1 个能 lower**（其中 86 个是真 kernel，13 个是没有 `.entry` 的 spike 产物）。
-> 头号阻塞是 `cvta.to.global.u64` **63** 个（不是 `ld.global` —— 它还没轮到被看见）；
-> 其次 `mov.u32 %r, %ntid.y`（`special_reg_num` 只认 tid / ctaid）8 个、
-> `寄存器不够用` 6 个、`mul.wide.u32` 2 个。**这套数字目前没有脚本或测试盯着**，该补一个。
+> **覆盖率的量法（2026-12-13 复测）**：把 hacc `build/` 下 99 个产物喂 `ctxas lower`，只看**第一条**
+> 错误 —— **6 个能 lower**（加上 `cvta.to.global` + `ld.global` 后从 **1** 跳到 6；
+> 其中 86 个是真 kernel，13 个是没有 `.entry` 的 spike 产物）。
+> 当前头号阻塞：`mul.wide.s32` **14** + `mul.wide.u32` **9**（地址计算主力，共 23）、
+> `mov.u32`（`%ntid` / `%nctaid`）**12**、`mov.b32` **11**、`寄存器不够用` **6**、
+> 内联汇编块 `{` 3、`st.shared` 2、`cvt` 2。
+> **这套数字目前没有脚本或测试盯着**，该补一个（否则每轮都要手跑一遍）。
 
-- [ ] **`cvta.to.global` + `ld.global`（同一个整体）** —— 指针参数进 kernel 的第一条就是
-      `cvta.to.global.u64`（63/86 个产物卡在它），`ld.global` 现在只认 `ld.param.*`；
-      `cvta.to.global` 在 SASS 里是不是 no-op 得先 spike
+- [x] **`cvta.to.global` + `ld.global`**（2026-12-13）—— `cvta.to.global.u64` 在 SASS 里
+      **没有指令**（ptxas 实测折掉，见 `spike/cvta-fold/`）→ 当**别名**：一条 Insn 不发，
+      分配前把源区间扩到覆盖目的、分配后把目的的号改成源的（不这么做就是**静默垃圾值**）。
+      `ld.global.u32` / `.f32` → `LDG.E`（无偏移、两档）。**覆盖率 1 → 6**；
+      判据：`test_lower` 的 `check_cvta_aliased` + 真机 `u32_ldglob_e2e`
+      （`out[0] = out[0] + 1` → 1）、两条反向验证。
+      只认 `cvta.to.global.u64`；`cvta.shared` / `cvta.to.local` 等形态**明确报错**、不猜
+- [ ] **`mul.wide.s32/u32`（`IMAD.WIDE`）** —— 现在共 **23** 个产物卡在它，是新的头号阻塞
+      （地址计算 `%rd = base + i*4` 的主力）
 - [ ] 整数 `mul` / `shr` —— `arith_op` 缺这两条（hacc 产物里高频）
 - [ ] `%ntid` / `%nctaid`（`special_reg_num` 只认 `%tid` / `%ctaid`，8 个产物卡在这里）
 - [ ] `selp` / `cvt` / `div` / `rem` / `mad`·`fma`

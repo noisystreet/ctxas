@@ -6,6 +6,7 @@
 #include <map>
 #include <set>
 #include <string>
+#include <utility>
 #include <vector>
 
 namespace ctxas::codegen {
@@ -386,6 +387,8 @@ struct CfgFacts {
     std::vector<bool> branch_cond;            // 该分支带谓词 → 还会顺序往下走
     std::vector<bool> returns;                // 语句 → 是 `ret`
     std::map<std::string, int> label_stmt;    // 标签 → 语句号
+    // `cvta.to.global.u64 d, s` 里 d 就是 s（ptxas 把这条折掉了，不产指令）→ (d, s) 别名对。
+    std::vector<std::pair<std::string, std::string>> aliases;
 
     // 逐语句追加一行（`next_stmt()` 调用），保证各向量等长、下标就是语句号。
     void grow() {
@@ -471,6 +474,48 @@ void widen_ranges_for_cfg(RangeTable& ranges, const CfgFacts& cfg, int stmt_coun
     }
 }
 
+// `cvta.to.global.u64 d, s` 在 SASS 里**没有指令** —— ptxas 示例（`e2e_tid_kernel.ptx`）：
+// `ld.param.u64 %rd1 …; cvta.to.global.u64 %rd2, %rd1;` 编出来只有两条 MOV（装参数），
+// 后面的 `st.global.u32 [%rd2], …` 直接用装参数的 R2 —— cvta 被折掉了（参数本来就是
+// global 地址，见 spike 的 README）。所以 d 就是 s。
+//
+// 做法两段：分配前把 s 的区间扩到覆盖 d（这样没人会抢 s 的号），分配后把 d 的号改成 s 的。
+// 不这么做：d 会被当成独立 vreg 分配 → 它的用途读到另一个寄存器 → **静默垃圾值**。
+void widen_cvta_aliases(RangeTable& ranges,
+                        const std::vector<std::pair<std::string, std::string>>& aliases) {
+    for (const auto& [dst, src] : aliases) {
+        auto it_dst = ranges.find(dst);
+        auto it_src = ranges.find(src);
+        if (it_dst == ranges.end() || it_src == ranges.end()) {
+            continue;
+        }
+        it_src->second.start = std::min(it_src->second.start, it_dst->second.start);
+        it_src->second.end = std::max(it_src->second.end, it_dst->second.end);
+    }
+}
+
+void bind_cvta_aliases(RangeTable& ranges,
+                       const std::vector<std::pair<std::string, std::string>>& aliases) {
+    for (const auto& [dst, src] : aliases) {
+        const auto it_dst = ranges.find(dst);
+        const auto it_src = ranges.find(src);
+        if (it_dst == ranges.end() || it_src == ranges.end()) {
+            continue;
+        }
+        it_dst->second.reg = it_src->second.reg;
+    }
+}
+
+// `%rd2` → "rd#2"（与 `reg_of` 里用的 key **同一套**）。不是虚拟寄存器 → 空串。
+std::string rk_of(const std::string& tok) {
+    std::string key;
+    int index = 0;
+    if (!split_vreg(tok, key, index) || index < 1) {
+        return {};
+    }
+    return range_key(key, index);
+}
+
 class Emitter {
    public:
     Emitter(const std::map<std::string, RegInfo>& regs, const std::vector<Param>& params)
@@ -544,6 +589,10 @@ class Emitter {
                    std::string& why);
     bool emit_load(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                    std::size_t end, std::string& why);
+    bool emit_ld_global(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                        std::size_t end, std::string& why);
+    bool emit_cvta_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                          std::string& why);
     int pred_of(const std::string& tok, std::string& why) const;
     // 剥掉 `@%p1` / `@!%p2` 前缀（没有就原样返回）。抽出来是为了压 emit_stmt 的 CCN。
     bool strip_pred_prefix(const std::vector<Token>& t, std::size_t& b, std::size_t end,
@@ -747,7 +796,7 @@ bool special_reg_num(const std::string& name, std::uint8_t& out) {
 }
 
 bool is_load_or_mov(const std::string& head) {
-    return head.rfind("ld.", 0) == 0 || head == "mov.u32";
+    return head.rfind("ld.", 0) == 0 || head == "mov.u32" || head.rfind("cvta.", 0) == 0;
 }
 
 bool arith_op(const std::string& head, Insn& insn) {
@@ -904,6 +953,14 @@ int Emitter::pred_of(const std::string& tok, std::string& why) const {
 // 第二源可以是立即数（此时换成 IsetpImm 的 opcode）。
 bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                         std::size_t end, std::string& why) {
+    if (head.rfind("cvta.", 0) == 0) {
+        // 只认 `to.global`（hacc 的 172 次里 171 次是它）；别的形态明确报错，不猜。
+        if (head != "cvta.to.global.u64") {
+            why = "不支持的 cvta 形态：" + head;
+            return false;
+        }
+        return emit_cvta_global(t, begin, end, why);
+    }
     if (head == "mov.u32") {
         // `mov.u32 %r, %tid.x` 是读特殊寄存器，不是立即数搬移 —— 走 S2R。
         std::uint8_t sr = 0;
@@ -920,7 +977,59 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
         }
         return emit_mov_imm(t, begin, end, why);
     }
+    if (head.rfind("ld.global.", 0) == 0) {
+        return emit_ld_global(head, t, begin, end, why);
+    }
     return emit_ld_param(t, begin, end, why);
+}
+
+// `ld.global.u32 %r1, [%rd2]` → `LDG.E R1, [R2.64]`（f32 同形，位模式而已）。
+// 只认**无偏移**、u32/f32 两档 —— 这是 hacc 产物里的实际形态（56 + 33 次）。
+// 编码依据：`tests/golden/sass/ldg_e_u32_off0.txt`（ptxas 实测）。
+bool Emitter::emit_ld_global(const std::string& head, const std::vector<Token>& t,
+                             std::size_t begin, std::size_t end, std::string& why) {
+    if (head != "ld.global.u32" && head != "ld.global.f32") {
+        why = "不支持的 ld.global 类型：" + head;
+        return false;
+    }
+    // token 形态：name, dst, ',', '[', addr, ']'
+    if (end - begin != 6 || t[begin + 3].text != "[" || t[begin + 5].text != "]") {
+        why = "ld.global 形态不认识：" + head;
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::LdgE;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.addr_reg = reg_of(t[begin + 4].text, why);
+    if (insn.addr_reg < 0) {
+        return false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
+// `cvta.to.global.u64 %rd2, %rd1;` → **不产指令**（ptxas 也折掉：参数本来就是 global 地址）。
+// 只把 (d, s) 记成别名，由分配器让它们用同一个物理寄存器。
+bool Emitter::emit_cvta_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                               std::string& why) {
+    if (end - begin != 4) {
+        why = "cvta.to.global 形态不认识";
+        return false;
+    }
+    if (reg_of(t[begin + 1].text, why, true) < 0 || reg_of(t[begin + 3].text, why) < 0) {
+        return false;
+    }
+    const std::string dst = rk_of(t[begin + 1].text);
+    const std::string src = rk_of(t[begin + 3].text);
+    if (dst.empty() || src.empty()) {
+        why = "cvta.to.global 的操作数不是虚拟寄存器";
+        return false;
+    }
+    cfg_.aliases.emplace_back(dst, src);
+    return true;
 }
 
 bool Emitter::emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -1132,9 +1241,12 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
     }
     // 直线区间在循环上会低估（回边让「已经死掉」的 vreg 又活过来），按控制流扩一遍再分配。
     widen_ranges_for_cfg(ranges, collector.cfg(), collector.stmt_count());
+    // `cvta.to.global.u64` 不产指令：分配前把源的区间扩到覆盖目的，分配后再对齐两者的号。
+    widen_cvta_aliases(ranges, collector.cfg().aliases);
     if (!allocate_registers(ranges, result.error)) {
         return result;
     }
+    bind_cvta_aliases(ranges, collector.cfg().aliases);
 
     // 第二遍：按分配结果真正发射。
     Emitter emitter(regs, params);

@@ -28,6 +28,7 @@
 | `min_add.ptx` / `min_add_f32.ptx` / `min_mul_f32.ptx` | 算术语义（`f32_e2e.py` 用后两个） |
 | `min_multi.ptx` | 64 位与 32 位虚拟寄存器共用同一个池，不许撞车 |
 | `min_loop.ptx` | **累加循环**（`sum 0..n-1`，n=10 → 45）：循环回边上的寄存器分配 + 负偏移 BRA。`u32_e2e.py` 真机跑，`test_lower` 另有不变量断言 |
+| `min_ldglob.ptx` | **读输入再存回**（`out[0] = out[0] + 1` → 1）：`cvta.to.global.u64` 不产指令（别名）+ `ld.global.u32` → `LDG.E`。`u32_e2e.py` 真机跑 |
 
 ## 刷新正例的方法
 

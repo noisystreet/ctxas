@@ -194,6 +194,90 @@ void check_loop_bound_not_clobbered(const std::vector<std::string>& got) {
     }
 }
 
+// `cvta.to.global.u64` + `ld.global.u32`：out[0] = out[0] + 1。与 tests/cases/min_ldglob.ptx
+// 同一份。 钉两件事：cvta **不产指令**（`%rd2` 必须与 `%rd1` 共用同一个物理寄存器）、
+// `ld.global.u32` → LDG.E（真机 e2e `u32_ldglob_e2e` 出 1）。
+const char* kCvtaLd = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0,
+    .param .u32 k_param_1
+)
+{
+    .reg .b64 %rd<3>;
+    .reg .b32 %r<4>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    cvta.to.global.u64 %rd2, %rd1;
+    ld.global.u32 %r2, [%rd2];
+    add.u32 %r3, %r2, 1;
+    st.global.u32 [%rd1], %r3;
+    ret;
+}
+)PTX";
+
+// `ld.global.f32` 走同一条 LDG.E（f32 只是位模式）。
+const char* kLdGlobF32 = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .f32 %f<3>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.global.f32 %f1, [%rd1];
+    add.f32 %f2, %f1, %f1;
+    st.global.f32 [%rd1], %f2;
+    ret;
+}
+)PTX";
+
+// 取 `MOV R<n>, c[0x0][0x160]` 里的 `<n>`（装第 1 个参数的那条）；找不到返回空串。
+std::string param0_reg(const std::vector<std::string>& got) {
+    for (const std::string& line : got) {
+        const std::size_t sp = line.find(' ');
+        if (line.rfind("MOV R", 0) != 0 || sp == std::string::npos) {
+            continue;
+        }
+        if (line.find("c[0x0][0x160]") == std::string::npos) {
+            continue;
+        }
+        return trim_spaces(split_by_comma(line.substr(sp + 1))[0]);  // "R2"
+    }
+    return {};
+}
+
+// cvta 折叠的判据：地址寄存器到处都必须是装参数的那一个（不然 %rd2 被当成独立 vreg，
+// 它的用途读到另一个寄存器 → 静默垃圾值）。
+void check_cvta_aliased(const std::vector<std::string>& got) {
+    const std::string addr = param0_reg(got);
+    CHECK(!addr.empty());
+    if (addr.empty()) {
+        return;
+    }
+    bool saw_ldg = false;
+    bool saw_stg = false;
+    for (const std::string& line : got) {
+        if (line.rfind("LDG.E ", 0) == 0) {
+            saw_ldg = true;
+            CHECK(line.find("[" + addr + ".64]") != std::string::npos);
+        }
+        if (line.rfind("STG.E ", 0) == 0) {
+            saw_stg = true;
+            CHECK(line.find("[" + addr + ".64]") != std::string::npos);
+        }
+    }
+    CHECK(saw_ldg);
+    CHECK(saw_stg);
+}
+
 }  // namespace
 
 int main() {
@@ -448,6 +532,24 @@ int main() {
     {
         const std::vector<std::string> got = lower_to_text(kLoopSum);
         check_loop_bound_not_clobbered(got);
+    }
+
+    // --- cvta.to.global 不产指令：`%rd2` 必须与 `%rd1` 共用同一个物理寄存器 ---
+    {
+        const std::vector<std::string> got = lower_to_text(kCvtaLd);
+        check_cvta_aliased(got);
+    }
+
+    // --- ld.global.f32 与 ld.global.u32 同一条 LDG.E ---
+    {
+        const std::vector<std::string> got = lower_to_text(kLdGlobF32);
+        bool saw_ldg = false;
+        for (const std::string& line : got) {
+            if (line.rfind("LDG.E ", 0) == 0) {
+                saw_ldg = true;
+            }
+        }
+        CHECK(saw_ldg);
     }
 
     return ctxas::test::summary("lower");
