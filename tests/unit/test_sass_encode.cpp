@@ -110,6 +110,8 @@ const char* const kGoldenFiles[] = {
     "isetp_ne",
     "isetp_ge",
     "isetp_imm",
+    // IMAD.WIDE（`mul.wide.s32/u32`）：有符号/无符号只差 word2 的 bit 9。
+    "imad_wide",
 };
 
 int main() {

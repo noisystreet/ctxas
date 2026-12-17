@@ -1,0 +1,29 @@
+# 生成：sh probe.sh
+
+## a.ptx —— nvdisasm
+        /*0050*/                   IMAD.WIDE R2, R8, 0x4, RZ ;
+        /*0060*/                   IMAD.WIDE.U32 R4, R8.reuse, 0xc, RZ ;
+        /*0080*/                   IMAD.WIDE R6, R8.reuse, c[0x0][0x16c], RZ ;
+        /*00a0*/                   IMAD.WIDE.U32 R8, R8, c[0x0][0x16c], RZ ;
+## a.ptx —— cuobjdump 的 4 个 word
+        /*0050*/                   IMAD.WIDE R2, R8, 0x4, RZ ;                  /* 0x0000000408027825 */
+                                                                                /* 0x000fc800078e02ff */
+        /*0060*/                   IMAD.WIDE.U32 R4, R8.reuse, 0xc, RZ ;        /* 0x0000000c08047825 */
+                                                                                /* 0x040fe200078e00ff */
+        /*0070*/                   STG.E.64 [R10.64], R2 ;                      /* 0x000000020a007986 */
+        /*0080*/                   IMAD.WIDE R6, R8.reuse, c[0x0][0x16c], RZ ;  /* 0x00005b0008067a25 */
+                                                                                /* 0x040fe200078e02ff */
+        /*0090*/                   STG.E.64 [R10.64+0x8], R4 ;                  /* 0x000008040a007986 */
+        /*00a0*/                   IMAD.WIDE.U32 R8, R8, c[0x0][0x16c], RZ ;    /* 0x00005b0008087a25 */
+                                                                                /* 0x000fe200078e00ff */
+        /*00b0*/                   STG.E.64 [R10.64+0x10], R6 ;                 /* 0x000010060a007986 */
+
+## b.ptx —— nvdisasm
+        /*0070*/                   IMAD.WIDE R2, R4, R5, RZ ;
+        /*0080*/                   IMAD.WIDE.U32 R4, R5, R4, RZ ;
+## b.ptx —— cuobjdump 的 4 个 word
+        /*0070*/                   IMAD.WIDE R2, R4, R5, RZ ;                /* 0x0000000504027225 */
+                                                                             /* 0x000fc800078e02ff */
+        /*0080*/                   IMAD.WIDE.U32 R4, R5, R4, RZ ;            /* 0x0000000405047225 */
+                                                                             /* 0x000fe200078e00ff */
+        /*0090*/                   STG.E.64 [R6.64], R2 ;                    /* 0x0000000206007986 */

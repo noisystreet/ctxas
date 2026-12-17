@@ -320,12 +320,24 @@ std::string range_key(const std::string& key, int index) {
 }
 
 // 从 `used[]` 里找 `width` 个连续空闲号；找不到返回 -1。
+//
+// **64 位（width=2）必须从偶数号起**（成对寄存器要对齐）：实测把 64 位目的分到
+// 奇数起始的 R5:R6 会让驱动 `sync` 报 700（`tests/cases/min_mulwide.ptx` 暴露的）。
+// 之前只靠“碰巧偶数”（先分配的 r2 起头都是偶数）才没踩到。
 int find_free_run(const std::vector<bool>& used, int width) {
-    int run = 0;
-    for (int reg = kFirstReg; reg < kMaxReg; ++reg) {
-        run = used[reg] ? 0 : run + 1;
-        if (run == width) {
-            return reg - width + 1;
+    for (int start = kFirstReg; start + width <= kMaxReg; ++start) {
+        if (width % 2 == 0 && start % 2 != 0) {
+            continue;  // 宽寄存器要对齐：64 位 → 偶起始
+        }
+        bool free_run = true;
+        for (int i = 0; i < width; ++i) {
+            if (used[start + i]) {
+                free_run = false;
+                break;
+            }
+        }
+        if (free_run) {
+            return start;
         }
     }
     return -1;
@@ -583,6 +595,8 @@ class Emitter {
                         std::string& why);
     bool emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                     std::string& why);
+    bool emit_mul_wide(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why);
     bool emit_bra(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::uint8_t pred, bool pred_not, std::string& why);
     bool emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -867,6 +881,9 @@ bool refine_fp_op(Insn& insn, std::string& why) {
 // tokenize 把 `,` 切成独立 token，所以三个操作数在 begin+1 / +3 / +5。
 bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                          std::string& why) {
+    if (t[begin].text.rfind("mul.wide.", 0) == 0) {
+        return emit_mul_wide(t, begin, end, why);
+    }
     if (end < begin + 6) {
         why = "算术语句形态不认识";
         return false;
@@ -903,6 +920,49 @@ bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::si
     // 要等第二源解析完才知道（见 refine_fp_op）。
     if (is_fp_arith(insn.op) && !refine_fp_op(insn, why)) {
         return false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
+// `mul.wide.s32 %rd2, %r1, 4;` → `IMAD.WIDE R2, R4, 0x4, RZ`
+// —— 64 位目的（成对寄存器）+ 两个 32 位源。u32 档只差 word2 的 bit 9。
+// 第三源恒 RZ：ptxas 会把 `mul.wide` 与后面的 `add.s64` 融成 `IMAD.WIDE …, acc`，
+// 我们**不做融合**（两步各自编，语义一样）。
+bool Emitter::emit_mul_wide(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    const std::string& head = t[begin].text;
+    if (head != "mul.wide.s32" && head != "mul.wide.u32") {
+        why = "不支持的 mul.wide 形态：" + head;
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "mul.wide 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::ImadWide;
+    insn.wide_unsigned = head == "mul.wide.u32";
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.src_tail = reg_of(t[begin + 3].text, why);
+    if (insn.src_tail < 0) {
+        return false;
+    }
+    std::string ignored;
+    const int src2 = reg_of(t[begin + 5].text, ignored);
+    if (src2 >= 0) {
+        insn.src2_reg = src2;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "mul.wide 的第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.imm = imm;
+        insn.imm_is_const = false;
     }
     insns.push_back(insn);
     return true;

@@ -198,6 +198,9 @@ LLVM 的 NVPTX 只做 **IR → PTX 输出**，不做 PTX 汇编、也不产 ELF 
   shared / `bar.sync`、原子、`wmma` / `cp.async`。
   **`cvta.to.global` + `ld.global.u32/f32` 已落地（2026-12-13）**：cvta 在 SASS 里没有指令
   （ptxas 折掉）→ 当别名处理；覆盖率 1 → 6 个产物。
+  **`mul.wide.s32/u32` → `IMAD.WIDE[.U32]` 也已落地**（覆盖率 → 13）：signed/unsigned 只差
+  `w2` 的 bit 9；同轮修掉「64 位目的必须偶数对齐」（奇数起始会让驱动 sync 700）。
+  **已知 P0 缺口**：64 位 `add` 只发低半（见 TODO）。
   **寄存器分配已改按 CFG 活跃性（2026-12-13）**：直线区间看不见回边 → 循环头读的 vreg
   会被循环体的新 vreg 抢走物理号（静默错值）。现在先求 live-in 再扩区间。
   同轮修掉**负偏移 BRA 的符号扩展**（`w2` 低 18 位）—— 从前只验过前向分支。

@@ -131,6 +131,29 @@ L1:
 }
 )PTX";
 
+// `mul.wide.s32 %rd2, %r1, 5;` → `IMAD.WIDE R?, R?, 0x5, RZ`（u32 档是 `IMAD.WIDE.U32`）。
+// 与 tests/cases/min_mulwide.ptx 同一份。
+const char* kMulWide = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0,
+    .param .u32 k_param_1
+)
+{
+    .reg .b64 %rd<3>;
+    .reg .b32 %r<3>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    mul.wide.s32 %rd2, %r1, 5;
+    st.global.u32 [%rd1], %rd2;
+    ret;
+}
+)PTX";
+
 std::vector<std::string> split_by_comma(const std::string& line) {
     std::vector<std::string> out;
     std::string cur;
@@ -276,6 +299,37 @@ void check_cvta_aliased(const std::vector<std::string>& got) {
     }
     CHECK(saw_ldg);
     CHECK(saw_stg);
+}
+
+// `R6` → 6；不是 `R<n>` 返回 -1。
+int reg_number(const std::string& tok) {
+    if (tok.size() < 2 || tok[0] != 'R') {
+        return -1;
+    }
+    int value = 0;
+    for (std::size_t i = 1; i < tok.size(); ++i) {
+        if (tok[i] < '0' || tok[i] > '9') {
+            return -1;
+        }
+        value = value * 10 + (tok[i] - '0');
+    }
+    return value;
+}
+
+// 判据：`mul.wide.s32` 出 IMAD.WIDE（**不带** .U32），且**目的必须是偶数号** ——
+// 成对寄存器要对齐，奇数起始的 R5:R6 实测让驱动 sync 报 700。
+void check_mul_wide_lowering(const std::vector<std::string>& got) {
+    bool saw = false;
+    for (const std::string& line : got) {
+        if (line.rfind("IMAD.WIDE ", 0) != 0) {
+            continue;
+        }
+        saw = true;
+        const int dst = reg_number(first_operand(line));
+        CHECK(dst >= 0);
+        CHECK_EQ(dst % 2, 0);
+    }
+    CHECK(saw);
 }
 
 }  // namespace
@@ -550,6 +604,12 @@ int main() {
             }
         }
         CHECK(saw_ldg);
+    }
+
+    // --- mul.wide.s32 → IMAD.WIDE，且 64 位目的必须偶数对齐 ---
+    {
+        const std::vector<std::string> got = lower_to_text(kMulWide);
+        check_mul_wide_lowering(got);
     }
 
     return ctxas::test::summary("lower");

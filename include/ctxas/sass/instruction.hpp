@@ -83,6 +83,15 @@ enum class Op : std::uint16_t {
     // S2R：读特殊寄存器（threadIdx / blockIdx …）。dst 在 byte2，SR 编号在 word2 的 byte1。
     // 依据 spike/sass-s2r/：改 w2 byte1 能让 nvdisasm 在 SR_TID.X/.Y/.Z 之间切换。
     S2R = 0x7919,
+    // IMAD.WIDE：`mul.wide.s32/u32` 的 64 位乘法（目的成对、两个 32 位源，第三源恒 RZ）。
+    // 实测（spike/mul-wide/，语料 ptxas 直接汇编 PTX）：
+    //   IMAD.WIDE     R2, R8, 0x4, RZ     0x08027825 0x00000004 0x078e02ff
+    //   IMAD.WIDE.U32 R4, R8, 0xc, RZ     0x08047825 0x0000000c 0x078e00ff
+    //   IMAD.WIDE     R2, R4, R5, RZ      0x04027225 0x00000005 0x078e02ff
+    //   IMAD.WIDE     R6, R8, c[0x0][0x16c], RZ  0x08067a25 0x00005b00 0x078e02ff
+    // bit9/bit11 与 IADD3 同一套（常量 bank / 立即数 / 寄存器源），**有符号与无符号
+    // 只差 word2 的 bit 9**（0x078e02ff vs 0x078e00ff）—— 所以不另立 opcode。
+    ImadWide = 0x7a25,
 };
 
 // ISETP 的比较码，落在 word2 的 bit 12..14（`code << 12`）。
@@ -129,7 +138,8 @@ enum class MemWidth : std::uint8_t {
 // 第二源（第三个操作数）是寄存器的指令。解析时用它决定要不要读 ops[2] ——
 // `IMAD.MOV.U32 Rd, RZ, RZ, src` 的 src 在 ops[3]，ops[2] 只是占位 RZ。
 [[nodiscard]] inline bool has_second_reg_src(Op op) {
-    return op == Op::Iadd3 || op == Op::Lop3 || op == Op::ShfL || is_fp_arith(op);
+    return op == Op::Iadd3 || op == Op::Lop3 || op == Op::ShfL || op == Op::ImadWide ||
+           is_fp_arith(op);
 }
 
 [[nodiscard]] inline bool is_isetp(Op op) {
@@ -173,6 +183,8 @@ struct Insn {
     CmpCode cmp = CmpCode::EQ;
     /// 仅 S2R：特殊寄存器编号（0x21 = SR_TID.X，0x25 = SR_CTAID.X …）。
     std::uint8_t sr = 0;
+    /// 仅 ImadWide：`mul.wide.u32`（无符号）档。有符号/无符号只差 word2 的 bit 9。
+    bool wide_unsigned = false;
 };
 
 // 供诊断/单测用的可读形式，例如 `IADD3 R5, R5, c[0x0][0x16c], RZ`。

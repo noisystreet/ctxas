@@ -7,6 +7,23 @@
 
 ### Added
 
+- **`lower` 支持 `mul.wide.s32/u32`（`IMAD.WIDE`）+ 64 位目的偶数对齐（2026-12-13）** ——
+  `make check` **30 → 31**；**`lower` 能编过的 hacc 产物 6 → 13**。
+  ① 编码（`spike/mul-wide/`，ptxas 直接汇编 PTX 取真字节）：opcode `0x7a25` 走与 `IADD3`
+  同一套 bit9（立即数）/bit11（寄存器源）规则，**signed/unsigned 只差 `w2` 的 bit 9**
+  （`0x078e02ff` vs `0x078e00ff`）→ 不另立 opcode，signedness 走 `Insn::wide_unsigned`。
+  ② **不做融合**：ptxas 会把 `mul.wide` + 后面的 `add.s64` 并成 `IMAD.WIDE …, acc`，
+  ctxas 两条各发各的（第三源恒 `RZ`）。
+  ③ **真机才暴露的坑**：64 位目的必须**偶数对齐** —— `%rd2` 分到奇数起始的 `R5:R6` 时
+  驱动 `sync` 报 **700**；`find_free_run` 现在按宽度对齐（之前没踩到纯属运气）。
+  golden `imad_wide.txt` 六行 + `test_lower` 的 `check_mul_wide_lowering`（含偶数对齐断言）
+  + 真机 `u32_mulwide_e2e`（`out[0] = low32(n*5)`，n=7 → 35）；两条反向验证（bit9 写反 →
+  golden 红；去掉对齐 → 单测 + 真机红）。
+  ④ CCN 门限：`word2_of_reg` / `format_reg_insn` 因为多一个 case 顶到 11 → 把 IMAD 家族
+  抽成 `imad_word2` / `format_imad`，并把 EXIT/NOP 的 case 提到 `word2_for` / `to_string` 统一接。
+  ⑤ **新登记一个 P0 静默错值**（本轮查出来的）：64 位 `add` 只发一条 32 位 `IADD3`（没进位）
+  —— 13 个「能 lower」的产物的 7 个含 `add.s64`，即它们**编得出来但地址是错的**。见 TODO。
+
 - **`lower` 支持 `cvta.to.global` + `ld.global`（2026-12-13）** —— `make check` **29 → 30**；
   **`lower` 能编过的 hacc 产物 1 → 6**。
   ① `cvta.to.global.u64` 在 SASS 里**没有指令**（ptxas 实测折掉，`spike/cvta-fold/` 可重跑）——

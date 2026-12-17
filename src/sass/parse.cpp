@@ -108,6 +108,10 @@ bool op_from_mnemonic(const std::string& mnemonic, Op& out) {
         out = Op::MovConst;
         return true;
     }
+    if (mnemonic.rfind("IMAD.WIDE", 0) == 0) {
+        out = Op::ImadWide;
+        return true;
+    }
     if (mnemonic.rfind("IADD3", 0) == 0) {
         out = Op::Iadd3;
         return true;
@@ -239,6 +243,9 @@ ParseResult parse_reg_insn(const std::string& mnemonic, const std::string& opera
     const bool have_source = find_source(ops, insn);
     if (insn.op == Op::ImadMovImm && insn.imm_is_const) {
         insn.op = Op::ImadMovConst;
+    }
+    if (insn.op == Op::ImadWide && mnemonic.find(".U32") != std::string::npos) {
+        insn.wide_unsigned = true;
     }
     if (insn.op == Op::Lop3) {
         find_lut(ops, insn);

@@ -90,7 +90,8 @@ EncodeError validate(const Insn& insn) {
 // 只有三源算术类（IADD3/LOP3/SHF）有这几位；IMAD.MOV / MOV 用独立 opcode 表示形态，
 // 一律清位会把它们改坏（0x7424 & ~0x200 = 0x7224）。
 std::uint32_t apply_src_type_bits(std::uint32_t opcode, const Insn& insn) {
-    const bool typed_src = insn.op == Op::Iadd3 || insn.op == Op::Lop3 || insn.op == Op::ShfL;
+    const bool typed_src = insn.op == Op::Iadd3 || insn.op == Op::Lop3 || insn.op == Op::ShfL ||
+                           insn.op == Op::ImadWide;
     if (!typed_src) {
         return opcode;
     }
@@ -162,6 +163,15 @@ std::uint32_t word1_for(const Insn& insn) {
     return word;
 }
 
+// IMAD 家族（IMAD.MOV / IMAD.WIDE）共用 0x078e00ff 骨架。
+// **IMAD.WIDE 的有符号档多一个 bit 9**（实测 0x078e02ff vs 0x078e00ff）。
+std::uint32_t imad_word2(const Insn& insn) {
+    if (insn.op == Op::ImadWide && !insn.wide_unsigned) {
+        return kImadLop3Word2 | 0x200u;
+    }
+    return kImadLop3Word2;
+}
+
 // 寄存器型的 word2 修饰字，逐 op 实测所得：
 //   IMAD.MOV 与 LOP3 共用 0x078e00ff 的骨架（LOP3 把 LUT 填进 byte1）
 //   MOV 只要 0x00000f00；SHF 是 0x000006ff；EXIT 是 0x03800000
@@ -169,7 +179,8 @@ std::uint32_t word2_of_reg(const Insn& insn) {
     switch (insn.op) {
         case Op::ImadMovImm:
         case Op::ImadMovConst:
-            return kImadLop3Word2;
+        case Op::ImadWide:
+            return imad_word2(insn);
         case Op::MovConst:
             return 0x00000f00u;
         case Op::Iadd3:
@@ -178,12 +189,8 @@ std::uint32_t word2_of_reg(const Insn& insn) {
             return kImadLop3Word2 | (static_cast<std::uint32_t>(insn.lut) << 8);
         case Op::ShfL:
             return 0x000006ffu;
-        case Op::Exit:
-            return kExitBraWord2;
         case Op::Uldc64:
             return 0x00000a00u;
-        case Op::Nop:
-            return 0x00000000u;  // 与实测 NOP 一致（word3 也恰好等于 kControlWord）
         default:
             break;
     }
@@ -208,6 +215,10 @@ std::uint32_t word3_for(const Insn& insn) {
 }
 
 std::uint32_t word2_for(const Insn& insn) {
+    if (has_no_operands(insn.op)) {
+        // NOP 的 word2 实测是 0（word3 也恰好等于 kControlWord）；EXIT 与 BRA 同值。
+        return insn.op == Op::Nop ? 0x00000000u : kExitBraWord2;
+    }
     // BRA 的 word2 与 EXIT 实测同值。放在这一层而不是 word2_of_reg 里，
     // 是因为后者的 switch 已经贴着 ccn 阈值了。
     if (is_branch(insn.op)) {
@@ -293,11 +304,21 @@ std::string format_fp_arith(const Insn& insn) {
            src_of(insn);
 }
 
+// IMAD 家族两种写法：MOV 是 `Rd, RZ, RZ, src`，WIDE 是 `Rd, Rs, src, RZ`（目的成对）。
+std::string format_imad(const Insn& insn) {
+    if (insn.op == Op::ImadWide) {
+        return std::string("IMAD.WIDE") + (insn.wide_unsigned ? ".U32" : "") + " " +
+               reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + src_of(insn) + ", RZ";
+    }
+    return "IMAD.MOV.U32 " + reg_name(insn.dst) + ", RZ, RZ, " + src_of(insn);
+}
+
 std::string format_reg_insn(const Insn& insn) {
     switch (insn.op) {
         case Op::ImadMovImm:
         case Op::ImadMovConst:
-            return "IMAD.MOV.U32 " + reg_name(insn.dst) + ", RZ, RZ, " + src_of(insn);
+        case Op::ImadWide:
+            return format_imad(insn);
         case Op::MovConst:
             return "MOV " + reg_name(insn.dst) + ", " + src_of(insn);
         case Op::Iadd3:
@@ -309,10 +330,6 @@ std::string format_reg_insn(const Insn& insn) {
         case Op::ShfL:
             return "SHF.L.U32 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
                    src_of(insn) + ", RZ";
-        case Op::Exit:
-            return "EXIT";
-        case Op::Nop:
-            return "NOP";
         default:
             break;
     }
@@ -444,6 +461,9 @@ std::string format_s2r(const Insn& insn) {
 }
 
 std::string to_string(const Insn& insn) {
+    if (has_no_operands(insn.op)) {
+        return insn.op == Op::Nop ? "NOP" : "EXIT";
+    }
     if (insn.op == Op::S2R) {
         return format_s2r(insn);
     }

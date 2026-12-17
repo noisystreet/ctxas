@@ -12,10 +12,10 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **30/30**，零 SKIP |
+| `make check` | **31/31**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
-| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e`；无卡时记 SKIP（rc=77） |
+| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
 
 ## M0 · PTX 校验（✅ 规则面完成 2026-12-13）
@@ -65,12 +65,13 @@
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
 > **覆盖率的量法（2026-12-13 复测）**：把 hacc `build/` 下 99 个产物喂 `ctxas lower`，只看**第一条**
-> 错误 —— **6 个能 lower**（加上 `cvta.to.global` + `ld.global` 后从 **1** 跳到 6；
+> 错误 —— **13 个能 lower**（`cvta.to.global`+`ld.global` 让 1 → 6，`mul.wide` 再 6 → 13；
 > 其中 86 个是真 kernel，13 个是没有 `.entry` 的 spike 产物）。
-> 当前头号阻塞：`mul.wide.s32` **14** + `mul.wide.u32` **9**（地址计算主力，共 23）、
-> `mov.u32`（`%ntid` / `%nctaid`）**12**、`mov.b32` **11**、`寄存器不够用` **6**、
-> 内联汇编块 `{` 3、`st.shared` 2、`cvt` 2。
+> 当前头号阻塞：`mov.u64 <符号地址>`（`%SPL, __local_depot0` / `g_cnt` / `__shared_*`）**20**、
+> `mov.b32 <立即数>` **14**、`寄存器不够用` **6**、内联汇编块 `{` 3、`st.shared` 2、`cvt` 2。
 > **这套数字目前没有脚本或测试盯着**，该补一个（否则每轮都要手跑一遍）。
+>
+> ⚠️ **「能 lower」≠「算得对」**：见下面的 **64 位 add** 缺口 —— 这 13 个里 **7 个含 `add.s64`**。
 
 - [x] **`cvta.to.global` + `ld.global`**（2026-12-13）—— `cvta.to.global.u64` 在 SASS 里
       **没有指令**（ptxas 实测折掉，见 `spike/cvta-fold/`）→ 当**别名**：一条 Insn 不发，
@@ -79,8 +80,20 @@
       判据：`test_lower` 的 `check_cvta_aliased` + 真机 `u32_ldglob_e2e`
       （`out[0] = out[0] + 1` → 1）、两条反向验证。
       只认 `cvta.to.global.u64`；`cvta.shared` / `cvta.to.local` 等形态**明确报错**、不猜
-- [ ] **`mul.wide.s32/u32`（`IMAD.WIDE`）** —— 现在共 **23** 个产物卡在它，是新的头号阻塞
-      （地址计算 `%rd = base + i*4` 的主力）
+- [x] **`mul.wide.s32/u32`（`IMAD.WIDE`）**（2026-12-13）—— 覆盖率 6 → **13**。
+      真字节与字段见 `spike/mul-wide/`：opcode `0x7a25` 走与 `IADD3` 同一套 bit9/bit11 规则，
+      **signed/unsigned 只差 `w2` 的 bit 9**（`0x078e02ff` vs `0x078e00ff`）。
+      golden `imad_wide.txt` 六行 + `test_lower` 的 `check_mul_wide_lowering` +
+      真机 `u32_mulwide_e2e`（`out[0] = low32(n*5)`，n=7 → 35）。**不融合**（ptxas 会把
+      `mul.wide` + `add.s64` 并成 `IMAD.WIDE …, acc`，我们两条各发各的）。
+      **顺带修一个真机才暴露的坑**：64 位目的必须**偶数对齐** —— 分到奇数起始的
+      `R5:R6` 时驱动 `sync` 报 **700**；`find_free_run` 现在按宽度对齐（之前纯属运气）。
+- [ ] ⚠️ **P0 静默错值：64 位 `add` 只算低半** —— `emit_arith` 对 64 位源也只发**一条**
+      32 位 `IADD3`（没有进位）。当前 13 个「能 lower」的产物里 **7 个含 `add.s64`**，
+      也就是说那 7 个**编得出来但地址是错的**（`e2e_vector_add` 实测：`add.s64 %rd8, %rd3, %rd7`
+      → 只有 `IADD3 R14, R4, R16, RZ`）。要么补 64 位加（`IADD3` + `IADD3.X` 带进位，**要先
+      spike 进位编码**），要么在补齐前把 `add.s64` 改成**明确报错**（否则违反「宁可编不过」）。
+      同族问题：`sub.s64` / `shl.b64` / `and.b64` 等 64 位算术同理（未逐个确认）。
 - [ ] 整数 `mul` / `shr` —— `arith_op` 缺这两条（hacc 产物里高频）
 - [ ] `%ntid` / `%nctaid`（`special_reg_num` 只认 `%tid` / `%ctaid`，8 个产物卡在这里）
 - [ ] `selp` / `cvt` / `div` / `rem` / `mad`·`fma`
