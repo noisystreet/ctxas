@@ -33,6 +33,8 @@ add_library(ctxas_core STATIC
     src/check/arch.cpp
     src/check/mnemonic.cpp
     src/check/arch_gate.cpp
+    src/check/operand.cpp
+    src/check/addr_space.cpp
     src/sass/encode.cpp
     src/sass/parse.cpp
     src/codegen/lower.cpp

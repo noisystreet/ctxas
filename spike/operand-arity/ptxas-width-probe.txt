@@ -1,0 +1,6 @@
+w_load     ld.global.u32 %rd1, [%rd0];        => 接受
+w_store    st.global.u8 [%rd0], %rd1;         => 接受
+n_load     ld.global.u64 %r1, [%rd0];         => 拒绝：Arguments mismatch for instruction 'ld'
+n_store    st.global.u64 [%rd0], %r1;         => 拒绝：Arguments mismatch for instruction 'st'
+n_arith    add.u64 %r1, %rd0, 1;              => 拒绝：Arguments mismatch for instruction 'add'
+w_arith    add.u32 %rd1, %rd0, 1;             => 拒绝：Arguments mismatch for instruction 'add'

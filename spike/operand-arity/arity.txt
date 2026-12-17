@@ -1,0 +1,210 @@
+# 语料：99 个 .ptx
+# 不同全名：195 种
+
+全名                                                操作数个数      次数  例
+st.global.u32                                         2     358  out.ptx: st.global.u32 [%rd1], %r1
+add.s64                                               3     283  b8_demo_bad.ptx: add.s64 %rd8, %rd3, %rd7
+ld.param.u64                                          2     249  out.ptx: ld.param.u64 %rd2, [add_kernel_param_0]
+add.s32                                               3     233  out.ptx: add.s32 %r1, %r2, %r3
+cvta.to.global.u64                                    2     172  out.ptx: cvta.to.global.u64 %rd1, %rd2
+ret                                                   0     162  out.ptx: ret
+mul.wide.s32                                          3     140  b8_demo_bad.ptx: mul.wide.s32 %rd7, %r1, 4
+bra                                                   1     131  out.ptx: bra $L__BB0_2
+mov.u32                                               2     119  b8_demo_bad.ptx: mov.u32 %r1, %tid.x
+ld.param.u32                                          2     103  out.ptx: ld.param.u32 %r2, [add_kernel_param_1]
+mov.u64                                               2     102  rec_check.ptx: mov.u64 %rd12, 1
+mov.b32                                               2      88  out.ptx: mov.b32 %r4, 0
+ld.local.u32                                          2      70  e2e_atomics.ptx: ld.local.u32 %r22, [%rd14]
+bra.uni                                               1      67  out.ptx: bra.uni $L__BB0_3
+st.global.f32                                         2      64  probe.ptx: st.global.f32 [%rd10], %f7
+st.local.u32                                          2      64  e2e_atomics.ptx: st.local.u32 [%rd14], %r11
+ld.global.u32                                         2      56  b8_demo_bad.ptx: ld.global.u32 %r2, [%rd9]
+add.u64                                               3      53  e2e_atomics.ptx: add.u64 %rd14, %SPL, 0
+add.rn.f32                                            3      44  probe.ptx: add.rn.f32 %f5, %f1, %f2
+st.param.b32                                          2      44  nvvm.ptx: st.param.b32 [func_retval0+0], %r2
+setp.eq.s32                                           3      42  logic_ptr.ptx: setp.eq.s32 %p5, %r4, 0
+shl.b32                                               3      42  probe.ptx: shl.b32 %r6, %r1, %r5
+st.local.f32                                          2      42  e2e_compound.ptx: st.local.f32 [%rd18], %f2
+mov.f32                                               2      39  e2e_sgemm.ptx: mov.f32 %f10, 0f00000000
+shr.u64                                               3      36  rec_check.ptx: shr.u64 %rd9, %rd8, 1
+and.b32                                               3      35  byte_perm_funnel.ptx: and.b32 %r39, %r12, 3
+mad.lo.s32                                            4      35  range_for.ptx: mad.lo.s32 %r1, %r10, 10, %r4
+ld.global.f32                                         2      33  k.ptx: ld.global.f32 %f1, [%rd1]
+bar.sync                                              1      32  atomic_incdec.ptx: bar.sync 0
+ld.local.b32                                          2      32  e2e_gemm_f16.ptx: ld.local.b32 %r47, [%rd7+28]
+st.local.b32                                          2      32  e2e_gemm_f16.ptx: st.local.b32 [%rd7+28], %r45
+mul.wide.u32                                          3      31  rec_check.ptx: mul.wide.u32 %rd8, %r2, %r3
+setp.ne.s32                                           3      28  logic_ptr.ptx: setp.ne.s32 %p1, %r5, 0
+fma.rn.f32                                            4      27  range_for.ptx: fma.rn.f32 %f2, %f1, 0f40000000, %f1
+ld.local.f32                                          2      27  e2e_compound.ptx: ld.local.f32 %f1, [%rd18]
+ld.shared.f32                                         2      25  spike3.ptx: ld.shared.f32 %f17, [%rd56]
+ld.shared.u32                                         2      23  array_2d.ptx: ld.shared.u32 %r8, [__shared_A_$_0]
+st.shared.u32                                         2      22  m31_probe.ptx: st.shared.u32 [__shared_sdata], %r1
+call.uni                                              2       5  spike.ptx: call.uni llvm.nvvm.cp.async.commit_group, ( )
+call.uni                                              3      16  barred.ptx: call.uni (retval0), llvm.nvvm.bar.red.popc.u32, ( param0 )
+cvta.shared.u64                                       2      21  align_allowed.ptx: cvta.shared.u64 %rd5, %rd4
+setp.lt.s32                                           3      20  out.ptx: setp.lt.s32 %p1, %r1, 1
+shr.s32                                               3      19  e2e_bitwise.ptx: shr.s32 %r21, %r20, 2
+selp.b32                                              4      18  nvvm.ptx: selp.b32 %r6, 0, %r5, %p1
+mov.pred                                              2      16  logic_ptr.ptx: mov.pred %p8, 0
+setp.gt.s32                                           3      16  ternary_full.ptx: setp.gt.s32 %p2, %r1, 0
+shr.u32                                               3      16  probe.ptx: shr.u32 %r7, %r2, 1
+sub.s32                                               3      16  ctxas_negative_mnemonic.ptx: sub.s32 %r7, %r2, %r3
+atom.global.inc.u32                                   3      15  atomic_incdec.ptx: atom.global.inc.u32 %r2, [%rd3], 100000
+selp.u32                                              4      15  ptr_diff.ptx: selp.u32 %r3, 1, 0, %p1
+st.param.b64                                          2      15  rec_check.ptx: st.param.b64 [func_retval0+0], %rd12
+atom.global.dec.u32                                   3      13  atomic_incdec.ptx: atom.global.dec.u32 %r11, [%rd5], 5
+ld.global.u64                                         2      12  e2e_atomic64.ptx: ld.global.u64 %rd9, [g_cnt]
+setp.ge.s32                                           3      12  k.ptx: setp.ge.s32 %p1, %r2, %r1
+setp.lt.u32                                           3      12  byte_perm_funnel.ptx: setp.lt.u32 %p2, %r12, 4
+prmt.b32                                              4      11  byte_perm_funnel.ptx: prmt.b32 %r19, %r30, %r31, %r18
+wmma.load.a.sync.aligned.row.m16n16k16.f16            2      11  align_allowed.ptx: wmma.load.a.sync.aligned.row.m16n16k16.f16 {%r1, %r
+or.b32                                                3      10  logic_ptr.ptx: or.b32 %r9, %r8, 2
+setp.ne.b32                                           3      10  ia.ptx: setp.ne.b32 %p, %r2, 0
+st.u32                                                2      10  barred.ptx: st.u32 [%rd1], %r2
+ld.param.b32                                          2       9  barred.ptx: ld.param.b32 %r2, [retval0+0]
+setp.gt.u32                                           3       9  rmw.ptx: setp.gt.u32 %p2, %r8, %r4
+cp.async.ca.shared.global                             3       8  probe.ptx: cp.async.ca.shared.global [%rd7], [%rd8], 16
+mul.lo.s32                                            3       8  e2e_device_call.ptx: mul.lo.s32 %r2, %r1, 3
+sub.s64                                               3       8  rec_check.ptx: sub.s64 %rd11, %rd10, %rd9
+cvt.u64.u32                                           2       7  rec_check.ptx: cvt.u64.u32 %rd4, %r1
+ld.param.b64                                          2       7  shapes.ptx: ld.param.b64 %rd7, [retval0+0]
+mul.rn.f32                                            3       7  e2e_compound.ptx: mul.rn.f32 %f3, %f2, 0f41200000
+not.b32                                               2       7  probe.ptx: not.b32 %r8, %r3
+st.f32                                                2       7  ldg.ptx: st.f32 [%rd2], %f1
+st.shared.f32                                         2       7  spike.ptx: st.shared.f32 [%rd17], %f1
+cvt.rn.f32.s32                                        2       6  incrdecr_e2e.ptx: cvt.rn.f32.s32 %f1, %r1
+popc.b32                                              2       6  e2e_int_builtins.ptx: popc.b32 %r44, %r43
+shfl.sync.down.b32                                    5       6  e2e_warp_shfl.ptx: shfl.sync.down.b32 %r5, %r4, 16, 31, -1
+wmma.mma.sync.aligned.row.col.m16n16k16.f32.f32          4       6  spike2.ptx: wmma.mma.sync.aligned.row.col.m16n16k16.f32.f32 {%f9, %f10
+cvt.rn.f16.f32                                        2       5  e2e_gemm_f16.ptx: cvt.rn.f16.f32 %rs2, %f51
+max.s32                                               3       5  ternary_full.ptx: max.s32 %r5, %r4, %r3
+wmma.load.b.sync.aligned.col.m16n16k16.f16            2       5  spike2.ptx: wmma.load.b.sync.aligned.col.m16n16k16.f16 {%r19, %r20, %r
+wmma.load.c.sync.aligned.row.m16n16k16.f32            2       5  spike2.ptx: wmma.load.c.sync.aligned.row.m16n16k16.f32 {%f1, %f2, %f3,
+wmma.store.d.sync.aligned.row.m16n16k16.f32           2       5  spike2.ptx: wmma.store.d.sync.aligned.row.m16n16k16.f32 [%rd37],{%f9,
+atom.global.add.u64                                   3       4  p.ptx: atom.global.add.u64 %rd3, [%rd1], %rd2
+atom.global.cas.b32                                   4       4  nvvm.ptx: atom.global.cas.b32 %r3, [%rd1], %r7, %r6
+bar.red.popc.u32                                      2       1  ia.ptx: bar.red.popc.u32 %r1, %p
+bar.red.popc.u32                                      3       3  e2e_sync_red.ptx: bar.red.popc.u32 %r1, 0, %hacc_p
+clz.b32                                               2       4  e2e_int_builtins.ptx: clz.b32 %r41, %r13
+cvt.rzi.s32.f32                                       2       4  range_for.ptx: cvt.rzi.s32.f32 %r18, %f2
+ld.f32                                                2       4  ldg.ptx: ld.f32 %f1, [%rd1]
+ld.global.nc.f32                                      2       4  ldg_as1.ptx: ld.global.nc.f32 %f1, [%rd1]
+ld.global.u16                                         2       4  spike2.ptx: ld.global.u16 %rs1, [%rd44]
+ld.param.f32                                          2       4  e2e_make_vectors.ptx: ld.param.f32 %f1, [make_k_param_3]
+ld.u32                                                2       4  rmw.ptx: ld.u32 %r7, [%rd1]
+selp.f32                                              4       4  ternary_full.ptx: selp.f32 %f1, 0f3FC00000, 0fC0200000, %p2
+selp.s32                                              4       4  e2e_sync_red.ptx: selp.s32 %r2, -1, 0, %p1
+setp.gt.s64                                           3       4  ptr_diff.ptx: setp.gt.s64 %p1, %rd9, %rd3
+shl.b64                                               3       4  ldg_cast.ptx: shl.b64 %rd3, %rd2, 2
+st.shared.b16                                         2       4  e2e_gemm_f16.ptx: st.shared.b16 [%rd60], %rs2
+st.shared.u16                                         2       4  spike2.ptx: st.shared.u16 [%rd43], %rs1
+xor.b32                                               3       4  e2e_bitwise.ptx: xor.b32 %r17, %r15, %r16
+atom.global.add.f64                                   3       3  p.ptx: atom.global.add.f64 %fd2, [%rd1], %fd1
+atom.global.add.u32                                   3       3  e2e_atomics.ptx: atom.global.add.u32 %r2, [%rd3], 1
+atom.global.and.b64                                   3       3  p.ptx: atom.global.and.b64 %rd3, [%rd1], %rd2
+atom.global.cas.b64                                   4       3  p.ptx: atom.global.cas.b64 %rd4, [%rd1], %rd2, %rd3
+atom.global.or.b64                                    3       3  p.ptx: atom.global.or.b64 %rd3, [%rd1], %rd2
+bar.red.and.pred                                      2       1  ia.ptx: bar.red.and.pred %q, %p
+bar.red.and.pred                                      3       2  e2e_sync_red.ptx: bar.red.and.pred %hacc_q, 0, %hacc_p
+bar.red.or.pred                                       2       1  ia.ptx: bar.red.or.pred %q, %p
+bar.red.or.pred                                       3       2  e2e_sync_red.ptx: bar.red.or.pred %hacc_q, 0, %hacc_p
+cp.async.commit_group                                 0       3  probe.ptx: cp.async.commit_group
+cp.async.wait_group                                   1       3  probe.ptx: cp.async.wait_group 0
+cvt.u32.u64                                           2       3  shapes.ptx: cvt.u32.u64 %r5, %rd20
+ld.global.nc.u32                                      2       3  ldg_as1.ptx: ld.global.nc.u32 %r1, [%rd1]
+ld.global.nc.v4.f32                                   2       3  ldg_as1.ptx: ld.global.nc.v4.f32 {%f1, %f2, %f3, %f4}, [%rd1]
+mul.lo.s64                                            3       3  rec_check.ptx: mul.lo.s64 %rd7, %rd5, %rd6
+neg.s64                                               2       3  p.ptx: neg.s64 temp, %rd2
+setp.ge.u32                                           3       3  nvvm.ptx: setp.ge.u32 %p1, %r7, %r4
+shf.l.wrap.b32                                        4       3  byte_perm_funnel.ptx: shf.l.wrap.b32 %r29, %r30, %r31, %r36
+shf.r.wrap.b32                                        4       3  byte_perm_funnel.ptx: shf.r.wrap.b32 %r33, %r30, %r31, %r36
+st.global.f64                                         2       3  e2e_atomic64.ptx: st.global.f64 [%rd1], %fd1
+st.v4.f32                                             2       3  ldg.ptx: st.v4.f32 [%rd2], {%f1, %f2, %f3, %f4}
+abs.s32                                               2       2  ternary_full.ptx: abs.s32 %r2, %r1
+atom.global.and.b32                                   3       2  e2e_atomics.ptx: atom.global.and.b32 %r8, [%rd10], 255
+atom.global.exch.b64                                  3       2  p.ptx: atom.global.exch.b64 %rd3, [%rd1], %rd2
+atom.global.max.s64                                   3       2  p.ptx: atom.global.max.s64 %rd3, [%rd1], %rd2
+atom.global.max.u64                                   3       2  p.ptx: atom.global.max.u64 %rd3, [%rd1], %rd2
+atom.global.min.s64                                   3       2  smin.ptx: atom.global.min.s64 %rd3, [%rd1], %rd2
+atom.global.min.u64                                   3       2  p.ptx: atom.global.min.u64 %rd3, [%rd1], %rd2
+atom.global.or.b32                                    3       2  e2e_atomics.ptx: atom.global.or.b32 %r7, [%rd9], 2
+atom.global.xor.b64                                   3       2  p.ptx: atom.global.xor.b64 %rd3, [%rd1], %rd2
+bar.warp.sync                                         1       2  e2e_warp_shfl.ptx: bar.warp.sync -1
+brev.b32                                              2       2  e2e_int_builtins.ptx: brev.b32 %r18, %r13
+cvt.rn.f32.u32                                        2       2  spike.ptx: cvt.rn.f32.u32 %f1, %r6
+cvt.rzi.f32.f32                                       2       2  e2e_round_fma.ptx: cvt.rzi.f32.f32 %f4, %f3
+cvt.s64.s32                                           2       2  ptr_diff.ptx: cvt.s64.s32 %rd7, %r1
+cvt.u16.u32                                           2       2  e2e_sgemm_reg.ptx: cvt.u16.u32 %rs1, %r1
+ld.local.s32                                          2       2  e2e_wmma_half.ptx: ld.local.s32 %rd11, [%rd10]
+ld.local.u8                                           2       2  e2e_compound.ptx: ld.local.u8 %rs2, [%rd3]
+ld.param.v4.f32                                       2       2  e2e_vector_type.ptx: ld.param.v4.f32 {%f1, %f2, %f3, %f4}, [add4_param
+ld.s32                                                2       2  shapes.ptx: ld.s32 %rd9, [%rd1]
+ld.shared.v4.f32                                      2       2  probe.ptx: ld.shared.v4.f32 {%f1, %f2, %f3, %f4}, [%rd7]
+not.pred                                              2       2  shapes.ptx: not.pred %p5, %p4
+sqrt.rn.f32                                           2       2  undefined_device_fn.ptx: sqrt.rn.f32 %f2, %f1
+abs.f32                                               2       1  e2e_round_fma.ptx: abs.f32 %f5, %f1
+activemask.b32                                        1       1  e2e_warp_shfl.ptx: activemask.b32 %r25
+add.s16                                               3       1  e2e_sgemm_reg.ptx: add.s16 %rs4, %rs2, %rs3
+and.b64                                               3       1  shapes.ptx: and.b64 %rd16, %rd20, 1
+atom.add.u64                                          3       1  p.ptx: atom.add.u64 %rd3, [%rd1], %rd2
+atom.cas.b32                                          4       1  rmw.ptx: atom.cas.b32 %r3, [%rd1], %r7, %r6
+atom.dec.u32                                          3       1  nvvm_generic.ptx: atom.dec.u32 %r2, [%rd1], %r1
+atom.global.add.f32                                   3       1  e2e_atomics.ptx: atom.global.add.f32 %f1, [%rd8], 0f3FC00000
+atom.global.exch.b32                                  3       1  e2e_atomics.ptx: atom.global.exch.b32 %r11, [%rd15], 9
+atom.global.max.s32                                   3       1  e2e_atomics.ptx: atom.global.max.s32 %r4, [%rd5], 5
+atom.global.max.u32                                   3       1  e2e_atomics.ptx: atom.global.max.u32 %r5, [%rd6], 7
+atom.global.min.s32                                   3       1  e2e_atomics.ptx: atom.global.min.s32 %r3, [%rd4], -5
+atom.global.min.u32                                   3       1  e2e_atomics.ptx: atom.global.min.u32 %r6, [%rd7], 9
+atom.global.xor.b32                                   3       1  e2e_atomics.ptx: atom.global.xor.b32 %r16, [%rd27], 15
+atom.inc.u32                                          3       1  nvvm_generic.ptx: atom.inc.u32 %r2, [%rd1], %r1
+cp.async.cg.shared.global                             3       1  spike.ptx: cp.async.cg.shared.global [%rd2], [%rd1], 16
+cvt.f32.f16                                           2       1  e2e_half_convert.ptx: cvt.f32.f16 %f2, %rs1
+cvt.rni.f32.f32                                       2       1  e2e_round_fma.ptx: cvt.rni.f32.f32 %f9, %f1
+cvt.u32.u16                                           2       1  e2e_sgemm_reg.ptx: cvt.u32.u16 %r39, %rs4
+cvta.local.u64                                        2       1  e2e_logical_ptr.ptx: cvta.local.u64 %SP, %SPL
+cvta.to.local.u64                                     2       1  e2e_logical_ptr.ptx: cvta.to.local.u64 %rd5, %rd10
+exit                                                  0       1  e2e_assert_fail.ptx: exit
+ld.const.f32                                          2       1  e2e_const_mem.ptx: ld.const.f32 %f2, [c_scale]
+ld.global.f64                                         2       1  e2e_atomic64.ptx: ld.global.f64 %fd3, [g_sum]
+ld.global.nc.v4.u32                                   2       1  e2e_ldg.ptx: ld.global.nc.v4.u32 {%r2, %r3, %r4, %r5}, [%rd17]
+ld.local.s8                                           2       1  e2e_compound.ptx: ld.local.s8 %r39, [%rd3]
+ld.param.f64                                          2       1  p.ptx: ld.param.f64 %fd1, [add_f64_g_param_1]
+ld.param.s32                                          2       1  vprintf_args.ptx: ld.param.s32 %rd3, [k_param_1]
+ld.param.v2.u32                                       2       1  m33_probe.ptx: ld.param.v2.u32 {%r2, %r3}, [dim3_probe_param_0]
+ld.shared.v2.f32                                      2       1  e2e_sgemm_o2.ptx: ld.shared.v2.f32 {%f9, %f10}, [%rd30+-4]
+ld.v4.f32                                             2       1  ldg.ptx: ld.v4.f32 {%f1, %f2, %f3, %f4}, [%rd1]
+lld.param.u64                                         2       1  ctxas_negative_mnemonic.ptx: lld.param.u64 %rd1, [k_cp_async_param_0]
+membar.cta                                            0       1  e2e_threadfence.ptx: membar.cta
+membar.gl                                             0       1  e2e_threadfence.ptx: membar.gl
+membar.sys                                            0       1  e2e_threadfence.ptx: membar.sys
+neg.s32                                               2       1  e2e_atomics.ptx: neg.s32 temp, %r12
+or.b64                                                3       1  e2e_int_builtins.ptx: or.b64 %rd14, %rd13, %rd11
+selp.u16                                              4       1  e2e_compound.ptx: selp.u16 %rs1, 1, 0, %p6
+setp.eq.b32                                           3       1  e2e_warp_shfl.ptx: setp.eq.b32 %p1, %r21, 1
+setp.eq.b64                                           3       1  shapes.ptx: setp.eq.b64 %p2, %rd16, 1
+setp.eq.s16                                           3       1  e2e_compound.ptx: setp.eq.s16 %p8, %rs3, 0
+setp.gt.f32                                           3       1  e2e_round_fma.ptx: setp.gt.f32 %p1, %f5, 0f4B000000
+setp.lt.f32                                           3       1  e2e_round_fma.ptx: setp.lt.f32 %p2, %f5, 0f3F000000
+setp.ne.s16                                           3       1  e2e_compound.ptx: setp.ne.s16 %p7, %rs2, 0
+shfl.sync.bfly.b32                                    5       1  e2e_warp_shfl.ptx: shfl.sync.bfly.b32 %r20, %r4, 1, 31, -1
+shfl.sync.idx.b32                                     5       1  e2e_warp_shfl.ptx: shfl.sync.idx.b32 %r18, %r4, %r17, 31, -1
+shfl.sync.up.b32                                      5       1  e2e_warp_shfl.ptx: shfl.sync.up.b32 %r19, %r4, 1, 0, -1
+shl.b16                                               3       1  e2e_sgemm_reg.ptx: shl.b16 %rs2, %rs1, 4
+st.global.v4.u32                                      2       1  e2e_ldg.ptx: st.global.v4.u32 [%rd16], {%r2, %r3, %r4, %r5}
+st.local.b16                                          2       1  e2e_half_convert.ptx: st.local.b16 [%rd6], %rs1
+st.local.u8                                           2       1  e2e_compound.ptx: st.local.u8 [%rd3], %rs1
+st.param.f32                                          2       1  template_device_naming.ptx: st.param.f32 [func_retval0+0], %f2
+st.shared.u64                                         2       1  vprintf_args.ptx: st.shared.u64 [args], %rd3
+trap                                                  0       1  e2e_assert_fail.ptx: trap
+vote.sync.all.pred                                    3       1  e2e_warp_shfl.ptx: vote.sync.all.pred %p5, %p3, -1
+vote.sync.any.pred                                    3       1  e2e_warp_shfl.ptx: vote.sync.any.pred %p4, %p3, -1
+vote.sync.ballot.b32                                  3       1  e2e_warp_shfl.ptx: vote.sync.ballot.b32 %r22, %p2, -1
+xor.pred                                              3       1  shapes.ptx: xor.pred %p4, %p2, %p3
+
+## 操作数个数**不唯一**的全名（不能进固定 arity 表）
+
+- bar.red.and.pred: 2×1 / 3×2
+- bar.red.or.pred: 2×1 / 3×2
+- bar.red.popc.u32: 2×1 / 3×3
+- call.uni: 2×5 / 3×16

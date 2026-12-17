@@ -3,8 +3,9 @@
 本文件只写**本仓特有**的约定。跨仓约定（谁消费谁、提交纪律、文档分工）见工作区根
 [`../AGENTS.md`](../AGENTS.md)；计划与验收口径见 [`docs/plan.md`](docs/plan.md)。
 
-> 状态提醒：**本仓尚无正式代码，也尚未 `git init`**。下面的「命令」「目录」中标注
-> **（计划中）** 的部分在 M0 落地前不存在——不要照着重写脚本，也不要假装它们可用。
+> 状态提醒：**代码已落地**（`src/` 与 `tests/` 都在，`make check` 可跑），下面的
+> 「命令」「目录」都**可用**。进度与测试计数**只看 [`docs/TODO.md`](docs/TODO.md)** ——
+> 本文不记数字（记一份就多一个漂移源），也不要照着手抄一份过期的。
 
 ## Project Identity
 
@@ -19,10 +20,12 @@
 ```text
 ctxas/
 ├── docs/plan.md        计划、分期、门禁、风险、开放问题（唯一真相）
-├── docs/rules.md       校验规则表（计划中，M0 落地时创建）
+├── docs/rules.md       校验规则表（R1–R6）
+├── docs/TODO.md        活清单：基线 / 下一步 / 已关闭
 ├── spike/              探针脚本 + 实测输出：**刻意入库**（见验证纪律 ⑦）
-├── src/                （计划中）ptx / check / elf / sass / cli
-├── tests/              （计划中）cases（hacc 真实产物）/ unit / e2e（真机 load+launch）
+├── include/ctxas/      公开头（check / ptx / sass / codegen / cubin / support）
+├── src/                check / ptx / sass / codegen / cubin / cli
+├── tests/              unit（纯逻辑）/ cases（hacc 真实产物快照）/ golden / scripts / e2e
 └── README.md / AGENTS.md
 ```
 
@@ -79,7 +82,7 @@ S1 实测：清空 `.nv.constant0.<k>` 后 `cuModuleLoadData` 仍返回 0，直�
 > 同名不同物就是漂移源；② **不要把结论证据只放在 `agent_space/`** —— 那里不在版本控制下，
 > 建仓后 clone 不到，等于「结论不可验」（hacc 的 `build/spike_*` 指针已大面积失效，就是前车之鉴）。
 
-## Required Commands（**计划中，M0 落地时生效**）
+## Required Commands（提交前必跑 `make check`）
 
 ```bash
 make fmt          # clang-format

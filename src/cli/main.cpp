@@ -20,10 +20,12 @@
 #include <string_view>
 #include <vector>
 
+#include "ctxas/check/addr_space.hpp"
 #include "ctxas/check/arch.hpp"
 #include "ctxas/check/arch_gate.hpp"
 #include "ctxas/check/extern_func.hpp"
 #include "ctxas/check/mnemonic.hpp"
+#include "ctxas/check/operand.hpp"
 #include "ctxas/codegen/lower.hpp"
 #include "ctxas/cubin/cubin_file.hpp"
 #include "ctxas/cubin/writer.hpp"
@@ -96,16 +98,17 @@ int run_check(const CheckOptions& opts) {
     }
 
     const std::vector<ctxas::Token> tokens = ctxas::tokenize(lines);
-    std::vector<ctxas::Diagnostic> diagnostics = ctxas::check_extern_funcs(tokens);
-    for (const ctxas::Diagnostic& d : ctxas::check_arch(tokens, opts.arch)) {
-        diagnostics.push_back(d);
-    }
-    for (const ctxas::Diagnostic& d : ctxas::check_mnemonics(tokens)) {
-        diagnostics.push_back(d);
-    }
-    for (const ctxas::Diagnostic& d : ctxas::check_arch_gates(tokens)) {
-        diagnostics.push_back(d);
-    }
+    std::vector<ctxas::Diagnostic> diagnostics;
+    const auto append = [&diagnostics](std::vector<ctxas::Diagnostic> found) {
+        diagnostics.insert(diagnostics.end(), found.begin(), found.end());
+    };
+    // 规则顺序：R1 → R2 → R3 → R5 → R4 → R6（R4/R6 最后，前面几条的定位更靠前也更基础）。
+    append(ctxas::check_extern_funcs(tokens));
+    append(ctxas::check_arch(tokens, opts.arch));
+    append(ctxas::check_mnemonics(tokens));
+    append(ctxas::check_arch_gates(tokens));
+    append(ctxas::check_operands(tokens));
+    append(ctxas::check_address_spaces(tokens));
 
     for (const ctxas::Diagnostic& d : diagnostics) {
         std::fprintf(stderr, "ctxas: %s:%d: %s\n", opts.path.c_str(), d.line, d.message.c_str());

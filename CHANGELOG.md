@@ -7,6 +7,25 @@
 
 ### Added
 
+- **M0 收尾：R4 操作数个数/位宽 + R6 地址空间（2026-12-13）** —— `make check` **22 → 28**。
+  R4 的两张表来自 `spike/operand-arity/`（99 个 hacc 产物普查 `arity.txt` + ptxas 位宽 oracle
+  `ptxas-width-probe.txt`），**两条预设被实测订正**：① 计划里写的「`bar.red` 三操作数」不成立
+  （hacc 既产 3 个也产 2 个，`ia.ptx`）→ 表收「允许集合」：`atom` {3,4}、`bar` {1,2,3}、
+  `cp` {0,1,3}、`wmma` {2,4}、`call` {2,3}，其余 35 个单值；② 位宽不能一律等宽
+  （hacc 真产 `ld.local.u32 %rd11`）→ **访存只拦「窄了」、算术才要求等宽**
+  （ptxas 实测 `ld.global.u32 %rd1` 接受、`ld.global.u64 %r1` 报 `Arguments mismatch`）；
+  第一版等宽实现误杀 6 个产物。R6 做两条可证明的：`cp.async.*` 的空间链必须是
+  `.shared.global`；`ld/st` 明确写了空间、地址又是段符号（`[__shared_A_$_0]`）时两者必须一致。
+  新增 `src/check/operand.cpp` / `src/check/addr_space.cpp`、`ptx/statement` 的
+  `instruction_operands`（**顶层逗号**才分隔操作数 —— `{%r1, %r2, %r3, %r4}` 是 1 个操作数）、
+  2 个单测 + 4 条 CLI 负例（全部由真实产物改一处）。正例判据：99 个产物 R4/R6 诊断 **0** 条；
+  四条断言各做一次反向验证（注入 → 红 → 回滚 → 绿）。
+  **踩到的坑**：段声明里是 `.shared`（带点）、指令名里是 `shared`（不带点）—— 只比裸词时
+  「声明扫得到、指令名扫不到」，规则是死的而单测与普查全绿。
+  同轮清掉 3 处文档漂移：`AGENTS.md` 开头仍写「本仓尚无正式代码，也尚未 git init」、
+  `plan.md` 头部仍写「M0 只做完 R1/R2、M1 未开工」、TODO 里那条「ARCHITECTURE.md 的
+  Open Decisions 三条已过期」（实际早已划线定案）。
+
 - **M1 接线完成（2026-12-12，改的是 hacc 仓）**：`hacc/tests/CMakeLists.txt` 新增
   `hacc_add_ctxas_test()`，与 `hacc_add_ptxas_test()` 并列 —— 4 条 PTX 兜底
   （`atomic_incdec` / `atomic64` / `cp_async` / `wmma`）各配一份 ctxas 语义校验，

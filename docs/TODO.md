@@ -12,29 +12,32 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **22/22**，零 SKIP |
-| 已实现校验规则 | R1 / R2 / R3 / R5（见 [rules.md](rules.md)） |
+| `make check` | **28/28**，零 SKIP |
+| 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
 | 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
 
-## M0 · PTX 校验（当前主线）
+## M0 · PTX 校验（✅ 规则面完成 2026-12-13）
 
 - [x] R1 `.extern .func` 未定义却被调用
 - [x] R2 `.target` 与 `--arch` 不一致
 - [x] R3 未知指令名 —— 白名单来自 `spike/instruction-set/`（98 个 hacc 产物 → 40 个基础助记符）
+- [x] R4 操作数个数与位宽 —— 个数表按**基础助记符收「允许集合」**；位宽分访存 / 算术两档
 - [x] R5 架构门槛 —— 13 条，ptxas 当 oracle 实测（`spike/feature-gates/`）
-- [ ] R4 操作数个数/类型（指令签名表）
-- [ ] R6 地址空间（`cp.async` 的 dst 必须 `shared`）
-- [ ] 多条诊断时的输出顺序与退出码细则
+- [x] R6 地址空间 —— `cp.async` 的空间链 + 段符号 vs 指令空间
+- [ ] 多条诊断时的输出顺序与退出码细则（现状：顺序固定 R1→R2→R3→R5→R4→R6，
+      有诊断就 rc=1 并打 `ctxas: N 个问题`；**还差一条把它钉住的断言**）
 
-> M0 现在只剩 R4 / R6。两者都需要「指令签名表」（每个助记符的操作数个数与类型），
-> 那比 R3/R5 重：可以从 ptxas 的 `Arguments mismatch for instruction` 反推，
-> 也可以只对 hacc 高频指令做最小签名表（`bar.red` 三操作数、`shf.*` 四操作数、`atom.*` 三操作数）。
-> **别追求覆盖全部 PTX** —— 子集外报错是设计，不是缺陷。
+> R4/R6 的表来自 `spike/operand-arity/`（99 个 hacc 产物普查 + ptxas 位宽 oracle）。
+> 两条被实测订正的预设：① 「`bar.red` 三操作数」不成立 —— hacc 既产 3 个也产 2 个
+> （`ia.ptx`），固定个数会误杀；② 位宽不能一律等宽 —— hacc 真产 `ld.local.u32 %rd11`，
+> 访存只拦「窄了」，算术才要求等宽。**别追求覆盖全部 PTX** —— 子集外报错是设计。
 >
 > **为什么 M0 优先**：它是本项目**唯一**不依赖 SASS 逆向、不依赖 GPU 的方向，
 > 也是 README/plan 宣称的核心价值（G1「不装 toolkit 也能拦语义缺陷」）。
+> → **下一段主线回到 M2**：`lower` 现在卡在 `cvta.to.global`（99 个 hacc 产物里 63 个
+> 的第一个错误就是它），见下面「指令（`lower`）」那一节。
 
 ## M1 · 与 hacc 质量门接线（✅ 已完成 2026-12-12）
 
@@ -61,8 +64,17 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-- [ ] **`ld.global`** —— 现在只认 `ld.param.u64/u32/f32`，任何**读输入数组**的 kernel 都编不了
+> **覆盖率的量法（2026-12-13 实测）**：把 hacc `build/` 下 99 个产物喂 `ctxas lower`，只看**第一条**
+> 错误 —— **1 个能 lower**（其中 86 个是真 kernel，13 个是没有 `.entry` 的 spike 产物）。
+> 头号阻塞是 `cvta.to.global.u64` **63** 个（不是 `ld.global` —— 它还没轮到被看见）；
+> 其次 `mov.u32 %r, %ntid.y`（`special_reg_num` 只认 tid / ctaid）8 个、
+> `寄存器不够用` 6 个、`mul.wide.u32` 2 个。**这套数字目前没有脚本或测试盯着**，该补一个。
+
+- [ ] **`cvta.to.global` + `ld.global`（同一个整体）** —— 指针参数进 kernel 的第一条就是
+      `cvta.to.global.u64`（63/86 个产物卡在它），`ld.global` 现在只认 `ld.param.*`；
+      `cvta.to.global` 在 SASS 里是不是 no-op 得先 spike
 - [ ] 整数 `mul` / `shr` —— `arith_op` 缺这两条（hacc 产物里高频）
+- [ ] `%ntid` / `%nctaid`（`special_reg_num` 只认 `%tid` / `%ctaid`，8 个产物卡在这里）
 - [ ] `selp` / `cvt` / `div` / `rem` / `mad`·`fma`
 - [ ] `ld.shared` / `st.shared` / `bar.sync`
 - [ ] 原子（`atom.*`）
@@ -74,8 +86,8 @@
 
 - [ ] **S3（性能）从未做**：plan §5 把它列为 M2 门禁之一，但 M-a 是直接开工的。
       要么补测（朴素实现 vs `ptxas -O3` 的落后倍数），要么明确登记成「不做」。
-- [ ] `ARCHITECTURE.md` 的 Open Decisions 有三条已过期：「是否独立 git 仓」（已定独立仓）、
-      「SASS 编码来源」（已定自测差分）、「fuzz 加固」（未决，规则变多后再做）
+- [ ] **fuzz 加固**：等规则变多再做（`ARCHITECTURE.md` 的 Open Decisions 里仍未决）
+- [x] ~~`ARCHITECTURE.md` 的 Open Decisions 三条已过期~~ —— 已核：三条都已划线定案，无遗留
 
 ## 已关闭
 

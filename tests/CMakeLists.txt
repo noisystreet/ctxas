@@ -18,6 +18,8 @@ ctxas_add_unit_test(test_check_extern)
 ctxas_add_unit_test(test_check_arch)
 ctxas_add_unit_test(test_check_mnemonic)
 ctxas_add_unit_test(test_arch_gate)
+ctxas_add_unit_test(test_check_operand)
+ctxas_add_unit_test(test_check_addr_space)
 ctxas_add_unit_test(test_sass_encode)
 ctxas_add_unit_test(test_lower)
 ctxas_add_unit_test(test_cubin_file)
@@ -67,6 +69,30 @@ add_test(NAME cli_check_arch_gate
 # 用法错误必须走 2（而不是与「PTX 有问题」的 1 混在一起）。
 add_test(NAME cli_usage_error
     COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 2 "缺少子命令")
+
+# R4 负例 1：真实产物删掉一个操作数（`add.s32 %r3, %r1, %r2;` → `%r1;`）。
+add_test(NAME cli_check_operand_count
+    COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 1
+            "操作数个数应为 3 个，实际 2 个"
+            check "${CTXAS_CASES}/bad_operand_count.ptx")
+
+# R4 负例 2：真实产物把 64 位指令的一个操作数换成 32 位寄存器。
+add_test(NAME cli_check_operand_width
+    COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 1
+            "add\\.s64 需要 64 位寄存器，而 %r2 声明为 32 位"
+            check "${CTXAS_CASES}/bad_operand_width.ptx")
+
+# R6 负例 1：真实产物把 `cp.async.ca.shared.global` 的空间链写反（3 处）。
+add_test(NAME cli_check_cp_async_space
+    COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 1
+            "cp\\.async 的地址空间必须是 \\.shared\\.global"
+            check "${CTXAS_CASES}/bad_cp_async_space.ptx")
+
+# R6 负例 2：真实产物把 `ld.shared.u32 … [__shared_A_$_0]` 改成 `ld.global`。
+add_test(NAME cli_check_ld_space
+    COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 1
+            "ld\\.global\\.u32 用的是 \\.global 地址空间，而 __shared_A_.+ 声明在 \\.shared 段"
+            check "${CTXAS_CASES}/bad_ld_space.ptx")
 
 # rebuild-cubin 的三种组合回归（自己组装的 cubin 必须能被 driver 接受）。
 # 缺 nvcc / 无卡时脚本返回 77，ctest 记 SKIP。

@@ -10,9 +10,9 @@
 | R1 | `.extern .func` 只有声明、却被 `call` 调用 | 会退化成未定义外部调用 | ✅ |
 | R2 | `.target` 与 `--arch=` 不一致 / 缺少 `.target` | 目标架构不可确认 | ✅ |
 | R3 | 未知指令名（拼错） | hacc 产物指令表（基础名） | ✅ |
-| R4 | 操作数个数/类型不符（如 `bar.red` 三操作数、`shf.*.b32`） | 指令签名表 | ⬜ |
+| R4 | 操作数个数/位宽不符（如 `shf.*` 四操作数、64 位指令配 32 位寄存器） | 指令签名表 + `.reg` 声明 | ✅ |
 | R5 | 架构门槛（`shf.*` ≥ sm_32、`atom.add.f64` ≥ sm_60、`cp.async` ≥ sm_80） | 指令版本表 | ✅ |
-| R6 | 地址空间不匹配（`cp.async` 的 dst 必须 shared） | 操作数地址空间 | ⬜ |
+| R6 | 地址空间不匹配（`cp.async` 的 dst 必须 shared、段符号与指令空间一致） | 段声明 + 指令名空间链 | ✅ |
 
 ---
 
@@ -113,3 +113,81 @@ ptxas 层不成立，已订正。低 arch 上它们被展开成 CAS 循环是**�
 （`got 0, want 1`）+ `cli_check_arch_gate` 报「退出码 0，期望 1」；恢复 → 22/22 绿。
 
 **不重复报**：缺 `.target` 时本规则直接返回空（那是 R2 的职责，同一个问题不报两次）。
+
+---
+
+## R4 操作数个数与位宽
+
+**触发**（两条互相独立）：
+
+1. **个数**：语句的操作数个数不在该基础助记符的「允许集合」里。
+2. **位宽**：指令后缀写明位宽、且操作数是能用 `.reg` 声明**证明**的寄存器，但位宽对不上。
+
+**表从哪来**：[`../spike/operand-arity/`](../spike/operand-arity/) —— 99 个 hacc 真实产物的普查
+（`arity.txt`）+ ptxas 当 oracle 的位宽探针（`ptxas-width-probe.txt`）。
+**计划里原写的「`bar.red` 三操作数」被普查打掉**：hacc 既产 `bar.red.popc.u32 %r1, 0, %p;`（3 个）
+也产 `bar.red.popc.u32 %r1, %p;`（2 个，`ia.ptx`）—— 所以表收「集合」而不是固定数字：
+`atom` {3,4}、`bar` {1,2,3}、`cp` {0,1,3}、`wmma` {2,4}、`call` {2,3}，其余 35 个单值。
+
+**位宽为什么要分两档**（ptxas 13 / sm_80 实测）：hacc 的真实产物里就有
+`ld.local.u32 %rd11, [%rd7];`（宽寄存器装 32 位读）与 `ld.local.u8 %rs2, …`（`.b16` 装 u8）。
+「等宽硬卡」会**误杀 6 个产物**（第一版就是这么翻的车）。实测口径：
+
+| 形态 | ptxas |
+| --- | --- |
+| `ld.global.u32 %rd1` / `st.global.u8 [%rd0], %rd1`（**宽**） | 接受 |
+| `ld.global.u64 %r1` / `st.global.u64 [%rd0], %r1`（窄） | 拒绝 `Arguments mismatch` |
+| `add.u32 %rd1, %rd0, 1`（宽）/ `add.u64 %r1, …`（窄） | 都拒绝 |
+
+所以规则是：**访存只拦「窄了」，算术要求等宽**；`mul.wide.*` 整条跳过（目的位宽是源的两倍）。
+
+**口径：可证明才报错** —— 未声明的寄存器（`%tid.x` 这类特殊寄存器）、同名键在不同 kernel 里
+声明冲突、`.pred`、向量组 `{…}` / 地址 `[…]` 操作数，一律放行。位宽白名单不含
+`cvt`（两个后缀）/ `wmma` / `call` / `cp` / `bar` / `vote`（口径没验过，不猜）。
+
+**实现**：`src/check/operand.cpp`（个数表 `kArity`、位宽白名单 `kWidthBases`），
+操作数切分复用 `src/ptx/statement.cpp` 的 `instruction_operands`（**顶层逗号**才分隔 ——
+`{%r1, %r2, %r3, %r4}` 里有两个逗号，但整条 `ld` 只有 2 个操作数）。
+
+**正例**：hacc 全部 99 个产物 —— R4 诊断 **0** 条。
+
+**负例**（都是真实产物改一处）：
+- `tests/cases/bad_operand_count.ptx`：`add.s32 %r3, %r1, %r2;` → `%r1;`，
+  期望 `add.s32 的操作数个数应为 3 个，实际 2 个`（1 条）
+- `tests/cases/bad_operand_width.ptx`：`add.s64 %rd3, %rd1, %rd2;` → `%r2;`，
+  期望 `add.s64 需要 64 位寄存器，而 %r2 声明为 32 位`（1 条）
+
+**反向验证**（各一次，注入 → 红 → 回滚 → 绿）：
+- 把 `{"add", arity_mask({3})}` 放宽成 `{2,3}` → `cli_check_operand_count` 红；恢复 → 绿。
+- 把位宽判定写反成 `memory && got > want` → `test_check_operand` + `cli_check_operand_width` 红；恢复 → 绿。
+
+---
+
+## R6 地址空间不匹配
+
+只做**语法层能证明**的两条（口径同 KI-3 红线②）：
+
+1. `cp.async.*` 的两个状态空间必须是 `.shared.global`（目的 shared、源 global）；
+   写反 / 写漏 → 驱动能 load 但拷错方向，属「能跑但算错」那一类。
+2. 指令名里**明确写了**地址空间（`ld.shared.u32` / `st.global.f32` / `ld.global.nc.f32`），
+   而地址操作数是**段声明的符号**（`[__shared_A_$_0]`、`[g_cnt]`）时，两者的段必须一致。
+
+**不做**：寄存器里的地址来自哪个空间（要数据流分析）→ 放行；
+不带空间修饰的 generic 访问段符号是合法的（hacc 产 `st.u32 [s_dat], %r1;`）→ 不报。
+
+**实现**：`src/check/addr_space.cpp`。段关键字**带点不带点都认**：段声明里是 `.shared`、
+指令名里是 `shared` —— 第一版只认裸词，于是「声明扫得到、指令名扫不到」，规则其实是死的
+（单元用例与普查全绿才发现）。
+
+**正例**：hacc 全部 99 个产物 —— R6 诊断 **0** 条。
+
+**负例**（真实产物改一处）：
+- `tests/cases/bad_cp_async_space.ptx`：`cp.async.ca.shared.global` → `.global.shared`
+  （`e2e_cp_async.ptx` 里 3 处，期望 3 条诊断）
+- `tests/cases/bad_ld_space.ptx`：`ld.shared.u32 %r8, [__shared_A_$_0];` → `ld.global.u32`，
+  期望 `ld.global.u32 用的是 .global 地址空间，而 __shared_A_$_0 声明在 .shared 段`（1 条）
+
+**反向验证**（各一次）：
+- `chain.size() == 2 && chain[0] == "shared" && chain[1] == "global"` → 只看个数不看顺序
+  → `test_check_addr_space` + `cli_check_cp_async_space` 红；恢复 → 绿。
+- 段符号比对整体关掉 → `test_check_addr_space` + `cli_check_ld_space` 红；恢复 → 绿。
