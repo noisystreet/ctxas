@@ -1,5 +1,7 @@
 # 寄存器源的 mov（`mov.u32 %r102, %r1` / `mov.b32 %r1, %f1`）
 # 来自 ptxas 真实产物（e2e_gemm_f16.ptx 的 `mov.u32 %r102, %r1`）：
-#   IMAD.MOV.U32 R0, RZ, RZ, R20 → w0=0xff007224 w1=0x14 w2=0x078e0014 w3=0x006fe200
-# 与 imad_mov_imm 只差 opcode 的 bit 9（0x7424 → 0x7224）与 w2 低字节（源寄存器号）。
-IMAD.MOV.U32 R0, RZ, RZ, R20	247200ff1400000014008e0700e26f00
+#   IMAD.MOV.U32 R0, RZ, RZ, R20 → w0=0xff007224 w1=0x000000ff w2=0x078e0014 w3=0x006fe200
+#   （w1 = RZ；**源在 Rc = w2 的低字节**。第一版把 w1 也写成源了 —— 语义碰巧等价
+#    （0*Rs+Rs=Rs）但字节和 ptxas 不一致，被这条 golden 抓出来。）
+# 与 imad_mov_imm 只差 opcode 的 bit 9（0x7424 → 0x7224）与 w2 低字节（源寄存器）。
+IMAD.MOV.U32 R0, RZ, RZ, R20	247200ffff00000014008e0700e26f00

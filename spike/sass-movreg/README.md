@@ -17,10 +17,18 @@
 | --- | --- | --- |
 | opcode（w0 bit 0..15） | `0x7224` | `0x7424` |
 | w0 byte2（dst） | `Rd` | `Rd` |
-| w0 byte3 | `0xff`（RZ） | `0xff`（RZ） |
-| w1 | **源寄存器号**（R20 → `0x14`） | 立即数（`0x4`） |
-| w2 | `0x078e0000 \| src`（`0x078e0014`） | `0x078e00ff` |
+| w0 byte3 | `0xff`（RZ, Ra） | `0xff`（RZ, Ra） |
+| w1（Rb） | **`0xff`（RZ）** | 立即数（`0x4`） |
+| w2 低字节（Rc） | **源寄存器号**（R20 → `0x14`） | `0xff`（RZ） |
+| w2 其余 | `0x078e0200` | `0x078e00ff` |
 | w3 | 调度字（ctxas 统一 `kControlWord`） | 同 |
+
+⚠️ **`IMAD Rd, Ra, Rb, Rc` 的字段**（`mad.lo.s32` 的真实产物也验证过）：
+`Rd` = w0.byte2、`Ra` = w0.byte3、`Rb` = w1、`Rc` = **w2 的低字节**。
+`IMAD.MOV.U32 Rd, RZ, RZ, Rs` 就是 `Ra = Rb = RZ`、**`Rc = Rs`** 的那一档
+（nvdisasm 在 Ra/Rb 都是 RZ 时打印成 `IMAD.MOV.U32`）。
+**第一版把源同时写进 w1 与 w2.low8** —— 语义碰巧等价（`0*Rs + Rs`），但字节与 ptxas
+不一致（golden 抓出来了）。
 
 ## 浮点字面量
 

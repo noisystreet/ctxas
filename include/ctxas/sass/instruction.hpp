@@ -50,9 +50,10 @@ enum class Op : std::uint16_t {
     ImadMovImm = 0x7424,    // IMAD.MOV.U32 Rd, RZ, RZ, <imm>
     ImadMovConst = 0x7624,  // IMAD.MOV.U32 Rd, RZ, RZ, c[0][off]
     // 寄存器源（`mov.u32 %r102, %r1`，2026-12-19 实测 ptxas：
-    //   `IMAD.MOV.U32 R0, RZ, RZ, R20` → w0=0xff007224 w1=0x14 w2=0x078e0014
-    // —— 与 ImadMovImm 只差 opcode 的 bit 9（0x7424 → 0x7224）与 w2 的低字节
-    //    （w2 = 0x078e0000 | src）。见 spike/sass-movreg/）。
+    //   `IMAD.MOV.U32 R0, RZ, RZ, R20` → w0=0xff007224 **w1=0xff** w2=0x078e0014
+    // —— 与 ImadMovImm 只差 opcode 的 bit 9（0x7424 → 0x7224）与 w2 的低字节；
+    //    **源在 Rc = w2.low8**，w1 是 RZ（第一版把 w1 也写成源，语义等价但字节不符）。
+    //    见 spike/sass-movreg/）。
     ImadMovReg = 0x7224,    // IMAD.MOV.U32 Rd, RZ, RZ, Rs
     MovConst = 0x7a02,      // MOV Rd, c[0][off]
     Iadd3 = 0x7a10,         // IADD3 Rd, Rs, c[0][off], RZ

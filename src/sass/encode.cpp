@@ -176,6 +176,16 @@ std::uint32_t mem_word1(const Insn& insn) {
     return low | (insn.imm << kMemOffsetShift);
 }
 
+// 寄存器型指令的 w1（第二源）。抽出来压 `word1_for` 的 CCN（加 ImadMovReg 后它到 11）。
+// `IMAD.MOV.U32 Rd, RZ, RZ, Rs`（0x7224）的**源在 Rc（w2 低字节）**、w1 是 RZ ——
+// 实测 ptxas：`IMAD.MOV.U32 R0, RZ, RZ, R20` → w0=0xff007224 w1=0x000000ff w2=0x078e0014。
+std::uint32_t reg_word1(const Insn& insn) {
+    if (insn.op == Op::ImadMovReg) {
+        return static_cast<std::uint32_t>(kRz);
+    }
+    return static_cast<std::uint32_t>(insn.src2_reg);
+}
+
 std::uint32_t word1_for(const Insn& insn) {
     if (has_no_operands(insn.op) || insn.op == Op::S2R) {
         return 0;
@@ -187,8 +197,11 @@ std::uint32_t word1_for(const Insn& insn) {
     if (is_mem(insn.op)) {
         return mem_word1(insn);
     }
+    // `IMAD.MOV.U32 Rd, RZ, RZ, Rs`（0x7224）：源在 **Rc（w2 的低字节）**，w1 是 RZ。
+    // 实测 ptxas：`IMAD.MOV.U32 R0, RZ, RZ, R20` → w0=0xff007224 **w1=0x000000ff** w2=0x078e0014
+    // （先把 w1 也写成源是**错的** —— 语义碰巧等价（0*Rs+Rs=Rs）但字节和 ptxas 不一致）。
     if (insn.src2_reg >= 0) {
-        return static_cast<std::uint32_t>(insn.src2_reg);
+        return reg_word1(insn);
     }
     if (is_branch(insn.op)) {
         // 相对「下一条指令」的有符号字节偏移：目标 = 自身 + imm + 16。
