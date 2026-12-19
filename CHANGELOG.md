@@ -19,6 +19,22 @@
 
 ### Added
 
+- **shared 访存 + shared 符号地址（2026-12-19）** —— `make check` **35 → 36**；
+  **`lower` 覆盖率 22 → 22**（阻塞下移，没新增通过）。
+  `st.shared.u32` → `STS`（opcode `0x7388`）、`ld.shared.u32` → `LDS`（`0x7984`），
+  字段布局与 STG/LDG **同构**（`spike/sass-shared/`，改字节让 nvdisasm 判定）：
+  数据寄存器 STS 在 w1.low8 / LDS 在 w0.byte2、地址 w0.byte3、偏移 w1.hi24（存原值）、
+  w2 = `0x00004800`。
+  `mov.u64 %rd, __shared_*` → **立即数偏移**（`spike/shared-symbol/`：按声明顺序累加大小，
+  单个 → 0、a[512]/b[256] → 0/0x200）。⚠️ 这个排布 **PTX ISA 9.5 没规定**（实测才知）。
+  判据：`test_lower` 的 `check_shared_lowering` / `check_shared_multi_offsets` /
+  `check_global_symbol_rejected` + 真机 `u32_shared_e2e`（out[0] == 42）+
+  反向验证（STS 数据寄存器位置写错 → `test_sass_encode` 7 断言红 + 真机 e2e 红
+  「结果 2666627525，期望 42」→ 回滚绿）。
+  **非 shared 符号（`g_cnt` 等）仍明确报错**；`%SPL`（local 栈）未做。
+  顺带：`emit_stmt` 的 `st.*` 分派抽成 `emit_store`、`word1_for` 的访存分支抽成 `mem_word1`
+  （加 STS/LDS 后 CCN 到 11，上限 10）。
+
 - **`%ntid.x` / `%ntid.y`（2026-12-13）** —— `make check` **34 → 35**；
   **`lower` 覆盖率 20 → 22**（+2）。
   **不是 S2R**，是常量 bank 0x0 的读（ptxas 逐个实测：x→`c[0x0][0x0]`、

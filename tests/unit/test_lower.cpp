@@ -476,6 +476,116 @@ void check_ntid_z_rejected() {
     CHECK(got[0].find("ntid") != std::string::npos);
 }
 
+// shared 访存 + shared 符号地址（spike/sass-shared/ 与 spike/shared-symbol/）：
+//   `mov.u64 %rd, __shared_sdata` → 立即数偏移（`IMAD.MOV.U32 Rd, RZ, RZ, <off>`）
+//   `st.shared.u32 [%rd], %r` → `STS [Rn.64], Rm`
+//   `ld.shared.u32 %r, [%rd]` → `LDS Rd, [Rn.64]`
+// 判据：形态断言（STS/LDS 出现 + 偏移立即数）+ 真机 u32_shared_e2e（out[0] == 42）。
+const char* kShared = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0,
+    .param .u32 k_param_1
+)
+{
+    .reg .b64 %rd<4>;
+    .reg .b32 %r<4>;
+    .shared .align 4 .b8 __shared_sdata[64];
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, 42;
+    mov.u64 %rd2, __shared_sdata;
+    st.shared.u32 [%rd2], %r1;
+    ld.shared.u32 %r2, [%rd2];
+    st.global.u32 [%rd1], %r2;
+    ret;
+}
+)PTX";
+
+// 判据：STS / LDS 都在，且 shared 符号的偏移是立即数 0（单个变量 → 偏移 0）。
+void check_shared_lowering(const std::vector<std::string>& got) {
+    bool saw_sts = false;
+    bool saw_lds = false;
+    bool saw_offset0 = false;
+    for (const std::string& line : got) {
+        if (line.rfind("STS ", 0) == 0) {
+            saw_sts = true;
+        }
+        if (line.rfind("LDS ", 0) == 0) {
+            saw_lds = true;
+        }
+        if (line.find("IMAD.MOV.U32") != std::string::npos &&
+            line.find("0x0") != std::string::npos) {
+            saw_offset0 = true;
+        }
+    }
+    CHECK(saw_sts);
+    CHECK(saw_lds);
+    CHECK(saw_offset0);
+}
+
+// 多个 shared 变量：按声明顺序累加（spike/shared-symbol/ 实测：a[512] → 0、b[256] → 0x200）。
+// 判据：第二个变量的偏移是 0x200（不是 0）。
+void check_shared_multi_offsets() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<6>;
+    .reg .b32 %r<4>;
+    .shared .align 16 .b8 a[512];
+    .shared .align 16 .b8 b[256];
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u64 %rd2, a;
+    mov.u64 %rd3, b;
+    mov.u32 %r1, 1;
+    st.shared.u32 [%rd2], %r1;
+    st.shared.u32 [%rd3], %r1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_200 = false;
+    for (const std::string& line : got) {
+        if (line.find("0x200") != std::string::npos) {
+            saw_200 = true;
+        }
+    }
+    CHECK(saw_200);  // b 的偏移 = 0x200（512）
+}
+
+// 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
+void check_global_symbol_rejected() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<2>;
+    .global .align 4 .b8 g_cnt[4];
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u64 %rd2, g_cnt;
+    st.global.u32 [%rd1], %r1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -827,6 +937,16 @@ int main() {
 
     // --- %ntid.z：偏移随 ptxas 布局变 → 明确报错 ---
     check_ntid_z_rejected();
+
+    // --- shared 访存 + shared 符号地址（STS/LDS + 立即数偏移）---
+    {
+        const std::vector<std::string> got = lower_to_text(kShared);
+        CHECK(!got.empty());
+        CHECK(got[0].find("<ERROR>") != 0);
+        check_shared_lowering(got);
+    }
+    check_shared_multi_offsets();
+    check_global_symbol_rejected();
 
     return ctxas::test::summary("lower");
 }

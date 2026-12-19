@@ -340,13 +340,21 @@ ParseResult parse_mem_insn(const std::string& mnemonic, const std::string& opera
         return result;
     }
     Insn insn;
-    const bool is_stg = mnemonic.rfind("STG", 0) == 0;
-    insn.op = is_stg ? Op::StgE : Op::LdgE;
+    // 四类访存：STG/LDG（global）+ STS/LDS（shared）。字段布局同构（spike/sass-shared/），
+    // 只是 opcode 与 word2 不同 —— 那两处由 encode 按 op 分派。
+    const bool is_st = mnemonic.rfind("STG", 0) == 0 || mnemonic.rfind("STS", 0) == 0;
+    if (mnemonic.rfind("STS", 0) == 0) {
+        insn.op = Op::StsE;
+    } else if (mnemonic.rfind("LDS", 0) == 0) {
+        insn.op = Op::LdsE;
+    } else {
+        insn.op = is_st ? Op::StgE : Op::LdgE;
+    }
     insn.width = mnemonic.find(".U8") != std::string::npos ? MemWidth::U8 : MemWidth::U32;
 
-    // STG 的语法是 `[addr], data`，LDG 是 `data, [addr]` —— 地址总在带方括号的那侧。
-    const std::string& addr_tok = is_stg ? ops[0] : ops[1];
-    const std::string& data_tok = is_stg ? ops[1] : ops[0];
+    // STG/STS 的语法是 `[addr], data`，LDG/LDS 是 `data, [addr]` —— 地址总在带方括号的那侧。
+    const std::string& addr_tok = is_st ? ops[0] : ops[1];
+    const std::string& data_tok = is_st ? ops[1] : ops[0];
     std::uint32_t offset = 0;
     if (!parse_addr(addr_tok, insn.addr_reg, offset)) {
         return result;
@@ -456,7 +464,8 @@ bool parse_isetp_ops(const std::vector<std::string>& ops, Insn& insn) {
 
 // 助记符分类。抽成函数是为了让 parse_insn_body 的 CCN 只算一次分支。
 bool is_mem_mnemonic(const std::string& m) {
-    return m.rfind("STG", 0) == 0 || m.rfind("LDG", 0) == 0;
+    return m.rfind("STG", 0) == 0 || m.rfind("LDG", 0) == 0 || m.rfind("STS", 0) == 0 ||
+           m.rfind("LDS", 0) == 0;
 }
 
 bool is_control_mnemonic(const std::string& m) {

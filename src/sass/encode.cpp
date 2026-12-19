@@ -130,8 +130,9 @@ std::uint32_t word0_for(const Insn& insn) {
         return opcode | (static_cast<std::uint32_t>(insn.src_tail) << 24);
     }
     if (is_mem(insn.op)) {
-        // STG 的 word0 byte2 观测恒为 0；LDG 放目的寄存器。
-        const std::uint32_t mid = insn.op == Op::LdgE ? static_cast<std::uint32_t>(insn.dst) : 0u;
+        // STG/STS 的 word0 byte2 观测恒为 0；LDG/LDS 放目的寄存器。
+        const bool dst_in_w0 = insn.op == Op::LdgE || insn.op == Op::LdsE;
+        const std::uint32_t mid = dst_in_w0 ? static_cast<std::uint32_t>(insn.dst) : 0u;
         return opcode | (mid << 16) | (static_cast<std::uint32_t>(insn.addr_reg) << 24);
     }
     const std::uint32_t w0 = apply_src_type_bits(opcode, insn);
@@ -139,14 +140,20 @@ std::uint32_t word0_for(const Insn& insn) {
            (static_cast<std::uint32_t>(insn.src_tail) << 24);
 }
 
+// 访存的 word1：数据寄存器（STG/STS 在 low8；LDG/LDS 恒 kLdgWord1Low）+ 偏移。
+// 抽出来是为了压 word1_for 的 CCN（加 STS/LDS 后它到了 11，上限 10）。
+std::uint32_t mem_word1(const Insn& insn) {
+    const bool src_in_w1 = insn.op == Op::StgE || insn.op == Op::StsE;
+    const std::uint32_t low = src_in_w1 ? static_cast<std::uint32_t>(insn.dst) : kLdgWord1Low;
+    return low | (insn.imm << kMemOffsetShift);
+}
+
 std::uint32_t word1_for(const Insn& insn) {
     if (has_no_operands(insn.op) || insn.op == Op::S2R) {
         return 0;
     }
     if (is_mem(insn.op)) {
-        const std::uint32_t low =
-            insn.op == Op::StgE ? static_cast<std::uint32_t>(insn.dst) : kLdgWord1Low;
-        return low | (insn.imm << kMemOffsetShift);
+        return mem_word1(insn);
     }
     if (insn.src2_reg >= 0) {
         return static_cast<std::uint32_t>(insn.src2_reg);
@@ -214,6 +221,9 @@ std::uint32_t word2_of_reg(const Insn& insn) {
 std::uint32_t word2_of_mem(const Insn& insn) {
     if (insn.op == Op::LdgE) {
         return kLdgWord2U32;  // 观测只有 u32 一档；.U8 的 LDG 未测，不猜
+    }
+    if (insn.op == Op::StsE || insn.op == Op::LdsE) {
+        return kSharedWord2;  // 0x00004800（spike/sass-shared/ 实测）
     }
     return insn.width == MemWidth::U8 ? kStgWord2U8 : kStgWord2U32;
 }
@@ -366,6 +376,12 @@ std::string format_mem_insn(const Insn& insn) {
     const std::string suffix = insn.width == MemWidth::U8 ? ".U8" : "";
     if (insn.op == Op::StgE) {
         return "STG.E" + suffix + " " + addr_of(insn) + ", " + reg_name(insn.dst);
+    }
+    if (insn.op == Op::StsE) {
+        return "STS" + suffix + " " + addr_of(insn) + ", " + reg_name(insn.dst);
+    }
+    if (insn.op == Op::LdsE) {
+        return "LDS" + suffix + " " + reg_name(insn.dst) + ", " + addr_of(insn);
     }
     return "LDG.E" + suffix + " " + reg_name(insn.dst) + ", " + addr_of(insn);
 }

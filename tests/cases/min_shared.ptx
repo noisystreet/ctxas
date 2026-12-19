@@ -1,0 +1,32 @@
+//
+// shared 访存的真机 e2e：`out[0] = 42`（存进 shared 再读回来）。
+//
+// 覆盖三件事（spike/sass-shared/ + spike/shared-symbol/）：
+//   1. `mov.u64 %rd, __shared_sdata` → 立即数偏移（`IMAD.MOV.U32 Rd, RZ, RZ, 0x0`）
+//   2. `st.shared.u32 [%rd], %r` → `STS [Rn.64], Rm`
+//   3. `ld.shared.u32 %r, [%rd]` → `LDS Rd, [Rn.64]`
+//
+// 判据：与 u32_e2e.py 的容器 `k(unsigned long long o, unsigned n)` 对齐
+// （o = 0x160、n = 0x168），跑出来 out[0] == 42。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+	.param .u64 k_param_0,
+	.param .u32 k_param_1
+)
+{
+	.reg .b64 %rd<4>;
+	.reg .b32 %r<4>;
+	.shared .align 4 .b8 __shared_sdata[64];
+
+	ld.param.u64 %rd1, [k_param_0];
+	mov.u32 %r1, 42;
+	mov.u64 %rd2, __shared_sdata;
+	st.shared.u32 [%rd2], %r1;
+	ld.shared.u32 %r2, [%rd2];
+	st.global.u32 [%rd1], %r2;
+	ret;
+}

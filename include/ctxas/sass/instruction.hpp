@@ -55,6 +55,14 @@ enum class Op : std::uint16_t {
     ShfL = 0x7a19,          // SHF.L.U32 Rd, Rs, c[0][off], RZ
     StgE = 0x7986,          // STG.E[.U8] [Ra.64+off], Rs
     LdgE = 0x7981,          // LDG.E[.U8] Rd, [Ra.64+off]
+    // shared 访存（spike/sass-shared/，改字节让 nvdisasm 判定）：
+    //   STS [Ra.X4+off], Rs   0x00007388 0x00000007 0x00004800 0x001fe400
+    //   LDS Rd, [Ra.X4+off]   0x00057984 0x00000000 0x00004800 0x000e2800
+    // 字段布局与 STG/LDG **同构**：数据寄存器 STS 在 w1.low8（同 STG）、
+    // LDS 在 w0.byte2（同 LDG）；地址寄存器 w0.byte3；偏移 w1.hi24（存原值，不 <<6）。
+    // w2 是 0x00004800（不是 STG 的 0x0c101904）；w3 是调度字（统一填 kControlWord）。
+    StsE = 0x7388,          // STS[.U8] [Ra.64+off], Rs
+    LdsE = 0x7984,          // LDS[.U8] Rd, [Ra.64+off]
     Exit = 0x794d,          // EXIT
     Uldc64 = 0x7ab9,        // ULDC.64 URn, c[0][off]（global memory descriptor）
     Nop = 0x7918,           // NOP（填充用）
@@ -115,8 +123,12 @@ enum class MemWidth : std::uint8_t {
 };
 
 [[nodiscard]] inline bool is_mem(Op op) {
-    return op == Op::StgE || op == Op::LdgE;
+    return op == Op::StgE || op == Op::LdgE || op == Op::StsE || op == Op::LdsE;
 }
+
+// shared 访存的 word2（spike/sass-shared/ 实测）：两条都是 0x00004800。
+// 与 STG 的 0x0c101904 / LDG 的 0x0c1e1900 不同 —— 别抄错。
+inline constexpr std::uint32_t kSharedWord2 = 0x00004800;
 
 // 没有操作数的指令：编码时只用 opcode，不碰寄存器字段。
 [[nodiscard]] inline bool is_branch(Op op) {

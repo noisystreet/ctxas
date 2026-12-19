@@ -197,6 +197,56 @@ bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
     return true;
 }
 
+// 解析一个 `.shared` 声明（从 `.shared` 那个 token 起）。
+// 形态：`.shared` [`.align` N] `.b8` `NAME` `[` `SIZE` `]` —— tokenize 把 `[` `]`
+// 当结构字符切开，所以是 4 个 token。返回 false = 不是实测过的形态（跳过，不猜）。
+bool parse_shared_decl(const std::vector<Token>& tokens, std::size_t i, std::size_t end,
+                       std::string& name, std::uint32_t& align, std::uint32_t& size) {
+    std::size_t j = i + 1;
+    align = 1;
+    if (j + 1 < end && tokens[j].text == ".align") {
+        align = static_cast<std::uint32_t>(std::strtoul(tokens[j + 1].text.c_str(), nullptr, 0));
+        j += 2;
+    }
+    if (j + 1 >= end || tokens[j].text != ".b8") {
+        return false;  // 非 `.b8` 数组形态
+    }
+    name = tokens[j + 1].text;
+    if (j + 4 >= end || tokens[j + 2].text != "[" || tokens[j + 4].text != "]") {
+        return false;  // 不是 `NAME[SIZE]` 形态
+    }
+    size = static_cast<std::uint32_t>(std::strtoul(tokens[j + 3].text.c_str(), nullptr, 0));
+    return true;
+}
+
+// shared 变量声明 → 段内偏移。规则（spike/shared-symbol/ 实测，ptxas 当 oracle）：
+//   `.shared .align N .b8 NAME[SIZE];` 按**声明顺序**累加大小（按 align 对齐）。
+//   单个变量 → 偏移 0；两个 a[512]/b[256] → 0 / 0x200；三个 → 0 / 0x200 / 0x300。
+// ⚠️ PTX ISA 9.5 **没规定**这个排布（只说「offset in the state space」）——
+//   是 ptxas 实现细节。所以只对**实测过的形态**（`.b8` 数组 + `.align`）做，别的跳过。
+std::map<std::string, std::uint32_t> collect_shared_offsets(const std::vector<Token>& tokens,
+                                                            std::size_t begin, std::size_t end) {
+    std::map<std::string, std::uint32_t> out;
+    std::uint32_t offset = 0;
+    for (std::size_t i = begin; i + 3 < end; ++i) {
+        if (tokens[i].text != ".shared") {
+            continue;
+        }
+        std::string name;
+        std::uint32_t align = 1;
+        std::uint32_t size = 0;
+        if (!parse_shared_decl(tokens, i, end, name, align, size)) {
+            continue;
+        }
+        if (align > 1 && (offset % align) != 0) {
+            offset += align - (offset % align);  // 按 align 对齐（实测：三个 16 对齐样本）
+        }
+        out[name] = offset;
+        offset += size;
+    }
+    return out;
+}
+
 std::vector<Param> collect_params(const std::vector<Token>& tokens, std::size_t begin,
                                   std::size_t end) {
     std::vector<Param> params;
@@ -556,6 +606,11 @@ class Emitter {
         cfg_.grow();  // 语句 0 先占一行（`next_stmt` 之后每条各一行）
     }
 
+    // shared 符号偏移表（`collect_shared_offsets` 的产物）—— 由 `lower_entry` 注入。
+    void set_shared_offsets(std::map<std::string, std::uint32_t> offsets) {
+        shared_offsets_ = std::move(offsets);
+    }
+
     // 收集模式：不产出 Insn，只把每个虚拟寄存器的 def/use 位置记进 `ranges`。
     // 分配完成后再用 `set_ranges` 让它按分配结果发射。
     void collect_into(RangeTable* ranges) {
@@ -614,10 +669,19 @@ class Emitter {
                       std::string& why);
     bool emit_mov(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::string& why);
+    bool emit_mov_shared(const std::vector<Token>& t, std::size_t begin, std::uint32_t offset,
+                         std::string& why);
     bool emit_ntid(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                    std::string& why);
     bool emit_st_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why);
+    bool emit_st_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                        std::string& why);
+    // `st.*` 的分派（global / shared）—— 抽出来是为了压 `emit_stmt` 的 CCN。
+    bool emit_store(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                    std::size_t end, std::string& why);
+    bool emit_ld_shared(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                        std::size_t end, std::string& why);
     bool emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                     std::string& why);
     bool emit_mul_wide(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -650,6 +714,9 @@ class Emitter {
 
     const std::map<std::string, RegInfo>& regs_;
     const std::vector<Param>& params_;
+    // shared 变量名 → 段内偏移（spike/shared-symbol/：按声明顺序累加大小）。
+    // 空表 = 没有 `.shared` 声明（或还没扫）—— 此时 `mov.u64 %rd, <符号>` 明确报错。
+    std::map<std::string, std::uint32_t> shared_offsets_;
     RangeTable* ranges_ = nullptr;          // 非空时记录生命期（收集模式）
     const RangeTable* assigned_ = nullptr;  // 非空时按分配结果取值
     CfgFacts cfg_;                          // 逐语句的控制流事实
@@ -798,7 +865,40 @@ bool Emitter::emit_mov(const std::vector<Token>& t, std::size_t begin, std::size
     if (end - begin == 4 && t[begin + 3].text.rfind("%ntid.", 0) == 0) {
         return emit_ntid(t, begin, end, why);
     }
+    // `mov.u64 %rd, <shared 符号>` → 立即数偏移（spike/shared-symbol/）。
+    // 只认 shared 符号（`shared_offsets_` 里有的）；别的符号（g_cnt 等）明确报错。
+    if (end - begin == 4 && t[begin].text == "mov.u64") {
+        const auto it = shared_offsets_.find(t[begin + 3].text);
+        if (it != shared_offsets_.end()) {
+            return emit_mov_shared(t, begin, it->second, why);
+        }
+    }
     return emit_mov_imm(t, begin, end, why);
+}
+
+// `mov.u64 %rd4, __shared_sdata` → 立即数偏移（`IMAD.MOV.U32 Rd, RZ, RZ, <offset>`）。
+// 依据 spike/shared-symbol/：ptxas 把 shared 变量地址编成**段内偏移的立即数**
+// （`STS [RZ]` / `STS [0x200]`），按声明顺序累加大小。
+// 64 位目的：低半装偏移、高半装 0（shared 偏移 < 4GB，高半恒 0）。
+bool Emitter::emit_mov_shared(const std::vector<Token>& t, std::size_t begin, std::uint32_t offset,
+                              std::string& why) {
+    const int reg = reg_of(t[begin + 1].text, why, true);
+    if (reg < 0) {
+        return false;
+    }
+    Insn lo;
+    lo.op = Op::ImadMovImm;
+    lo.dst = reg;
+    lo.imm = offset;
+    lo.imm_is_const = false;
+    insns.push_back(lo);
+    Insn hi;
+    hi.op = Op::ImadMovImm;
+    hi.dst = reg + 1;
+    hi.imm = 0;
+    hi.imm_is_const = false;
+    insns.push_back(hi);
+    return true;
 }
 
 // `mov.u32 %r1, 42` → IMAD.MOV.U32 Rd, RZ, RZ, 42
@@ -899,6 +999,80 @@ bool Emitter::emit_st_global(const std::vector<Token>& t, std::size_t begin, std
     return true;
 }
 
+// `st.shared.u32 [%rd5], %r1` → `STS [Rn.64], Rm`
+// 字段布局与 STG 同构（spike/sass-shared/）：数据寄存器在 w1.low8、地址 w0.byte3、
+// 偏移 w1.hi24（存原值）。w2 是 0x00004800（不是 STG 的 0x0c101904）。
+// 只认 u32 一档（hacc 产物里的实际形态）；别的宽度明确报错，不猜。
+bool Emitter::emit_st_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                             std::string& why) {
+    if (t[begin].text != "st.shared.u32") {
+        why = "不支持的 st.shared 类型：" + t[begin].text + "（只做了 u32）";
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "st.shared 形态不认识";
+        return false;
+    }
+    const int addr_reg = reg_of(t[begin + 2].text, why);
+    if (addr_reg < 0) {
+        return false;
+    }
+    const int value_reg = reg_of(t[begin + 5].text, why);
+    if (value_reg < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::StsE;
+    insn.dst = value_reg;
+    insn.addr_reg = addr_reg;
+    insn.width = MemWidth::U32;
+    insns.push_back(insn);
+    return true;
+}
+
+// `st.*` 的分派：global（STG.E）/ shared（STS）。抽出来压 emit_stmt 的 CCN。
+bool Emitter::emit_store(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                         std::size_t end, std::string& why) {
+    if (head.rfind("st.global", 0) == 0) {
+        return emit_st_global(t, begin, end, why);
+    }
+    if (head.rfind("st.shared", 0) == 0) {
+        return emit_st_shared(t, begin, end, why);
+    }
+    why = "不支持的存储：" + head;
+    return false;
+}
+
+// `ld.shared.u32 %r4, [%rd8]` → `LDS Rd, [Rn.64]`
+// 与 LDG 同构：目的寄存器在 w0.byte2（不是 w1.low8）、偏移 w1.hi24。
+// 只认 u32 一档；别的宽度明确报错。
+bool Emitter::emit_ld_shared(const std::string& head, const std::vector<Token>& t,
+                             std::size_t begin, std::size_t end, std::string& why) {
+    if (head != "ld.shared.u32") {
+        why = "不支持的 ld.shared 类型：" + head + "（只做了 u32）";
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "ld.shared 形态不认识";
+        return false;
+    }
+    const int dst_reg = reg_of(t[begin + 1].text, why, true);
+    if (dst_reg < 0) {
+        return false;
+    }
+    const int addr_reg = reg_of(t[begin + 4].text, why);
+    if (addr_reg < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::LdsE;
+    insn.dst = dst_reg;
+    insn.addr_reg = addr_reg;
+    insn.width = MemWidth::U32;
+    insns.push_back(insn);
+    return true;
+}
+
 // PTX 算术助记符 → (SASS op, LUT)。`sub` 不换 opcode，靠 negate 位。
 // 算术助记符判定。抽出来是为了让 `emit_stmt` 的分派链不至于把 CCN 顶穿。
 bool is_arith(const std::string& head) {
@@ -913,8 +1087,9 @@ bool is_arith(const std::string& head) {
 
 bool is_load_or_mov(const std::string& head) {
     // `mov.b32` 与 `mov.u32` 语义等价（ptxas 两者产出同一串 SASS，见 emit_load 的注释）。
+    // `mov.u64` 只认 shared 符号（`emit_mov_shared`）；别的形态会落到 emit_mov_imm 报错。
     return head.rfind("ld.", 0) == 0 || head == "mov.u32" || head == "mov.b32" ||
-           head.rfind("cvta.", 0) == 0;
+           head == "mov.u64" || head.rfind("cvta.", 0) == 0;
 }
 
 bool arith_op(const std::string& head, Insn& insn) {
@@ -1190,11 +1365,14 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
         }
         return emit_cvta_global(t, begin, end, why);
     }
-    if (head == "mov.u32" || head == "mov.b32") {
+    if (head == "mov.u32" || head == "mov.b32" || head == "mov.u64") {
         return emit_mov(t, begin, end, why);
     }
     if (head.rfind("ld.global.", 0) == 0) {
         return emit_ld_global(head, t, begin, end, why);
+    }
+    if (head.rfind("ld.shared.", 0) == 0) {
+        return emit_ld_shared(head, t, begin, end, why);
     }
     return emit_ld_param(t, begin, end, why);
 }
@@ -1332,8 +1510,8 @@ bool Emitter::emit_stmt(const std::vector<Token>& t, std::size_t begin, std::siz
     if (is_load_or_mov(head)) {
         return emit_load(head, t, b, end, why);
     }
-    if (head.rfind("st.global", 0) == 0) {
-        return emit_st_global(t, b, end, why);
+    if (head.rfind("st.", 0) == 0) {
+        return emit_store(head, t, b, end, why);
     }
     if (is_arith(head)) {
         return emit_arith(t, b, end, why);
@@ -1455,6 +1633,7 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
     // 第一遍：只收集每个虚拟寄存器的生命期区间（不产出指令）。
     RangeTable ranges;
     Emitter collector(regs, params);
+    collector.set_shared_offsets(collect_shared_offsets(tokens, loc.body, loc.body_end));
     collector.collect_into(&ranges);
     if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, collector, result.error)) {
         return result;
@@ -1470,6 +1649,7 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
 
     // 第二遍：按分配结果真正发射。
     Emitter emitter(regs, params);
+    emitter.set_shared_offsets(collect_shared_offsets(tokens, loc.body, loc.body_end));
     emitter.use_ranges(&ranges);
     emit_prologue(emitter.insns, needs_global_desc(tokens, loc));
     if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, emitter, result.error)) {

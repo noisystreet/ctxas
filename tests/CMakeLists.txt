@@ -145,6 +145,13 @@ add_test(NAME u32_ntid_e2e
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_ntid.ptx" 0 11 0 8 3)
 set_tests_properties(u32_ntid_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
+# shared 访存 + shared 符号地址：out[0] = 42（存进 shared 再读回来）。
+# 覆盖 mov.u64 <shared符号>（立即数偏移）+ STS + LDS 三条。
+add_test(NAME u32_shared_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_shared.ptx" 0 42)
+set_tests_properties(u32_shared_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # rebuild-cubin 的三种组合回归（自己组装的 cubin 必须能被 driver 接受）。
 # 缺 nvcc / 无卡时脚本返回 77，ctest 记 SKIP。
 add_test(NAME rebuild_smoke
