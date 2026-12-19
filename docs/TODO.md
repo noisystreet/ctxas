@@ -171,10 +171,14 @@
 >
 > ⚠️ **`mad.lo.s32` 没做**（2026-12-19 调研后放弃）：hacc 产物是 `mad.lo.s32 d, a, imm, c`
 > （第二源是立即数、第三源是寄存器）。ptxas 的编法**取决于乘数**：
-> 2 的幂（16/64/4/2）→ **`LEA`**（左移加，新指令）；非 2 的幂（3/10）→ **`IMAD`**
-> （opcode 0x7624，a=w0.byte3、b=w2.byte0、c=w1；立即数会先 materialize 到寄存器）。
-> 需要 `LEA` + `IMAD` 两种指令，且 IMAD 的「立即数先 materialize」是另一套机制 ——
-> 工作量比预想大，本轮未做（IMAD 的实现试过后回滚了）。
+> 2 的幂（16/64/4/2）→ **`LEA`**（左移加，新指令）；非 2 的幂（3/10）→ **`IMAD`**。
+> 需要 `LEA` + `IMAD` 两种指令，且「立即数先 materialize」是另一套机制 ——
+> 工作量比预想大，本轮未做。
+> **2026-12-19 复核实测（`IMAD Rd, Ra, Rb, Rc` 的字段，ptxas `IMAD R5, R0, R5, R4`）**：
+> `Rd` = w0.byte2、`Ra` = w0.byte3、`Rb` = **w1**、`Rc` = **w2 的低字节**；
+> opcode 随 Rb 的类型变：reg `0x7224` / imm `0x7424` / const `0x7624`
+> （与 `IMAD.MOV.U32` 是同一族 —— 后者就是 Ra=Rb=RZ、Rc=Rs 那一档）。
+> ⚠️ 旧注里的「b=w2.byte0、c=w1」是**错的**（受 nvdisasm 64 位 hex 拆分错误影响）。
 >
 > ⚠️ **`mov.u64` 不是独立收益**（2026-12-19 实测）：把 18 个产物的第一条 `mov.u64` 临时
 > 换成 `mov.u32` 后，**没有一个能过** —— 每个都立刻卡在下一个阻塞（`g_cnt` / `__shared_*` /
@@ -227,9 +231,10 @@
       `check_mem_offset`（`[%rd1+4]` → `STG.E …+0x4`）+ 反向验证（退回按声明数分配 →
       `test_lower` 2 断言红 → 回滚绿）。
       ⚠️ **`mad.lo.s32` 调研后放弃**：hacc 是 `mad.lo.s32 d, a, imm, c`（第二源立即数、
-      第三源寄存器）。ptxas 按乘数分两路：2 的幂 → `LEA`（新指令）、非 2 的幂 → `IMAD`
-      （opcode 0x7624，a=w0.byte3、b=w2.byte0、c=w1；立即数先 materialize 到寄存器）。
+      第三源寄存器）。ptxas 按乘数分两路：2 的幂 → `LEA`（新指令）、非 2 的幂 → `IMAD`。
       需要 `LEA` + `IMAD` 两种，工作量比预想大 —— IMAD 的实现试过后**回滚了**。
+      ℹ️ IMAD 的字段已复核实测（见下面「指令」那节的注）：Rd=w0.byte2 / Ra=w0.byte3 /
+      Rb=w1 / Rc=w2.low8；**旧注里的「b=w2.byte0、c=w1」是错的**。
 - [x] **`bar.sync`**（2026-12-19）—— **覆盖率 22 → 25**（+3）。
       `bar.sync N` → `BAR.SYNC.DEFER_BLOCKING N`（`spike/sass-bar/` 实测）：
       opcode `0x7b1d`、**barrier 编号在 w1 bit 22**（`n << 22`）、w2 = `0x00010000`。
