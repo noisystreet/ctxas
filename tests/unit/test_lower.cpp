@@ -676,6 +676,49 @@ void check_mem_offset() {
     CHECK(saw_ldg_off);
 }
 
+// `.u32` shared 标量声明 + **符号名做地址**（2026-12-19）：
+//   `.shared .align 4 .u32 s0;` → 偏移 0；`st.shared.u32 [s0], %r` → `STS [RZ.64], Rm`
+// 判据：能 lower；STS 出现且地址是 RZ（不是报「不是合法的虚拟寄存器」）。
+void check_shared_scalar_sym() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<4>;
+    .shared .align 4 .u32 s0;
+    .shared .align 4 .u32 s1;
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, 7;
+    st.shared.u32 [s0], %r1;
+    add.u32 %r2, %r1, 1;
+    st.shared.u32 [s1], %r2;
+    ld.shared.u32 %r3, [s0];
+    st.global.u32 [%rd1], %r3;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_sts0 = false;
+    bool saw_sts4 = false;
+    for (const std::string& line : got) {
+        if (line.rfind("STS ", 0) == 0 && line.find("[RZ.64]") != std::string::npos) {
+            saw_sts0 = true;
+        }
+        if (line.rfind("STS ", 0) == 0 && line.find("+0x4") != std::string::npos) {
+            saw_sts4 = true;  // s1 的偏移 = 4（声明顺序累加）
+        }
+    }
+    CHECK(saw_sts0);
+    CHECK(saw_sts4);
+}
+
 // 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
 void check_global_symbol_rejected() {
     const std::string ptx = R"PTX(
@@ -1063,6 +1106,7 @@ int main() {
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();
+    check_shared_scalar_sym();
 
     return ctxas::test::summary("lower");
 }

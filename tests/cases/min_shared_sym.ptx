@@ -1,0 +1,38 @@
+//
+// `.u32` shared 标量声明 + 符号名做地址：`out[0] = 42`。
+//
+// 覆盖（2026-12-19）：
+//   1. `.shared .align 4 .u32 s0;` —— 标量声明（不是 `.b8` 数组）
+//   2. `st.shared.u32 [s0], %r1` —— **符号名直接做地址**（不经 mov.u64）
+//      → `STS [RZ.64], Rm`（addr_reg = RZ、偏移进 imm）
+//   3. `ld.shared.u32 %r2, [s0]` → `LDS Rd, [RZ.64]`
+//
+// 判据：与 u32_e2e.py 的容器 `k(unsigned long long o, unsigned n)` 对齐
+// （o = 0x160、n = 0x168），跑出来 out[0] == 42。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+	.param .u64 k_param_0,
+	.param .u32 k_param_1
+)
+{
+	.reg .b64 %rd<2>;
+	.reg .b32 %r<4>;
+	.shared .align 4 .u32 s0;
+	.shared .align 4 .u32 s1;
+
+	ld.param.u64 %rd1, [k_param_0];
+	mov.u32 %r1, 42;
+	st.shared.u32 [s0], %r1;
+	mov.u32 %r3, 7;
+	st.shared.u32 [s1], %r3;
+	// out[0] = s0 + s1 —— 让 s1 的偏移（4）也影响结果（标量大小写错会被抓到）
+	ld.shared.u32 %r2, [s0];
+	ld.shared.u32 %r4, [s1];
+	add.u32 %r5, %r2, %r4;
+	st.global.u32 [%rd1], %r5;
+	ret;
+}

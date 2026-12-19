@@ -258,8 +258,10 @@ bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
 }
 
 // 解析一个 `.shared` 声明（从 `.shared` 那个 token 起）。
-// 形态：`.shared` [`.align` N] `.b8` `NAME` `[` `SIZE` `]` —— tokenize 把 `[` `]`
-// 当结构字符切开，所以是 4 个 token。返回 false = 不是实测过的形态（跳过，不猜）。
+// 两种形态（都是实测过的）：
+//   `.shared` [`.align` N] `.b8` `NAME` `[` `SIZE` `]`  —— 数组（tokenize 把 `[` `]` 切开）
+//   `.shared` [`.align` N] `.u32` `NAME`                —— 标量（大小 4）
+// 返回 false = 不是这两种形态（跳过，不猜）。
 bool parse_shared_decl(const std::vector<Token>& tokens, std::size_t i, std::size_t end,
                        std::string& name, std::uint32_t& align, std::uint32_t& size) {
     std::size_t j = i + 1;
@@ -268,8 +270,17 @@ bool parse_shared_decl(const std::vector<Token>& tokens, std::size_t i, std::siz
         align = static_cast<std::uint32_t>(std::strtoul(tokens[j + 1].text.c_str(), nullptr, 0));
         j += 2;
     }
-    if (j + 1 >= end || tokens[j].text != ".b8") {
-        return false;  // 非 `.b8` 数组形态
+    if (j + 1 >= end) {
+        return false;
+    }
+    if (tokens[j].text == ".u32") {
+        // 标量：`NAME` 后没有 `[SIZE]` —— 大小 4（spike/shared-symbol/ 实测 s0/s1/s2 → 0/4/8）
+        name = tokens[j + 1].text;
+        size = 4;
+        return true;
+    }
+    if (tokens[j].text != ".b8") {
+        return false;  // 非 `.b8` / `.u32` 形态
     }
     name = tokens[j + 1].text;
     if (j + 4 >= end || tokens[j + 2].text != "[" || tokens[j + 4].text != "]") {
@@ -1095,6 +1106,8 @@ bool Emitter::emit_st_global(const std::vector<Token>& t, std::size_t begin, std
 // `st.shared.u32 [%rd5], %r1` → `STS [Rn.64], Rm`
 // 字段布局与 STG 同构（spike/sass-shared/）：数据寄存器在 w1.low8、地址 w0.byte3、
 // 偏移 w1.hi24（存原值）。w2 是 0x00004800（不是 STG 的 0x0c101904）。
+// 地址可以是寄存器（`[%rd5]`）或 **shared 符号名**（`[__shared_A_$_0]`）——
+// 后者直接给偏移（`addr_reg = RZ`，`imm = 偏移`）：ptxas 编成 `STS [0x8], R0`。
 // 只认 u32 一档（hacc 产物里的实际形态）；别的宽度明确报错，不猜。
 bool Emitter::emit_st_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                              std::string& why) {
@@ -1112,9 +1125,16 @@ bool Emitter::emit_st_shared(const std::vector<Token>& t, std::size_t begin, std
         why = "st.shared 的地址形态不认识：" + t[begin + 2].text;
         return false;
     }
-    const int addr_reg = reg_of(addr_tok, why);
-    if (addr_reg < 0) {
-        return false;
+    // 地址是 shared 符号名 → 直接给偏移（addr_reg = RZ）。
+    int addr_reg = sass::kRz;
+    const auto sym = shared_offsets_.find(addr_tok);
+    if (sym != shared_offsets_.end()) {
+        offset += sym->second;
+    } else {
+        addr_reg = reg_of(addr_tok, why);
+        if (addr_reg < 0) {
+            return false;
+        }
     }
     const int value_reg = reg_of(t[begin + 5].text, why);
     if (value_reg < 0) {
@@ -1170,9 +1190,16 @@ bool Emitter::emit_ld_shared(const std::string& head, const std::vector<Token>& 
         why = "ld.shared 的地址形态不认识：" + t[begin + 4].text;
         return false;
     }
-    const int addr_reg = reg_of(addr_tok, why);
-    if (addr_reg < 0) {
-        return false;
+    // 地址是 shared 符号名 → 直接给偏移（addr_reg = RZ）。
+    int addr_reg = sass::kRz;
+    const auto sym = shared_offsets_.find(addr_tok);
+    if (sym != shared_offsets_.end()) {
+        offset += sym->second;
+    } else {
+        addr_reg = reg_of(addr_tok, why);
+        if (addr_reg < 0) {
+            return false;
+        }
     }
     Insn insn;
     insn.op = Op::LdsE;

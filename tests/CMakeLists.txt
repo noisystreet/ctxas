@@ -127,7 +127,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 25)
+            $<TARGET_FILE:ctxas> --baseline 28)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
@@ -151,6 +151,14 @@ add_test(NAME u32_shared_e2e
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_shared.ptx" 0 42)
 set_tests_properties(u32_shared_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# `.u32` shared 标量 + 符号名做地址：out[0] = s0 + s1 = 42 + 7 = 49。
+# 覆盖 `.shared .u32 s0/s1;` + `st.shared.u32 [s0], %r`（STS [RZ.64]）+ LDS。
+# 用 s0+s1 是为了让 s1 的偏移（4）也影响结果 —— 标量大小写错会被真机抓到。
+add_test(NAME u32_shared_sym_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_shared_sym.ptx" 0 49)
+set_tests_properties(u32_shared_sym_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # bar.sync：shared 存 + BAR.SYNC.DEFER_BLOCKING + 读回 → out[0] = 42。
 add_test(NAME u32_bar_e2e
