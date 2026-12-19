@@ -600,6 +600,82 @@ void check_bar_sync_lowering() {
     CHECK(saw1);
 }
 
+// 谓词按**实际使用**分配（2026-12-19）：
+// LLVM 后端会批量声明 `%p<9>` / `%p<25>`，实际只用几个 —— 按声明数分配会撞
+// 「谓词声明超过 6 个」的上限。按实际使用压缩就能过。
+// 判据：声明 %p<9>（超限）但只用 2 个 → 能 lower，且谓词号紧凑（P0/P1）。
+void check_pred_by_usage() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<4>;
+    .reg .pred %p<9>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, 5;
+    setp.lt.u32 %p7, %r1, 10;
+    @%p7 bra L_skip;
+    mov.u32 %r2, 1;
+L_skip:
+    st.global.u32 [%rd1], %r1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    // 只用了 %p7 → 压缩成 P0（不是 P6）
+    bool saw_p0 = false;
+    for (const std::string& line : got) {
+        if (line.rfind("ISETP.LT.U32.AND P0,", 0) == 0) {
+            saw_p0 = true;
+        }
+    }
+    CHECK(saw_p0);
+}
+
+// 访存地址带偏移：`[%rd1+4]` → 偏移进 `insn.imm`（编码器存原值，不 <<6）。
+// 判据：能 lower 且文本是 `[R2.64+0x4]` 形态（不是报「未声明的虚拟寄存器」）。
+void check_mem_offset() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<4>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, 7;
+    st.global.u32 [%rd1+4], %r1;
+    ld.global.u32 %r2, [%rd1+8];
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_stg_off = false;
+    bool saw_ldg_off = false;
+    for (const std::string& line : got) {
+        if (line.find("STG.E") != std::string::npos && line.find("+0x4") != std::string::npos) {
+            saw_stg_off = true;
+        }
+        if (line.find("LDG.E") != std::string::npos && line.find("+0x8") != std::string::npos) {
+            saw_ldg_off = true;
+        }
+    }
+    CHECK(saw_stg_off);
+    CHECK(saw_ldg_off);
+}
+
 // 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
 void check_global_symbol_rejected() {
     const std::string ptx = R"PTX(
@@ -985,6 +1061,8 @@ int main() {
     check_shared_multi_offsets();
     check_global_symbol_rejected();
     check_bar_sync_lowering();
+    check_pred_by_usage();
+    check_mem_offset();
 
     return ctxas::test::summary("lower");
 }

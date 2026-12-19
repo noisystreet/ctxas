@@ -19,6 +19,20 @@
 
 ### Added
 
+- **谓词按实际使用分配 + 访存地址偏移（2026-12-19）** —— `make check` **37 → 37**；
+  **`lower` 覆盖率 25 → 25**（阻塞下移）。
+  ① **谓词按实际使用分配**：LLVM 后端批量声明 `%p<9>` / `%p<25>`，实际只用几个。
+  **优先老路**（按声明数不超限 → 保持 `%p<N>` → P<N-1> 的映射，行为不变）；
+  超限时才按使用压缩。效果：谓词超限 **10 → 5**。
+  ② **访存地址偏移**：`st.global.u32 [%rd1+4], %r9` 这种（`%rd1+4` 是一个 token）。
+  偏移进 `insn.imm`（编码器存原值，不 <<6）。效果：未声明虚拟寄存器 **5 → 0**。
+  判据：`test_lower` 的 `check_pred_by_usage` + `check_mem_offset` +
+  反向验证（退回按声明数分配 → `test_lower` 2 断言红 → 回滚绿）。
+  ⚠️ **`mad.lo.s32` 调研后放弃**：hacc 是 `mad.lo.s32 d, a, imm, c`（第二源立即数、
+  第三源寄存器）。ptxas 按乘数分两路：2 的幂 → `LEA`（新指令）、非 2 的幂 → `IMAD`
+  （opcode 0x7624，a=w0.byte3、b=w2.byte0、c=w1；立即数先 materialize 到寄存器）。
+  需要 `LEA` + `IMAD` 两种，工作量比预想大 —— IMAD 的实现试过后**回滚了**。
+
 - **`bar.sync`（2026-12-19）** —— `make check` **36 → 37**；
   **`lower` 覆盖率 22 → 25**（+3）。
   `bar.sync N` → `BAR.SYNC.DEFER_BLOCKING N`（`spike/sass-bar/` 实测）：

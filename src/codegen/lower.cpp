@@ -45,6 +45,11 @@ struct RegInfo {
     // 谓词是**独立的寄存器类**（P0..P7），不参与通用寄存器的分配池，
     // 所以单独编号、单独占一个 map。
     bool is_pred = false;
+    // 谓词专用：`%p<N>` 的 N → 物理谓词号（紧凑，按实际使用）。
+    // 空 = 走老的线性映射 `base + (N-1)`（没有「按使用分配」时）。
+    // 为什么需要：LLVM 后端批量声明 `%p<9>` / `%p<25>`，实际只用几个 ——
+    // 按声明数分配会撞「谓词声明超过 6 个」的上限。
+    std::map<int, int> pred_map;
 };
 
 // ---------------------------------------------------------------- 定位
@@ -158,12 +163,70 @@ bool parse_reg_decl(const std::string& name, RegDecl& out) {
     return !out.key.empty() && out.count > 0;
 }
 
+// 扫描 body 里**实际用到**的谓词号（`%p1` / `%p2` …）。
+// 为什么需要：LLVM 后端会批量声明 `%p<9>` / `%p<25>`，但实际只用到其中几个
+// （实测：e2e_sgemm 声明 %p<7> 只用 3 个；e2e_logical_ptr 声明 %p<25> 只用 9 个）。
+// 按声明数分配会撞「谓词声明超过 6 个」的上限 —— 按实际使用分配就能过。
+// 返回：用到的号（1-based，升序去重）。
+std::vector<int> collect_used_preds(const std::vector<Token>& tokens, std::size_t begin,
+                                    std::size_t end) {
+    std::set<int> used;
+    for (std::size_t i = begin; i < end; ++i) {
+        const std::string& s = tokens[i].text;
+        if (s.size() < 3 || s[0] != '%' || s[1] != 'p') {
+            continue;
+        }
+        // `%p<N>`：后面的字符必须全是数字（排除 `%pred` 之类）
+        bool digits = true;
+        for (std::size_t k = 2; k < s.size(); ++k) {
+            if (s[k] < '0' || s[k] > '9') {
+                digits = false;
+                break;
+            }
+        }
+        if (!digits) {
+            continue;
+        }
+        used.insert(std::atoi(s.c_str() + 2));
+    }
+    return std::vector<int>(used.begin(), used.end());
+}
+
+// 谓词声明的分配（`record_reg_decl` 的谓词分支）—— 抽出来压 CCN。
+// 两条路（**优先老路**，保持 `%p<N>` → P<N-1> 的可预测映射）：
+//   1) 按声明数分配不超限 → 老映射（base + N-1）。**行为不变**。
+//   2) 超限 → 按**实际使用**压缩（LLVM 后端会批量声明 `%p<9>` / `%p<25>`，
+//      实际只用几个）。`used` 是 body 里实际出现的号（升序）。
+bool alloc_pred(const RegDecl& decl, const std::vector<int>& used, int& next_pred, RegInfo& info,
+                std::string& why) {
+    info.bits = 1;
+    info.base = next_pred;
+    info.is_pred = true;
+    if (next_pred + decl.count <= 6) {
+        next_pred += decl.count;
+        return true;  // 老路：pred_map 空 → pred_of 走 base + (N-1)
+    }
+    int need = 0;
+    for (int n : used) {
+        if (n >= 1 && n <= decl.count) {
+            info.pred_map[n] = next_pred + need;
+            ++need;
+        }
+    }
+    if (next_pred + need > 6) {
+        why = "谓词声明超过 6 个（P0..P5 给用户，P6 留给 64 位加法的进位）";
+        return false;
+    }
+    next_pred += need;
+    return true;
+}
+
 // 按声明顺序从统一池里发寄存器；`next` 是下一次可用号。
 // 返回 false 表示寄存器用超了（必须报错，不能静默回绕）。
 // 失败时把原因写进 `why`（谓词超限 与 通用寄存器超限 是两回事，文案不能混）。
 bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
                      std::map<std::string, RegInfo>& regs, int& next, int& next_pred,
-                     std::string& why) {
+                     const std::vector<int>& used, std::string& why) {
     // tokens[i] == ".reg"，tokens[i+1] == ".b64" 之类，tokens[i+2] == "%rd<2>"
     if (i + 2 >= tokens.size()) {
         return true;
@@ -177,14 +240,11 @@ bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
         return true;  // 同一声明写两次，以第一次为准
     }
     if (bits == 1) {
-        // 谓词池独立编号：P0..P7 共 8 个，超了必须报错（不能回绕到 P0）。
-        // **上限是 6**（不是 8）：编号 7 是 PT（不是真谓词），P6 留给 64 位加法的进位。
-        if (next_pred + decl.count > 6) {
-            why = "谓词声明超过 6 个（P0..P5 给用户，P6 留给 64 位加法的进位）";
+        RegInfo info;
+        if (!alloc_pred(decl, used, next_pred, info, why)) {
             return false;
         }
-        regs[decl.key] = RegInfo{1, next_pred, true};
-        next_pred += decl.count;
+        regs[decl.key] = info;
         return true;
     }
     const int width = (bits == 64) ? 2 : 1;
@@ -192,7 +252,7 @@ bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
         why = "通用寄存器声明超过 256 个";
         return false;
     }
-    regs[decl.key] = RegInfo{bits, next};
+    regs[decl.key] = RegInfo{bits, next, false, {}};
     next += width * decl.count;
     return true;
 }
@@ -976,7 +1036,28 @@ bool Emitter::emit_ntid(const std::vector<Token>& t, std::size_t begin, std::siz
     return true;
 }
 
+// 解析访存地址 token：`%rd1` 或 `%rd1+4`（PTX 的 `[%rd1+4]` 形态）。
+// 返回 false = 不是这两种形态（不猜）。
+// 为什么需要：hacc 产物里有 `st.global.u32 [%rd1+4], %r9` 这种带偏移的地址
+// （`%rd1+4` 被 tokenize 成一个 token —— `+` 不是结构字符）。
+bool parse_addr_tok(const std::string& tok, std::string& reg_tok, std::uint32_t& offset) {
+    offset = 0;
+    const std::size_t plus = tok.find('+');
+    if (plus == std::string::npos) {
+        reg_tok = tok;
+        return true;
+    }
+    reg_tok = tok.substr(0, plus);
+    const std::string off = tok.substr(plus + 1);
+    if (off.empty()) {
+        return false;
+    }
+    offset = static_cast<std::uint32_t>(std::strtoul(off.c_str(), nullptr, 0));
+    return true;
+}
+
 // `st.global.u32 [%rd1], %r1` → STG.E [Rn.64], Rm
+// 地址可以是 `[%rd1]` 或 `[%rd1+4]`（偏移进 `insn.imm`，编码器存原值不 <<6）。
 bool Emitter::emit_st_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                              std::string& why) {
     if (has_64bit_type(t[begin].text)) {
@@ -987,7 +1068,13 @@ bool Emitter::emit_st_global(const std::vector<Token>& t, std::size_t begin, std
         why = "st.global 形态不认识";
         return false;
     }
-    const int addr_reg = reg_of(t[begin + 2].text, why);
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 2].text, addr_tok, offset)) {
+        why = "st.global 的地址形态不认识：" + t[begin + 2].text;
+        return false;
+    }
+    const int addr_reg = reg_of(addr_tok, why);
     if (addr_reg < 0) {
         return false;
     }
@@ -999,6 +1086,7 @@ bool Emitter::emit_st_global(const std::vector<Token>& t, std::size_t begin, std
     insn.op = Op::StgE;
     insn.dst = value_reg;
     insn.addr_reg = addr_reg;
+    insn.imm = offset;
     insn.width = t[begin].text == "st.global.u8" ? MemWidth::U8 : MemWidth::U32;
     insns.push_back(insn);
     return true;
@@ -1018,7 +1106,13 @@ bool Emitter::emit_st_shared(const std::vector<Token>& t, std::size_t begin, std
         why = "st.shared 形态不认识";
         return false;
     }
-    const int addr_reg = reg_of(t[begin + 2].text, why);
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 2].text, addr_tok, offset)) {
+        why = "st.shared 的地址形态不认识：" + t[begin + 2].text;
+        return false;
+    }
+    const int addr_reg = reg_of(addr_tok, why);
     if (addr_reg < 0) {
         return false;
     }
@@ -1030,6 +1124,7 @@ bool Emitter::emit_st_shared(const std::vector<Token>& t, std::size_t begin, std
     insn.op = Op::StsE;
     insn.dst = value_reg;
     insn.addr_reg = addr_reg;
+    insn.imm = offset;
     insn.width = MemWidth::U32;
     insns.push_back(insn);
     return true;
@@ -1069,7 +1164,13 @@ bool Emitter::emit_ld_shared(const std::string& head, const std::vector<Token>& 
     if (dst_reg < 0) {
         return false;
     }
-    const int addr_reg = reg_of(t[begin + 4].text, why);
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 4].text, addr_tok, offset)) {
+        why = "ld.shared 的地址形态不认识：" + t[begin + 4].text;
+        return false;
+    }
+    const int addr_reg = reg_of(addr_tok, why);
     if (addr_reg < 0) {
         return false;
     }
@@ -1077,6 +1178,7 @@ bool Emitter::emit_ld_shared(const std::string& head, const std::vector<Token>& 
     insn.op = Op::LdsE;
     insn.dst = dst_reg;
     insn.addr_reg = addr_reg;
+    insn.imm = offset;
     insn.width = MemWidth::U32;
     insns.push_back(insn);
     return true;
@@ -1385,6 +1487,15 @@ int Emitter::pred_of(const std::string& tok, std::string& why) const {
         why = "未声明的谓词：" + tok;
         return -1;
     }
+    // 按实际使用分配的映射（`pred_map`）；空表 = 老路径（线性 `base + (index-1)`）。
+    if (!it->second.pred_map.empty()) {
+        const auto m = it->second.pred_map.find(index);
+        if (m == it->second.pred_map.end()) {
+            why = "谓词声明了但没用到（按实际使用分配）：" + tok;
+            return -1;
+        }
+        return m->second;
+    }
     return it->second.base + (index - 1);
 }
 
@@ -1413,7 +1524,8 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
 }
 
 // `ld.global.u32 %r1, [%rd2]` → `LDG.E R1, [R2.64]`（f32 同形，位模式而已）。
-// 只认**无偏移**、u32/f32 两档 —— 这是 hacc 产物里的实际形态（56 + 33 次）。
+// u32/f32 两档 —— 这是 hacc 产物里的实际形态（56 + 33 次）。
+// 地址可以是 `[%rd2]` 或 `[%rd2+4]`（偏移进 `insn.imm`）。
 // 编码依据：`tests/golden/sass/ldg_e_u32_off0.txt`（ptxas 实测）。
 bool Emitter::emit_ld_global(const std::string& head, const std::vector<Token>& t,
                              std::size_t begin, std::size_t end, std::string& why) {
@@ -1432,10 +1544,17 @@ bool Emitter::emit_ld_global(const std::string& head, const std::vector<Token>& 
     if (insn.dst < 0) {
         return false;
     }
-    insn.addr_reg = reg_of(t[begin + 4].text, why);
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 4].text, addr_tok, offset)) {
+        why = "ld.global 的地址形态不认识：" + t[begin + 4].text;
+        return false;
+    }
+    insn.addr_reg = reg_of(addr_tok, why);
     if (insn.addr_reg < 0) {
         return false;
     }
+    insn.imm = offset;
     insns.push_back(insn);
     return true;
 }
@@ -1664,9 +1783,11 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
     std::map<std::string, RegInfo> regs;
     int next_reg = kFirstReg;
     int next_pred = 0;
+    // 谓词按**实际使用**分配（LLVM 后端批量声明 `%p<9>` / `%p<25>`，实际只用几个）。
+    const std::vector<int> used_preds = collect_used_preds(tokens, loc.body, loc.body_end);
     for (std::size_t i = loc.body; i < loc.body_end; ++i) {
         if (tokens[i].text == ".reg" &&
-            !record_reg_decl(tokens, i, regs, next_reg, next_pred, result.error)) {
+            !record_reg_decl(tokens, i, regs, next_reg, next_pred, used_preds, result.error)) {
             result.error = "第 " + std::to_string(tokens[i].line) + " 行：" + result.error;
             return result;
         }
