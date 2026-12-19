@@ -64,6 +64,12 @@ enum class Op : std::uint16_t {
     StsE = 0x7388,          // STS[.U8] [Ra.64+off], Rs
     LdsE = 0x7984,          // LDS[.U8] Rd, [Ra.64+off]
     Exit = 0x794d,          // EXIT
+    // BAR.SYNC.DEFER_BLOCKING（`bar.sync N`，spike/sass-bar/ 实测）：
+    //   bar.sync 0  0x0000000000007b1d 0x000fec0000010000
+    //   bar.sync 1  0x0040000000007b1d 0x000fec0000010000   ← barrier 编号在 w1 bit 22
+    //   bar.sync 2  0x0080000000007b1d 0x000fec0000010000
+    // w2 = 0x00010000；w3 是调度字（统一填 kControlWord）。
+    BarSync = 0x7b1d,       // BAR.SYNC.DEFER_BLOCKING N
     Uldc64 = 0x7ab9,        // ULDC.64 URn, c[0][off]（global memory descriptor）
     Nop = 0x7918,           // NOP（填充用）
     Bra = 0x0947,           // BRA（谓词号 + 取反位在 opcode 高 4 位，见 spike/mb-branch）
@@ -129,6 +135,11 @@ enum class MemWidth : std::uint8_t {
 // shared 访存的 word2（spike/sass-shared/ 实测）：两条都是 0x00004800。
 // 与 STG 的 0x0c101904 / LDG 的 0x0c1e1900 不同 —— 别抄错。
 inline constexpr std::uint32_t kSharedWord2 = 0x00004800;
+
+// BAR.SYNC 的 word2（spike/sass-bar/ 实测）：恒 0x00010000。
+// barrier 编号在 word1 的 bit 22（`n << 22`）。
+inline constexpr std::uint32_t kBarSyncWord2 = 0x00010000;
+inline constexpr std::uint32_t kBarSyncShift = 22;
 
 // 没有操作数的指令：编码时只用 opcode，不碰寄存器字段。
 [[nodiscard]] inline bool is_branch(Op op) {

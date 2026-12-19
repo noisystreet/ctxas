@@ -19,6 +19,20 @@
 
 ### Added
 
+- **`bar.sync`（2026-12-19）** —— `make check` **36 → 37**；
+  **`lower` 覆盖率 22 → 25**（+3）。
+  `bar.sync N` → `BAR.SYNC.DEFER_BLOCKING N`（`spike/sass-bar/` 实测）：
+  opcode `0x7b1d`、**barrier 编号在 w1 bit 22**（`n << 22`）、w2 = `0x00010000`。
+  判据：`test_lower` 的 `check_bar_sync_lowering`（0x0 / 0x1 两个编号）+
+  真机 `u32_bar_e2e`（out[0] == 42）+ golden `bar_sync.txt`（两行字节）+
+  反向验证（barrier 位移 22→21 → `test_sass_encode` 红
+  「got 1d7b000000002000… want 1d7b000000004000…」→ 回滚绿）。
+  ⚠️ **反向验证的教训**：`bar.sync 0` 的编号是 0，位移写错也编出 0 ——
+  只有 `bar.sync 1` 才能抓到。所以 golden 里必须有 0x1 那一行。
+  顺带：`emit_stmt` 抽 `emit_other`、`parse_insn_body` 抽 `parse_special`、
+  `word0_for` 抽 `word0_special`、`word2_for` 抽 `word2_special`
+  （加 bar 后 CCN 到 11–13，上限 10）。
+
 - **shared 访存 + shared 符号地址（2026-12-19）** —— `make check` **35 → 36**；
   **`lower` 覆盖率 22 → 22**（阻塞下移，没新增通过）。
   `st.shared.u32` → `STS`（opcode `0x7388`）、`ld.shared.u32` → `LDS`（`0x7984`），

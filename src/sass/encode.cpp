@@ -104,6 +104,42 @@ std::uint32_t apply_src_type_bits(std::uint32_t opcode, const Insn& insn) {
     return opcode;
 }
 
+// word0 的「特殊 op」分支（Uldc64 / S2R / BarSync / ISETP / 访存）。
+// 抽出来压 word0_for 的 CCN（加 BarSync 后它到了 12，上限 10）。
+// 返回 true = 已处理（`out` 是结果）；false = 交给寄存器型的通用路径。
+bool word0_special(const Insn& insn, std::uint32_t& out) {
+    const std::uint32_t opcode = static_cast<std::uint32_t>(insn.op);
+    if (insn.op == Op::Uldc64) {
+        // 目标是 uniform register（URn），同样占 byte2；没有 byte3 源。
+        out = opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
+        return true;
+    }
+    if (insn.op == Op::S2R) {
+        // 与寄存器型同形：dst 在 byte2。opcode 自带，不碰源类型位。
+        out = opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
+        return true;
+    }
+    if (insn.op == Op::BarSync) {
+        // w0 就是 opcode（0x00007b1d）—— barrier 编号在 w1（见 word1_for）。
+        out = opcode;
+        return true;
+    }
+    if (is_isetp(insn.op)) {
+        // 第一源在 byte3；byte2 恒为 0 —— 目标谓词不在 word0 里（在 word2 的 bit 17..19）。
+        // **不走** apply_src_type_bits：寄存器源/立即数源是两个不同的 opcode，已经区分过了。
+        out = opcode | (static_cast<std::uint32_t>(insn.src_tail) << 24);
+        return true;
+    }
+    if (is_mem(insn.op)) {
+        // STG/STS 的 word0 byte2 观测恒为 0；LDG/LDS 放目的寄存器。
+        const bool dst_in_w0 = insn.op == Op::LdgE || insn.op == Op::LdsE;
+        const std::uint32_t mid = dst_in_w0 ? static_cast<std::uint32_t>(insn.dst) : 0u;
+        out = opcode | (mid << 16) | (static_cast<std::uint32_t>(insn.addr_reg) << 24);
+        return true;
+    }
+    return false;
+}
+
 std::uint32_t word0_for(const Insn& insn) {
     const std::uint32_t opcode = static_cast<std::uint32_t>(insn.op);
     if (has_no_operands(insn.op)) {
@@ -116,24 +152,9 @@ std::uint32_t word0_for(const Insn& insn) {
             (static_cast<std::uint32_t>(insn.pred) << 12) | (insn.pred_not ? 0x8000u : 0u);
         return opcode | pred_bits;
     }
-    if (insn.op == Op::Uldc64) {
-        // 目标是 uniform register（URn），同样占 byte2；没有 byte3 源。
-        return opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
-    }
-    if (insn.op == Op::S2R) {
-        // 与寄存器型同形：dst 在 byte2。opcode 自带，不碰源类型位。
-        return opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
-    }
-    if (is_isetp(insn.op)) {
-        // 第一源在 byte3；byte2 恒为 0 —— 目标谓词不在 word0 里（在 word2 的 bit 17..19）。
-        // **不走** apply_src_type_bits：寄存器源/立即数源是两个不同的 opcode，已经区分过了。
-        return opcode | (static_cast<std::uint32_t>(insn.src_tail) << 24);
-    }
-    if (is_mem(insn.op)) {
-        // STG/STS 的 word0 byte2 观测恒为 0；LDG/LDS 放目的寄存器。
-        const bool dst_in_w0 = insn.op == Op::LdgE || insn.op == Op::LdsE;
-        const std::uint32_t mid = dst_in_w0 ? static_cast<std::uint32_t>(insn.dst) : 0u;
-        return opcode | (mid << 16) | (static_cast<std::uint32_t>(insn.addr_reg) << 24);
+    std::uint32_t special = 0;
+    if (word0_special(insn, special)) {
+        return special;
     }
     const std::uint32_t w0 = apply_src_type_bits(opcode, insn);
     return w0 | (static_cast<std::uint32_t>(insn.dst) << 16) |
@@ -151,6 +172,10 @@ std::uint32_t mem_word1(const Insn& insn) {
 std::uint32_t word1_for(const Insn& insn) {
     if (has_no_operands(insn.op) || insn.op == Op::S2R) {
         return 0;
+    }
+    if (insn.op == Op::BarSync) {
+        // barrier 编号在 w1 bit 22（spike/sass-bar/ 实测：0→0、1→0x400000、2→0x800000）。
+        return static_cast<std::uint32_t>(insn.imm) << kBarSyncShift;
     }
     if (is_mem(insn.op)) {
         return mem_word1(insn);
@@ -237,6 +262,36 @@ std::uint32_t word3_for(const Insn& insn) {
     return kControlWord;
 }
 
+// word2 的「特殊 op」分支（S2R / BarSync / ISETP / 浮点）。
+// 抽出来压 word2_for 的 CCN（加 BarSync 后它到了 12，上限 10）。
+// 返回 true = 已处理（`out` 是结果）；false = 交给访存/寄存器型路径。
+bool word2_special(const Insn& insn, std::uint32_t& out) {
+    if (insn.op == Op::S2R) {
+        // SR 编号在 byte1（`sr << 8`）—— 见 spike/sass-s2r/。
+        out = static_cast<std::uint32_t>(insn.sr) << 8;
+        return true;
+    }
+    if (insn.op == Op::BarSync) {
+        // word2 恒 0x00010000（spike/sass-bar/ 实测）。
+        out = kBarSyncWord2;
+        return true;
+    }
+    if (is_isetp(insn.op)) {
+        // 骨架 0x03f00070；比较码在 bit 12..14（`code << 12`），目标谓词在 bit 17..19。
+        // 依据 spike/sass-pred/probe_cmpcode.py 的改字节实测。
+        out = kIsetpWord2 | (static_cast<std::uint32_t>(insn.cmp) << 12) |
+              (static_cast<std::uint32_t>(insn.dst) << 17);
+        return true;
+    }
+    if (is_fp_arith(insn.op)) {
+        // 浮点放在这一层：word2_of_reg 的 switch 已经顶着 CCN 上限 10。
+        // FADD 是 0；FMUL 多一个 0x00400000（spike/sass-fadd 实测）。
+        out = is_fmul(insn.op) ? 0x00400000u : 0x00000000u;
+        return true;
+    }
+    return false;
+}
+
 std::uint32_t word2_for(const Insn& insn) {
     if (has_no_operands(insn.op)) {
         // NOP 的 word2 实测是 0（word3 也恰好等于 kControlWord）；EXIT 与 BRA 同值。
@@ -254,21 +309,9 @@ std::uint32_t word2_for(const Insn& insn) {
         const bool negative = static_cast<std::int32_t>(insn.imm) < 0;
         return kExitBraWord2 | (negative ? 0x3ffffu : 0u);
     }
-    if (insn.op == Op::S2R) {
-        // SR 编号在 byte1（`sr << 8`）。改这一字节能让 nvdisasm 在
-        // SR_TID.X/.Y/.Z 与 SR_CTAID.X 之间切换 —— 见 spike/sass-s2r/。
-        return static_cast<std::uint32_t>(insn.sr) << 8;
-    }
-    if (is_isetp(insn.op)) {
-        // 骨架 0x03f00070；比较码在 bit 12..14（`code << 12`），目标谓词在 bit 17..19。
-        // 依据 spike/sass-pred/probe_cmpcode.py 的改字节实测。
-        return kIsetpWord2 | (static_cast<std::uint32_t>(insn.cmp) << 12) |
-               (static_cast<std::uint32_t>(insn.dst) << 17);
-    }
-    if (is_fp_arith(insn.op)) {
-        // 浮点放在这一层：word2_of_reg 的 switch 已经顶着 CCN 上限 10。
-        // FADD 是 0；FMUL 多一个 0x00400000（spike/sass-fadd 实测）。
-        return is_fmul(insn.op) ? 0x00400000u : 0x00000000u;
+    std::uint32_t special = 0;
+    if (word2_special(insn, special)) {
+        return special;
     }
     return is_mem(insn.op) ? word2_of_mem(insn) : word2_of_reg(insn);
 }
@@ -505,6 +548,9 @@ std::string format_s2r(const Insn& insn) {
 std::string to_string(const Insn& insn) {
     if (has_no_operands(insn.op)) {
         return insn.op == Op::Nop ? "NOP" : "EXIT";
+    }
+    if (insn.op == Op::BarSync) {
+        return "BAR.SYNC.DEFER_BLOCKING 0x" + std::to_string(insn.imm);
     }
     if (insn.op == Op::S2R) {
         return format_s2r(insn);

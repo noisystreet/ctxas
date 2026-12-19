@@ -563,6 +563,43 @@ void check_shared_multi_offsets() {
     CHECK(saw_200);  // b 的偏移 = 0x200（512）
 }
 
+// `bar.sync N` → `BAR.SYNC.DEFER_BLOCKING 0xN`（spike/sass-bar/）。
+// 判据：形态断言（BAR.SYNC 出现 + 编号对）+ 真机 u32_bar_e2e（out[0] == 42）。
+void check_bar_sync_lowering() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<2>;
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, 1;
+    st.global.u32 [%rd1], %r1;
+    bar.sync 0;
+    bar.sync 1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw0 = false;
+    bool saw1 = false;
+    for (const std::string& line : got) {
+        if (line == "BAR.SYNC.DEFER_BLOCKING 0x0") {
+            saw0 = true;
+        }
+        if (line == "BAR.SYNC.DEFER_BLOCKING 0x1") {
+            saw1 = true;
+        }
+    }
+    CHECK(saw0);
+    CHECK(saw1);
+}
+
 // 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
 void check_global_symbol_rejected() {
     const std::string ptx = R"PTX(
@@ -947,6 +984,7 @@ int main() {
     }
     check_shared_multi_offsets();
     check_global_symbol_rejected();
+    check_bar_sync_lowering();
 
     return ctxas::test::summary("lower");
 }

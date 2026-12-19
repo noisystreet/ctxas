@@ -549,6 +549,44 @@ ParseResult parse_insn(const std::string& text) {
     return result;
 }
 
+// `BAR.SYNC.DEFER_BLOCKING 0x0` —— barrier 编号是十六进制（0x 前缀）。
+ParseResult parse_bar_sync(const std::string& operands) {
+    ParseResult result;
+    std::uint32_t barrier = 0;
+    if (!parse_hex(operands, barrier)) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::BarSync;
+    insn.imm = barrier;
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
+// 特殊助记符的分派（访存 / ULDC / S2R / 控制流）。
+// 抽出来压 parse_insn_body 的 CCN（加 BAR.SYNC 后它到了 12，上限 10）。
+// 返回 true = 已处理（`out` 是结果）；false = 交给寄存器型那条通用路径。
+bool parse_special(const std::string& mnemonic, const std::string& operands, ParseResult& out) {
+    if (is_mem_mnemonic(mnemonic)) {
+        out = parse_mem_insn(mnemonic, operands);
+        return true;
+    }
+    if (mnemonic.rfind("ULDC", 0) == 0) {
+        out = parse_uldc_insn(operands);
+        return true;
+    }
+    if (mnemonic == "S2R") {
+        out = parse_s2r_ops(split_operands(operands));
+        return true;
+    }
+    if (is_control_mnemonic(mnemonic)) {
+        out = parse_control(mnemonic, operands);
+        return true;
+    }
+    return false;
+}
+
 ParseResult parse_insn_body(const std::string& text) {
     const std::size_t space = text.find(' ');
     const std::string mnemonic = space == std::string::npos ? text : text.substr(0, space);
@@ -558,23 +596,18 @@ ParseResult parse_insn_body(const std::string& text) {
         result.ok = true;
         return result;
     }
+    if (mnemonic == "BAR.SYNC.DEFER_BLOCKING") {
+        return parse_bar_sync(space == std::string::npos ? std::string() : text.substr(space + 1));
+    }
     if (space == std::string::npos) {
         return ParseResult{};
     }
     const std::string operands = text.substr(space + 1);
     // 按助记符分派：**不能看有没有方括号** —— `c[0x0][0x28]` 里也有，
     // 那会把常量引用的寄存器型指令误判成访存。
-    if (is_mem_mnemonic(mnemonic)) {
-        return parse_mem_insn(mnemonic, operands);
-    }
-    if (mnemonic.rfind("ULDC", 0) == 0) {
-        return parse_uldc_insn(operands);
-    }
-    if (mnemonic == "S2R") {
-        return parse_s2r_ops(split_operands(operands));
-    }
-    if (is_control_mnemonic(mnemonic)) {
-        return parse_control(mnemonic, operands);
+    ParseResult special;
+    if (parse_special(mnemonic, operands, special)) {
+        return special;
     }
     return parse_reg_insn(mnemonic, operands);
 }

@@ -114,6 +114,8 @@ const char* const kGoldenFiles[] = {
     "imad_wide",
     // IADD3 的带进位形态（64 位加法的两半）：低半写进位、`.X` 高半用进位。
     "iadd3_carry",
+    // BAR.SYNC.DEFER_BLOCKING（`bar.sync N`）：barrier 编号在 word1 bit 22。
+    "bar_sync",
 };
 
 int main() {

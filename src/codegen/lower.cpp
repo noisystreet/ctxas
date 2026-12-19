@@ -677,11 +677,16 @@ class Emitter {
                         std::string& why);
     bool emit_st_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why);
-    // `st.*` 的分派（global / shared）—— 抽出来是为了压 `emit_stmt` 的 CCN。
+    // `st.*` / `bar.*` 的分派（global / shared / barrier）—— 抽出来压 `emit_stmt` 的 CCN。
     bool emit_store(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                     std::size_t end, std::string& why);
+    // `emit_stmt` 的「其他」分派（算术 / 分支）—— 同上。
+    bool emit_other(const std::string& head, const std::vector<Token>& t, std::size_t b,
+                    std::size_t end, std::uint8_t pred, bool pred_not, std::string& why);
     bool emit_ld_shared(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                         std::size_t end, std::string& why);
+    bool emit_bar_sync(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why);
     bool emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                     std::string& why);
     bool emit_mul_wide(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -1030,7 +1035,8 @@ bool Emitter::emit_st_shared(const std::vector<Token>& t, std::size_t begin, std
     return true;
 }
 
-// `st.*` 的分派：global（STG.E）/ shared（STS）。抽出来压 emit_stmt 的 CCN。
+// `st.*` / `bar.*` 的分派：global（STG.E）/ shared（STS）/ barrier（BAR.SYNC）。
+// 抽出来压 emit_stmt 的 CCN。
 bool Emitter::emit_store(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                          std::size_t end, std::string& why) {
     if (head.rfind("st.global", 0) == 0) {
@@ -1038,6 +1044,9 @@ bool Emitter::emit_store(const std::string& head, const std::vector<Token>& t, s
     }
     if (head.rfind("st.shared", 0) == 0) {
         return emit_st_shared(t, begin, end, why);
+    }
+    if (head.rfind("bar.", 0) == 0) {
+        return emit_bar_sync(t, begin, end, why);
     }
     why = "不支持的存储：" + head;
     return false;
@@ -1069,6 +1078,32 @@ bool Emitter::emit_ld_shared(const std::string& head, const std::vector<Token>& 
     insn.dst = dst_reg;
     insn.addr_reg = addr_reg;
     insn.width = MemWidth::U32;
+    insns.push_back(insn);
+    return true;
+}
+
+// `bar.sync 0;` → `BAR.SYNC.DEFER_BLOCKING 0x0`
+// 编码依据 spike/sass-bar/：opcode 0x7b1d、barrier 编号在 w1 bit22、w2 = 0x00010000。
+// 只认 `bar.sync N`（单操作数）；`bar.sync N, M` / `bar.red` 等变体明确报错。
+bool Emitter::emit_bar_sync(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    if (t[begin].text != "bar.sync") {
+        why = "不支持的 bar 形态：" + t[begin].text + "（只做了 bar.sync N）";
+        return false;
+    }
+    // token 形态：`bar.sync` `0` `;` → begin+1 是编号
+    if (end < begin + 2) {
+        why = "bar.sync 形态不认识";
+        return false;
+    }
+    std::uint32_t barrier = 0;
+    if (!parse_u32(t[begin + 1].text, barrier)) {
+        why = "bar.sync 的编号不是数字：" + t[begin + 1].text;
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::BarSync;
+    insn.imm = barrier;
     insns.push_back(insn);
     return true;
 }
@@ -1510,9 +1545,16 @@ bool Emitter::emit_stmt(const std::vector<Token>& t, std::size_t begin, std::siz
     if (is_load_or_mov(head)) {
         return emit_load(head, t, b, end, why);
     }
-    if (head.rfind("st.", 0) == 0) {
+    if (head.rfind("st.", 0) == 0 || head.rfind("bar.", 0) == 0) {
         return emit_store(head, t, b, end, why);
     }
+    return emit_other(head, t, b, end, pred, pred_not, why);
+}
+
+// `emit_stmt` 的「其他」分派：算术（is_arith）与分支（bra）。
+// 抽出来压 emit_stmt 的 CCN（加 bar. 后它到了 11，上限 10）。
+bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, std::size_t b,
+                         std::size_t end, std::uint8_t pred, bool pred_not, std::string& why) {
     if (is_arith(head)) {
         return emit_arith(t, b, end, why);
     }

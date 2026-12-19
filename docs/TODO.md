@@ -12,10 +12,10 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **36/36**，零 SKIP |
+| `make check` | **37/37**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
-| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e`；无卡时记 SKIP（rc=77） |
+| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_bar_e2e`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
 
 ## M0 · PTX 校验（✅ 规则面完成 2026-12-13）
@@ -64,21 +64,22 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-19 复测，shared 访存 + shared 符号落地后）**：把 hacc `build/` 下 99 个产物喂
-> `ctxas lower`，只看**第一条**错误 —— **22 个能 lower**（**没变**，原因见下）。
+> **覆盖率的量法（2026-12-19 复测，`bar.sync` 落地后）**：把 hacc `build/` 下 99 个产物喂
+> `ctxas lower`，只看**第一条**错误 —— **25 个能 lower**。
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
 > 真做了 `add.s64/u64` 又回 **13** → `mov.b32` **13 → 20** → `%ntid` **20 → 22** →
-> shared 访存 + shared 符号 **22 → 22**（阻塞下移，没新增通过）。）
+> shared 访存 + shared 符号 **22 → 22** → `bar.sync` **22 → 25**（+3）。）
 > 其中 86 个是真 kernel，13 个是没有 `.entry` 的 spike 产物。
 > 当前头号阻塞：**谓词声明超 6 个** **10**（P6 留给 64 位加法的进位 → 用户只能 P0..P5）、
-> 未声明的虚拟寄存器 5、`不是合法的虚拟寄存器：%r` 4、`bar.sync` 4、参数类型 3、
-> `mov 的立即数不是数字：g_cnt` 3、`cvta.shared` 3、内联汇编块 `{` 3、`cvt` 2、`abs` 2。
+> 未声明的虚拟寄存器 5、`不是合法的虚拟寄存器：%r` 4、参数类型 3、
+> `mov 的立即数不是数字：g_cnt` 3、`cvta.shared` 3、内联汇编块 `{` 3、`cp.async` 2、
+> `cvt` 2、`abs` 2。
 >
-> ⚠️ **`mov.u64 <符号>` + `st.shared`/`ld.shared` 是「一条链」**（2026-12-19 实测）：
-> 单独做 `mov.u64` 或单独做 STS/LDS **都不会让任何产物通过** —— 每个产物都还有别的阻塞
-> （`bar.sync` / `cvta.shared` / `g_cnt` / 谓词超限）。本轮把这条链做通了（`mov.u64` 阻塞
-> 18 → 0），但**覆盖率没涨**，因为下一条阻塞立刻出现。
-> 下一步要**继续沿链做**（`bar.sync` / `cvta.shared`），才能看到覆盖率涨。
+> ⚠️ **`mov.u64 <符号>` + `st.shared`/`ld.shared` + `bar.sync` 是「一条链」**（2026-12-19 实测）：
+> 单独做 `mov.u64` 或单独做 STS/LDS **都不会让任何产物通过** —— 每个产物都还有别的阻塞。
+> 本轮把这条链做通（`mov.u64` 18 → 0、`st.shared` 3 → 0、`bar.sync` 4 → 0），
+> **覆盖率 22 → 25**（+3，`bar.sync` 让 3 个产物通过）。
+> 下一步要**继续沿链做**（`cvta.shared` / `g_cnt` / 谓词超限），才能继续涨。
 >
 > ⚠️ **`mov.u64` 不是独立收益**（2026-12-19 实测）：把 18 个产物的第一条 `mov.u64` 临时
 > 换成 `mov.u32` 后，**没有一个能过** —— 每个都立刻卡在下一个阻塞（`g_cnt` / `__shared_*` /
@@ -96,6 +97,18 @@
 > ⚠️ **能 lower 的 22 个仍要当心**：`setp.*.s64` / `sub.s64` / `st.global.f64` 等**其它** 64 位
 > 形态仍是明确报错（只做了 `add.s64/u64`）；`add.s64` 现在是真的（进位两半）。
 
+- [x] **`bar.sync`**（2026-12-19）—— **覆盖率 22 → 25**（+3）。
+      `bar.sync N` → `BAR.SYNC.DEFER_BLOCKING N`（`spike/sass-bar/` 实测）：
+      opcode `0x7b1d`、**barrier 编号在 w1 bit 22**（`n << 22`）、w2 = `0x00010000`。
+      判据：`test_lower` 的 `check_bar_sync_lowering`（0x0 / 0x1 两个编号）+
+      真机 `u32_bar_e2e`（out[0] == 42）+ golden `bar_sync.txt`（两行字节）+
+      反向验证（barrier 位移 22→21 → `test_sass_encode` 红
+      「got 1d7b000000002000… want 1d7b000000004000…」→ 回滚绿）。
+      ⚠️ **反向验证的教训**：`bar.sync 0` 的编号是 0，位移写错也编出 0 ——
+      只有 `bar.sync 1` 才能抓到。所以 golden 里必须有 0x1 那一行。
+      顺带：`emit_stmt` 抽 `emit_other`、`parse_insn_body` 抽 `parse_special`、
+      `word0_for` 抽 `word0_special`、`word2_for` 抽 `word2_special`
+      （加 bar 后 CCN 到 11–13，上限 10）。
 - [x] **shared 访存 + shared 符号地址**（2026-12-19）—— **覆盖率 22 → 22**（阻塞下移，没新增通过）。
       `st.shared.u32` → `STS`（opcode `0x7388`）、`ld.shared.u32` → `LDS`（`0x7984`），
       字段布局与 STG/LDG **同构**（`spike/sass-shared/`，改字节让 nvdisasm 判定）：
