@@ -107,11 +107,14 @@
       真机 `u32_struct_param_e2e`（out[0] = d.x+d.y+d.z = 6）+ 反向验证
       （对齐写错 → 两个都红）。
 
-- [ ] **④ 内联汇编块 `{ ... }`（3 个产物）** —— hacc 产物里有
-      `{ .reg .s32 temp; neg.s32 temp, %r12; atom.global.add.u32 ...; }` 这种
-      **块作用域 + 块内 `.reg` 声明**。现在 `emit_stmt` 碰到 `{` 直接报错。
-      要做：**块作用域的 `.reg` 声明**（局部寄存器）+ 块内语句照常 lower。
-      **解锁 3 个**（通常还带 `atom.global` —— 见下面的指令清单）。
+- [ ] **④ 内联汇编块 `{ ... }`（3 个产物）→ 实为 device function call 块（2026-12-19 核实）**
+      —— 之前以为只是「块作用域 `.reg` 声明」；**实测是 device 调用**。3 个产物
+      （`e2e_device_call` / `e2e_recursion` / `shapes`）里的 `{` 全是
+      **`// callseq N, 0` 块**：块内 `.param .b32 param0;` + `st.param.b32 [param0+0], %r1;`
+      + `call.uni (retval0), forward_use, (param0);` + `ld.param.b32 %r2, [retval0+0];`。
+      要做：**device 函数调用**（`.visible .func` / `.param` 参数区 / `call.uni` /
+      返回 `retval0` / CALL 指令编码）—— **大工程**，不是「块作用域的 .reg」。
+      ⚠️ 重新排期：先做 ⑤ / ⑥ 与指令清单（见下）。
 
 - [ ] **⑤ 通用寄存器超 256（2 个产物）** —— `e2e_sgemm_reg` / `e2e_gemm_f16`：
       声明 `%rd<17>` 等一堆，`next + width * count > 256`。
@@ -142,8 +145,8 @@
 > `shr.s32` 1、`cvta.local.u64` 1、`sqrt.rn.f32` 2、`ld.global.u16` 2、`wmma` 1、
 > `trap` 1、`mov.pred` 1、`max.s32` 1。
 >
-> **下一步**：**④ 内联汇编块 `{`**（解锁 3）→ **⑤ 寄存器压力** → **⑥ cubin 全局区**；
-> 指令类里 `mad.lo.s32` / `cvt.*` 的块头最大。
+> **下一步**：**⑤ 寄存器压力**（→ 2）/ **⑥ cubin 全局区**（→ 4）；**④ 是 device call
+> （大工程，缓做）**；指令类里 `mad.lo.s32` 5 / `cvt.*` 8 的块头最大。
 >
 > ⚠️ **`.u32` shared 标量 + 符号名做地址**（2026-12-19）：hacc 产物里有
 > `.shared .align 4 .u32 __shared_A_$_0;`（标量，不是 `.b8` 数组）+ `st.shared.u32 [__shared_A_$_0], %r`
