@@ -114,6 +114,21 @@
 > ⚠️ **能 lower 的 22 个仍要当心**：`setp.*.s64` / `sub.s64` / `st.global.f64` 等**其它** 64 位
 > 形态仍是明确报错（只做了 `add.s64/u64`）；`add.s64` 现在是真的（进位两半）。
 
+> ⚠️ **全局符号做地址（`g_counter` 等）没做**（2026-12-19 调研后放弃）：
+> `ld.global.u32 %r2, [g_counter]` / `st.global.u32 [g_counter], %r3` ——
+> ptxas 编成 `MOV Rn, c[0x4][0x0]`（地址从 **c[0x4]** 读，不是 c[0x0]）+
+> `LDG.E Rd, [Rn.64]`。**bank 号在 w1 bit 24..31**，且 `c[0x4]` 对应 **1**（不是 4）——
+> 这条已实测（改字节 → nvdisasm 判定）。
+> **但**：ctxas 的 cubin 生成器**只构建 constant0（c[0x0]）**（`build_constant0`），
+> **没有 c[0x4]** —— 真机上 `c[0x4][0x0]` 读到垃圾（实测 e2e 报「sync 失败（非法地址/越界）」）。
+> 要做它必须**同时**给 cubin 加全局变量区（另一套 ELF 段 + 符号表）—— 工作量比预想大，
+> 本轮试过后**回滚了**（实现 115 行，全撤）。
+>
+> ⚠️ **`%SPL`（local 栈指针）也没做**：`mov.u64 %SPL, __local_depot0` + `add.u64 %rd, %SPL, N`
+> + `st.local.u32` —— 后面接 `st.local` / `ld.local`（ctxas 不支持），
+> 且 `%SPL` 不是合法虚拟寄存器名（`split_vreg` 要求以数字结尾）。
+> 5 个产物卡在这里，**链很长**（st.local + atom.global + 内联汇编块 `{`）。
+
 - [x] **`.u32` shared 标量 + 符号名做地址**（2026-12-19）—— **覆盖率 25 → 28**（+3）。
       hacc 产物里有 `.shared .align 4 .u32 __shared_A_$_0;`（标量，不是 `.b8` 数组）+
       `st.shared.u32 [__shared_A_$_0], %r`（**符号名直接做地址**，不经 `mov.u64`）。
