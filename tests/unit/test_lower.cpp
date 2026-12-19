@@ -779,6 +779,59 @@ void check_struct_param() {
     CHECK(!saw_16c);  // 对齐写错时 0x16c 会出现 —— 这条钉住「必须对齐」
 }
 
+// 谓词按生命期复用（2026-12-19）：
+// LLVM 后端声明 `%p<9>` / `%p<25>`，实际用到 7–14 个 —— 谓词池只有 P0..P5 六个
+// （P6 留给 64 位加法的进位、P7 是 PT）。**按生命期复用**（死掉的号给下一个）才装得下。
+// 判据：声明 `%p<9>` 用 8 个短命谓词 → 能 lower，且物理谓词号**复用**（不超 P5）。
+void check_pred_reuse() {
+    // 8 个谓词，每个都是 `setp ... %pN; @%pN bra L;`（短命）
+    std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<4>;
+    .reg .pred %p<9>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, 5;
+)PTX";
+    for (int i = 1; i <= 8; ++i) {
+        ptx +=
+            "    setp.lt.u32 %p" + std::to_string(i) + ", %r1, " + std::to_string(i + 10) + ";\n";
+        ptx += "    @%p" + std::to_string(i) + " bra L_skip" + std::to_string(i) + ";\n";
+        ptx += "L_skip" + std::to_string(i) + ":\n";
+    }
+    ptx += R"PTX(    st.global.u32 [%rd1], %r1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    // 物理谓词号必须都 <= P5（P6 留给进位、P7 是 PT）—— 8 个谓词复用 6 个号
+    int max_pred = -1;
+    for (const std::string& line : got) {
+        const std::size_t p = line.find("ISETP");
+        if (p == std::string::npos) {
+            continue;
+        }
+        const std::size_t pn = line.find(" P", p);
+        if (pn != std::string::npos && pn + 2 < line.size() && line[pn + 2] >= '0' &&
+            line[pn + 2] <= '9') {
+            const int n = line[pn + 2] - '0';
+            if (n > max_pred) {
+                max_pred = n;
+            }
+        }
+    }
+    CHECK(max_pred >= 0);
+    CHECK(max_pred <= 5);  // 8 个谓词 → 复用后物理号不超过 P5
+}
+
 // 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
 void check_global_symbol_rejected() {
     const std::string ptx = R"PTX(
@@ -1168,6 +1221,7 @@ int main() {
     check_mem_offset();
     check_shared_scalar_sym();
     check_struct_param();
+    check_pred_reuse();
 
     return ctxas::test::summary("lower");
 }

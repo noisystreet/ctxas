@@ -201,8 +201,13 @@ std::vector<int> collect_used_preds(const std::vector<Token>& tokens, std::size_
 //   1) 按声明数分配不超限 → 老映射（base + N-1）。**行为不变**。
 //   2) 超限 → 按**实际使用**压缩（LLVM 后端会批量声明 `%p<9>` / `%p<25>`，
 //      实际只用几个）。`used` 是 body 里实际出现的号（升序）。
+//
+// ⚠️ 2026-12-19：**声明阶段不再报「谓词超过 6 个」** —— 现在有 `allocate_preds`
+// 按生命期复用（池 P0..P5）。这里只记 `pred_map`（声明号 → 序号），超限检查
+// 交给分配阶段（`allocate_preds` 装不下才报错）。
 bool alloc_pred(const RegDecl& decl, const std::vector<int>& used, int& next_pred, RegInfo& info,
                 std::string& why) {
+    (void)why;
     info.bits = 1;
     info.base = next_pred;
     info.is_pred = true;
@@ -216,10 +221,6 @@ bool alloc_pred(const RegDecl& decl, const std::vector<int>& used, int& next_pre
             info.pred_map[n] = next_pred + need;
             ++need;
         }
-    }
-    if (next_pred + need > 6) {
-        why = "谓词声明超过 6 个（P0..P5 给用户，P6 留给 64 位加法的进位）";
-        return false;
     }
     next_pred += need;
     return true;
@@ -501,6 +502,56 @@ struct LiveRange {
 
 using RangeTable = std::map<std::string, LiveRange>;
 
+// 挑一个物理谓词号给 `r`：**优先「声明号 - 1」**（`%p2` → P1，保持老映射的
+// 可预测性），否则找第一个已经死掉的（`busy_end < r->start`）。-1 = 装不下。
+int pick_pred(const LiveRange* r, const std::vector<int>& busy_end) {
+    const int prefer = r->index - 1;
+    if (prefer >= 0 && prefer < 6 && busy_end[static_cast<std::size_t>(prefer)] < r->start) {
+        return prefer;
+    }
+    for (int p = 0; p < 6; ++p) {
+        if (busy_end[static_cast<std::size_t>(p)] < r->start) {
+            return p;  // 这个号已经死了（end < 当前 start）→ 可复用
+        }
+    }
+    return -1;
+}
+
+// 谓词的生命期分配（2026-12-19）—— 池 = P0..P5（**6 个**：P6 留给 64 位加法的进位、
+// P7 是 PT）。按生命期复用（像通用寄存器那样）：死掉的号可以给下一个谓词。
+// 为什么需要：LLVM 后端会声明 `%p<9>` / `%p<25>`（`e2e_compound` 用到 8 个、
+// `e2e_int_builtins` 14 个），按「一个 %p<N> 占一个物理谓词**全程**」装不下。
+// 实际产物里谓词**短命**（`setp` 后紧跟 `@%p bra`，之后不再用）。
+// 返回：`%p<N>` 的 N → 物理谓词号；`error` 非空 = 装不下（报错）。
+std::map<int, int> allocate_preds(const RangeTable& ranges, std::string& error) {
+    // 只取谓词（key == "p"）
+    std::vector<const LiveRange*> order;
+    for (const auto& entry : ranges) {
+        if (entry.second.key == "p") {
+            order.push_back(&entry.second);
+        }
+    }
+    if (order.empty()) {
+        return {};
+    }
+    std::sort(order.begin(), order.end(), [](const LiveRange* a, const LiveRange* b) {
+        return a->start != b->start ? a->start < b->start : a->index < b->index;
+    });
+    std::map<int, int> alloc;
+    // 每个物理谓词号 → 当前占用的那个谓词的 end（-1 = 空闲）
+    std::vector<int> busy_end(6, -1);
+    for (const LiveRange* r : order) {
+        const int chosen = pick_pred(r, busy_end);
+        if (chosen < 0) {
+            error = "谓词不够用（P0..P5 六个都被活着的谓词占着）—— 需要更多谓词复用";
+            return {};
+        }
+        alloc[r->index] = chosen;
+        busy_end[static_cast<std::size_t>(chosen)] = r->end;
+    }
+    return alloc;
+}
+
 std::string range_key(const std::string& key, int index) {
     return key + "#" + std::to_string(index);
 }
@@ -737,6 +788,8 @@ class Emitter {
     void set_shared_offsets(std::map<std::string, std::uint32_t> offsets) {
         shared_offsets_ = std::move(offsets);
     }
+    // 谓词分配结果（`allocate_preds` 的产物）—— 由 `lower_entry` 注入。
+    void set_pred_alloc(std::map<int, int> alloc) { pred_alloc_ = std::move(alloc); }
 
     // 收集模式：不产出 Insn，只把每个虚拟寄存器的 def/use 位置记进 `ranges`。
     // 分配完成后再用 `set_ranges` 让它按分配结果发射。
@@ -835,7 +888,11 @@ class Emitter {
                         std::size_t end, std::string& why);
     bool emit_cvta_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                           std::string& why);
-    int pred_of(const std::string& tok, std::string& why) const;
+    // 谓词号：`%p<N>` → 物理谓词号。`is_def` = 这一处是定义（`setp` 的 dst）。
+    // 收集遍会把谓词的生命期记进 ranges_（key = "p#<N>"），分配后查结果。
+    int pred_of(const std::string& tok, std::string& why, bool is_def = false) const;
+    // 收集遍：记谓词的生命期（key = "p#<N>"）+ cfg 的 use/def 事实。
+    void record_pred_live(int index, bool is_def) const;
     // 剥掉 `@%p1` / `@!%p2` 前缀（没有就原样返回）。抽出来是为了压 emit_stmt 的 CCN。
     bool strip_pred_prefix(const std::vector<Token>& t, std::size_t& b, std::size_t end,
                            std::uint8_t& pred, bool& pred_not, std::string& why) const;
@@ -852,9 +909,11 @@ class Emitter {
     // shared 变量名 → 段内偏移（spike/shared-symbol/：按声明顺序累加大小）。
     // 空表 = 没有 `.shared` 声明（或还没扫）—— 此时 `mov.u64 %rd, <符号>` 明确报错。
     std::map<std::string, std::uint32_t> shared_offsets_;
+    // 谓词分配结果：`%p<N>` 的 N → 物理谓词号（0..5）。空 = 还没分配（走老路径）。
+    std::map<int, int> pred_alloc_;
     RangeTable* ranges_ = nullptr;          // 非空时记录生命期（收集模式）
     const RangeTable* assigned_ = nullptr;  // 非空时按分配结果取值
-    CfgFacts cfg_;                          // 逐语句的控制流事实
+    mutable CfgFacts cfg_;  // 逐语句的控制流事实（mutable：pred_of 是 const 也要记 use/def）
     bool dry_run_ = false;
     int stmt_pos_ = 0;
 };
@@ -1657,7 +1716,25 @@ bool Emitter::strip_pred_prefix(const std::vector<Token>& t, std::size_t& b, std
     return true;
 }
 
-int Emitter::pred_of(const std::string& tok, std::string& why) const {
+// 收集遍：把谓词的生命期记进 ranges_（key = "p#<N>"）+ cfg 的 use/def 事实。
+// 抽出来压 pred_of 的 CCN。
+void Emitter::record_pred_live(int index, bool is_def) const {
+    const std::string rk = "p#" + std::to_string(index);
+    LiveRange& range = (*ranges_)[rk];
+    range.key = "p";
+    range.index = index;
+    range.bits = 1;
+    if (range.start < 0 || stmt_pos_ < range.start) {
+        range.start = stmt_pos_;
+    }
+    if (stmt_pos_ > range.end) {
+        range.end = stmt_pos_;
+    }
+    auto& bucket = is_def ? cfg_.defs : cfg_.uses;
+    bucket[static_cast<std::size_t>(stmt_pos_)].insert(rk);
+}
+
+int Emitter::pred_of(const std::string& tok, std::string& why, bool is_def) const {
     std::string key;
     int index = 0;
     if (!split_vreg(tok, key, index) || index < 1) {
@@ -1668,6 +1745,19 @@ int Emitter::pred_of(const std::string& tok, std::string& why) const {
     if (it == regs_.end() || !it->second.is_pred) {
         why = "未声明的谓词：" + tok;
         return -1;
+    }
+    // 收集遍：记谓词的生命期（池只有 P0..P5，要按生命期复用）。
+    if (ranges_ != nullptr) {
+        record_pred_live(index, is_def);
+    }
+    // 分配后：查谓词分配结果（`pred_alloc_`，由 allocate_preds 填）。
+    if (!pred_alloc_.empty()) {
+        const auto m = pred_alloc_.find(index);
+        if (m == pred_alloc_.end()) {
+            why = "谓词未分配：" + tok;
+            return -1;
+        }
+        return m->second;
     }
     // 按实际使用分配的映射（`pred_map`）；空表 = 老路径（线性 `base + (index-1)`）。
     if (!it->second.pred_map.empty()) {
@@ -1781,7 +1871,7 @@ bool Emitter::emit_setp(const std::vector<Token>& t, std::size_t begin, std::siz
         why = "不支持的比较：" + t[begin].text;
         return false;
     }
-    const int pd = pred_of(t[begin + 1].text, why);
+    const int pd = pred_of(t[begin + 1].text, why, true);
     if (pd < 0) {
         return false;
     }
@@ -1950,6 +2040,50 @@ bool check_params(const std::vector<Param>& params, const std::vector<Token>& to
     return true;
 }
 
+// 谓词分配 + 注入派发器（lower_entry 的一步）—— 抽出来压 CCN。
+// 返回 false = 装不下（error 已填）。
+bool alloc_preds_into(RangeTable& ranges, Emitter& emitter, std::string& error) {
+    const std::map<int, int> pred_alloc = allocate_preds(ranges, error);
+    if (!error.empty()) {
+        return false;
+    }
+    emitter.set_pred_alloc(pred_alloc);
+    return true;
+}
+
+// 第一遍：收集生命期（`lower_entry` 的一步）—— 抽出来压 CCN。
+// 返回 false = 收集遍失败（error 已填）。
+bool collect_pass(const std::vector<Token>& tokens, const EntryLoc& loc, RangeTable& ranges,
+                  Emitter& collector, std::string& error) {
+    collector.set_shared_offsets(collect_shared_offsets(tokens, loc.body, loc.body_end));
+    collector.collect_into(&ranges);
+    if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, collector, error)) {
+        return false;
+    }
+    // 直线区间在循环上会低估（回边让「已经死掉」的 vreg 又活过来），按控制流扩一遍再分配。
+    widen_ranges_for_cfg(ranges, collector.cfg(), collector.stmt_count());
+    // `cvta.to.global.u64` 不产指令：分配前把源的区间扩到覆盖目的，分配后再对齐两者的号。
+    widen_cvta_aliases(ranges, collector.cfg().aliases);
+    return true;
+}
+
+// 声明寄存器（`lower_entry` 的一步）—— 抽出来压 CCN。
+// 返回 false = 声明失败（error 已填）。
+bool decl_regs(const std::vector<Token>& tokens, const EntryLoc& loc,
+               std::map<std::string, RegInfo>& regs, int& next_reg, int& next_pred,
+               std::string& error) {
+    // 谓词按**实际使用**分配（LLVM 后端批量声明 `%p<9>` / `%p<25>`，实际只用几个）。
+    const std::vector<int> used_preds = collect_used_preds(tokens, loc.body, loc.body_end);
+    for (std::size_t i = loc.body; i < loc.body_end; ++i) {
+        if (tokens[i].text == ".reg" &&
+            !record_reg_decl(tokens, i, regs, next_reg, next_pred, used_preds, error)) {
+            error = "第 " + std::to_string(tokens[i].line) + " 行：" + error;
+            return false;
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 Lowered lower_entry(const std::vector<Token>& tokens) {
@@ -1969,28 +2103,16 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
     std::map<std::string, RegInfo> regs;
     int next_reg = kFirstReg;
     int next_pred = 0;
-    // 谓词按**实际使用**分配（LLVM 后端批量声明 `%p<9>` / `%p<25>`，实际只用几个）。
-    const std::vector<int> used_preds = collect_used_preds(tokens, loc.body, loc.body_end);
-    for (std::size_t i = loc.body; i < loc.body_end; ++i) {
-        if (tokens[i].text == ".reg" &&
-            !record_reg_decl(tokens, i, regs, next_reg, next_pred, used_preds, result.error)) {
-            result.error = "第 " + std::to_string(tokens[i].line) + " 行：" + result.error;
-            return result;
-        }
+    if (!decl_regs(tokens, loc, regs, next_reg, next_pred, result.error)) {
+        return result;
     }
 
     // 第一遍：只收集每个虚拟寄存器的生命期区间（不产出指令）。
     RangeTable ranges;
     Emitter collector(regs, params);
-    collector.set_shared_offsets(collect_shared_offsets(tokens, loc.body, loc.body_end));
-    collector.collect_into(&ranges);
-    if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, collector, result.error)) {
+    if (!collect_pass(tokens, loc, ranges, collector, result.error)) {
         return result;
     }
-    // 直线区间在循环上会低估（回边让「已经死掉」的 vreg 又活过来），按控制流扩一遍再分配。
-    widen_ranges_for_cfg(ranges, collector.cfg(), collector.stmt_count());
-    // `cvta.to.global.u64` 不产指令：分配前把源的区间扩到覆盖目的，分配后再对齐两者的号。
-    widen_cvta_aliases(ranges, collector.cfg().aliases);
     if (!allocate_registers(ranges, result.error)) {
         return result;
     }
@@ -1999,6 +2121,11 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
     // 第二遍：按分配结果真正发射。
     Emitter emitter(regs, params);
     emitter.set_shared_offsets(collect_shared_offsets(tokens, loc.body, loc.body_end));
+    // 谓词按生命期分配（池 P0..P5）—— 谓词池只有 6 个，按「一个 %p<N> 占一个全程」
+    // 装不下（LLVM 后端会声明 `%p<9>` / `%p<25>`）。复用死掉的号。
+    if (!alloc_preds_into(ranges, emitter, result.error)) {
+        return result;
+    }
     emitter.use_ranges(&ranges);
     emit_prologue(emitter.insns, needs_global_desc(tokens, loc));
     if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, emitter, result.error)) {
