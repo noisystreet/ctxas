@@ -49,7 +49,8 @@ def text_insns(cubin: bytes) -> int:
     return 0
 
 
-def run_cuda(cubin_path: Path, n: int, expect: int, o_offset: int = 0) -> str:
+def run_cuda(cubin_path: Path, n: int, expect: int, o_offset: int = 0,
+             block_x: int = 1, block_y: int = 1) -> str:
     """加载 cubin、启动 k(devptr + o_offset, n)、读回 buf[0]。返回 'ok' 或失败描述。"""
     cu = ctypes.CDLL("libcuda.so.1")
     cu.cuInit(0)
@@ -80,7 +81,7 @@ def run_cuda(cubin_path: Path, n: int, expect: int, o_offset: int = 0) -> str:
             ctypes.cast(ctypes.byref(p0), ctypes.c_void_p),
             ctypes.cast(ctypes.byref(p1), ctypes.c_void_p),
         )
-        if cu.cuLaunchKernel(fn, 1, 1, 1, 1, 1, 1, 0, None, params, None) != 0:
+        if cu.cuLaunchKernel(fn, 1, 1, 1, block_x, block_y, 1, 0, None, params, None) != 0:
             return "launch 失败"
         if cu.cuCtxSynchronize() != 0:
             return "sync 失败（非法地址/越界）"
@@ -96,10 +97,16 @@ def run_cuda(cubin_path: Path, n: int, expect: int, o_offset: int = 0) -> str:
 
 def main() -> int:
     if len(sys.argv) < 5:
-        print("用法: u32_e2e.py <ctxas> <ptx> <n> <期望值>")
+        print("用法: u32_e2e.py <ctxas> <ptx> <n> <期望值> [o_offset] [block_x] [block_y]")
         return 2
     ctxas, ptx, n, expect = sys.argv[1], Path(sys.argv[2]), int(sys.argv[3]), int(sys.argv[4])
     o_offset = int(sys.argv[5]) if len(sys.argv) > 5 else 0
+    # 第 6/7 个可选参数：blockDim.x / blockDim.y（默认 1）。读 `%ntid.*` 的用例要用它们 ——
+    # 1×1 启动下 `%ntid.x` 恒等于 1，分不出「读对了」还是「读了个 1」。
+    # （实测补充：`%ntid.y` 的偏移写错 0x8→0x4 时**真机仍读对** —— c[0x0][0x4] 与
+    #  c[0x0][0x8] 都随 block_y 变，所以那个错 e2e 抓不到，只能靠形态断言。）
+    block_x = int(sys.argv[6]) if len(sys.argv) > 6 else 1
+    block_y = int(sys.argv[7]) if len(sys.argv) > 7 else 1
     if shutil.which("nvcc") is None:
         print("SKIP: 没有 nvcc")
         return SKIP
@@ -148,7 +155,7 @@ def main() -> int:
             print(f"❌ rebuild-cubin 失败: {r.stderr[:200]}")
             return 1
 
-        verdict = run_cuda(out, n, expect, o_offset)
+        verdict = run_cuda(out, n, expect, o_offset, block_x, block_y)
         if verdict.startswith("SKIP"):
             print(verdict)
             return SKIP

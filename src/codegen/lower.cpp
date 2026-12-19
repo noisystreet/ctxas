@@ -612,6 +612,10 @@ class Emitter {
                        std::string& why);
     bool emit_mov_imm(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                       std::string& why);
+    bool emit_mov(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                  std::string& why);
+    bool emit_ntid(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                   std::string& why);
     bool emit_st_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why);
     bool emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -754,6 +758,49 @@ bool Emitter::emit_ld_param(const std::vector<Token>& t, std::size_t begin, std:
     return false;
 }
 
+// PTX 的特殊寄存器名 -> 编号。只列实测过的，不猜。
+// 编号来源：spike/sass-s2r/ —— 改 S2R 的 w2 byte1 能让 nvdisasm 在
+// SR_TID.X/.Y/.Z 与 SR_CTAID.X/.Y/.Z 之间切换。
+bool special_reg_num(const std::string& name, std::uint8_t& out) {
+    static const std::pair<const char*, std::uint8_t> kMap[] = {
+        {"%tid.x", 0x21},   {"%tid.y", 0x22},   {"%tid.z", 0x23},
+        {"%ctaid.x", 0x25}, {"%ctaid.y", 0x26}, {"%ctaid.z", 0x27},
+    };
+    for (const auto& [n, v] : kMap) {
+        if (name == n) {
+            out = v;
+            return true;
+        }
+    }
+    return false;
+}
+
+// `mov.u32` / `mov.b32` 的分派：特殊寄存器（S2R）→ `%ntid.*`（常量 bank）→ 立即数。
+// 抽出来是为了压 `emit_load` 的 CCN（加 `%ntid` 分支后它到了 11，上限 10）。
+// `.b32` 是「无符号位模式」，与 `.u32` 语义等价：ptxas 对两者**产出同一串 SASS**
+// （实测 `mov.u32 99` 与 `mov.b32 99` 都是同一编码）→ 共用一条路径，不另开分支。
+bool Emitter::emit_mov(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why) {
+    // `mov.u32 %r, %tid.x` 是读特殊寄存器，不是立即数搬移 —— 走 S2R。
+    std::uint8_t sr = 0;
+    if (end - begin == 4 && special_reg_num(t[begin + 3].text, sr)) {
+        Insn insn;
+        insn.op = Op::S2R;
+        insn.dst = reg_of(t[begin + 1].text, why, true);
+        if (insn.dst < 0) {
+            return false;
+        }
+        insn.sr = sr;
+        insns.push_back(insn);
+        return true;
+    }
+    // `%ntid.x` / `%ntid.y` 走常量 bank 0x0（不是 S2R）—— 见 ntid_offset 的注释。
+    if (end - begin == 4 && t[begin + 3].text.rfind("%ntid.", 0) == 0) {
+        return emit_ntid(t, begin, end, why);
+    }
+    return emit_mov_imm(t, begin, end, why);
+}
+
 // `mov.u32 %r1, 42` → IMAD.MOV.U32 Rd, RZ, RZ, 42
 // 注意 tokenize 会把 `,` 切成独立 token，所以立即数在 begin+3 而不是 begin+2。
 bool Emitter::emit_mov_imm(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -776,6 +823,50 @@ bool Emitter::emit_mov_imm(const std::vector<Token>& t, std::size_t begin, std::
     insn.dst = reg;
     insn.imm = imm;
     insn.imm_is_const = false;
+    insns.push_back(insn);
+    return true;
+}
+
+// `%ntid.*` 在 SASS 里**不是 S2R** —— 是常量 bank 0x0 的读（ptxas 实测，sm_80）：
+//   mov.u32 %r, %ntid.x  →  IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x0]
+//   mov.u32 %r, %ntid.y  →  IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x4]
+//   mov.u32 %r, %ntid.z  →  IMAD.MOV.U32 R5, RZ, RZ, c[0x0][0x8]
+// **步长是 4**（逐个单独测出来的；早先「步长 8」的读数是误读 —— 那个样本里 x/y 同时出现）。
+// `%ntid.z` 暂不支持：它在 hacc 产物里没出现过（那 3 个产物只用 x/y），
+// 没验过的形态明确报错、不猜（AGENTS 硬约束 2）。
+bool ntid_offset(const std::string& name, std::uint32_t& out) {
+    if (name == "%ntid.x") {
+        out = 0x0;
+        return true;
+    }
+    if (name == "%ntid.y") {
+        out = 0x4;
+        return true;
+    }
+    return false;
+}
+
+// `mov.u32 %r1, %ntid.x` → IMAD.MOV.U32 Rd, RZ, RZ, c[0x0][0x0]（常量 bank 源，不是 S2R）。
+// 编码走与 `ld.param` 同一条路：`imm_is_const = true` → 编码器把偏移 << 6、置 bit9。
+// `%ntid.z` 的偏移随 ptxas 布局变（不可靠）→ 明确报错（见 ntid_offset 的注释）。
+bool Emitter::emit_ntid(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                        std::string& why) {
+    (void)end;  // 形态由调用方（`end - begin == 4`）保证，这里不再用
+    std::uint32_t offset = 0;
+    if (!ntid_offset(t[begin + 3].text, offset)) {
+        why = "不支持的 ntid 分量：" + t[begin + 3].text +
+              "（%ntid.z 的常量 bank 偏移随布局变，先不编）";
+        return false;
+    }
+    const int reg = reg_of(t[begin + 1].text, why, true);
+    if (reg < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::ImadMovImm;
+    insn.dst = reg;
+    insn.imm = offset;
+    insn.imm_is_const = true;
     insns.push_back(insn);
     return true;
 }
@@ -814,24 +905,6 @@ bool is_arith(const std::string& head) {
     static const char* kPrefixes[] = {"add.", "sub.", "and.", "or.", "xor.", "shl.", "mul."};
     for (const char* prefix : kPrefixes) {
         if (head.rfind(prefix, 0) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-// 装载类（参数 / 立即数搬移）合成一类，省一个分派分支。
-// PTX 的特殊寄存器名 -> 编号。只列实测过的，不猜。
-// 编号来源：spike/sass-s2r/ —— 改 S2R 的 w2 byte1 能让 nvdisasm 在
-// SR_TID.X/.Y/.Z 与 SR_CTAID.X/.Y/.Z 之间切换。
-bool special_reg_num(const std::string& name, std::uint8_t& out) {
-    static const std::pair<const char*, std::uint8_t> kMap[] = {
-        {"%tid.x", 0x21},   {"%tid.y", 0x22},   {"%tid.z", 0x23},
-        {"%ctaid.x", 0x25}, {"%ctaid.y", 0x26}, {"%ctaid.z", 0x27},
-    };
-    for (const auto& [n, v] : kMap) {
-        if (name == n) {
-            out = v;
             return true;
         }
     }
@@ -1118,23 +1191,7 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
         return emit_cvta_global(t, begin, end, why);
     }
     if (head == "mov.u32" || head == "mov.b32") {
-        // `.b32` 是「无符号位模式」，与 `.u32` 语义等价：ptxas 对两者**产出同一串 SASS**
-        // （实测 `mov.u32 99` 与 `mov.b32 99` 都是同一编码，见 spike 记录）。
-        // 所以这里共用一条路径，不另开分支。
-        // `mov.u32 %r, %tid.x` 是读特殊寄存器，不是立即数搬移 —— 走 S2R。
-        std::uint8_t sr = 0;
-        if (end - begin == 4 && special_reg_num(t[begin + 3].text, sr)) {
-            Insn insn;
-            insn.op = Op::S2R;
-            insn.dst = reg_of(t[begin + 1].text, why, true);
-            if (insn.dst < 0) {
-                return false;
-            }
-            insn.sr = sr;
-            insns.push_back(insn);
-            return true;
-        }
-        return emit_mov_imm(t, begin, end, why);
+        return emit_mov(t, begin, end, why);
     }
     if (head.rfind("ld.global.", 0) == 0) {
         return emit_ld_global(head, t, begin, end, why);

@@ -12,10 +12,10 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **34/34**，零 SKIP |
+| `make check` | **35/35**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
-| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e`；无卡时记 SKIP（rc=77） |
+| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
 
 ## M0 · PTX 校验（✅ 规则面完成 2026-12-13）
@@ -64,21 +64,30 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-13 复测，`mov.b32` 落地后）**：把 hacc `build/` 下 99 个产物喂
-> `ctxas lower`，只看**第一条**错误 —— **20 个能 lower**。
+> **覆盖率的量法（2026-12-13 复测，`%ntid` 落地后）**：把 hacc `build/` 下 99 个产物喂
+> `ctxas lower`，只看**第一条**错误 —— **22 个能 lower**。
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
-> 真做了 `add.s64/u64` 又回 **13** → `mov.b32` **13 → 20**。）
+> 真做了 `add.s64/u64` 又回 **13** → `mov.b32` **13 → 20** → `%ntid` **20 → 22**。）
 > 其中 86 个是真 kernel，13 个是没有 `.entry` 的 spike 产物。
 > 当前头号阻塞：`mov.u64 <符号地址>`（`%SPL, __local_depot0` / `g_cnt` / `__shared_*`）**18**、
 > **谓词声明超 6 个** **10**（P6 留给 64 位加法的进位 → 用户只能 P0..P5）、
 > 未声明的虚拟寄存器 5、`st.shared` 3、参数类型 3、内联汇编块 `{` 3、`cvt` 2、`abs` 2、
-> `bar.sync` 2、`sqrt` 2、`mov 的立即数不是数字：%r.x` 2。
-> **量法已固化成脚本**：`tests/scripts/lower_coverage.py`（ctest `lower_coverage`，基线 20）。
+> `mad.lo` 2、`bar.sync` 2、`sqrt` 2。
+> **量法已固化成脚本**：`tests/scripts/lower_coverage.py`（ctest `lower_coverage`，基线 22）。
 > 新指令落地后**同步改 CMakeLists 里的 `--baseline` 与本节数字**，否则这条会红 —— 这是故意的。
 
-> ⚠️ **能 lower 的 20 个仍要当心**：`setp.*.s64` / `sub.s64` / `st.global.f64` 等**其它** 64 位
+> ⚠️ **能 lower 的 22 个仍要当心**：`setp.*.s64` / `sub.s64` / `st.global.f64` 等**其它** 64 位
 > 形态仍是明确报错（只做了 `add.s64/u64`）；`add.s64` 现在是真的（进位两半）。
 
+- [x] **`%ntid.x` / `%ntid.y`**（2026-12-13）—— **覆盖率 20 → 22**（+2）。
+      **不是 S2R**，是常量 bank 0x0 的读（ptxas 逐个实测：x→`c[0x0][0x0]`、
+      y→`c[0x0][0x4]`、z→`c[0x0][0x8]`，**步长 4**）。编码走 `imm_is_const = true`
+      （与 `ld.param` 同一条路，编码器无需改）。`%ntid.z` 暂不支持（hacc 产物没出现过）
+      → 明确报错。判据：`test_lower` 的 `kNtid`（形态断言找 `c[0x0][0x0]`/`c[0x0][0x4]`）
+      + 真机 `u32_ntid_e2e`（block_x=8, block_y=3 → 8+3=11）+ 反向验证（y 的偏移
+      0x4→0x8 → 单测与真机**双红** → 回滚绿）。
+      `u32_e2e.py` 加可选 `block_x` / `block_y`（第 6/7 个参数，默认 1）。
+      ⚠️ 教训：**偏移要逐个单独测** —— 早先在一个 x/y 同时出现的样本里误读成「步长 8」。
 - [x] **`mov.b32` 立即数形态**（2026-12-13）—— **覆盖率 13 → 20**（+7）。
       `.b32` 是「无符号位模式」，与 `.u32` 语义等价：**ptxas 对两者产出同一串 SASS**
       （实测 `mov.u32 99` 与 `mov.b32 99` 都是同一编码）→ 共用 `emit_load` 的

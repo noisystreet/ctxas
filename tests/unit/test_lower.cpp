@@ -426,6 +426,56 @@ void check_mov_b32_reg_form_rejected() {
     CHECK(got[0].find("<ERROR>") == 0);
 }
 
+// `mov.u32 %r, %ntid.x` → IMAD.MOV.U32 Rd, RZ, RZ, c[0x0][0x0]（**常量 bank 源，不是 S2R**）。
+// ptxas 实测（逐个单独测）：`%ntid.x` → c[0x0][0x0]、`%ntid.y` → c[0x0][0x4]、
+// `%ntid.z` → c[0x0][0x8]。**步长 4**。
+// `%ntid.z` 暂不支持（hacc 产物没出现过）→ 明确报错，不猜。
+// 判据：形态断言（出现 c[0x0][0x0] / c[0x0][0x4]）+ `%ntid.z` 报错 + 真机 u32_ntid_e2e
+// （block_x=8, block_y=3 → 8+3=11；1×1 启动下恒为 1，分不出对错）。
+const char* kNtid = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0
+)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<3>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, %ntid.x;
+    mov.u32 %r2, %ntid.y;
+    st.global.u32 [%rd1], %r1;
+    st.global.u32 [%rd1], %r2;
+    ret;
+}
+)PTX";
+
+// `%ntid.z` 的常量 bank 偏移随 ptxas 布局变（单独测 z 时落在 0x8，与 y 同偏移）→ 明确报错。
+void check_ntid_z_rejected() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<2>;
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, %ntid.z;
+    st.global.u32 [%rd1], %r1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") == 0);
+    CHECK(got[0].find("ntid") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -755,6 +805,28 @@ int main() {
 
     // --- mov.b32 寄存器搬运形态：明确报错（不在支持范围）---
     check_mov_b32_reg_form_rejected();
+
+    // --- %ntid.x / %ntid.y：走常量 bank 0x0（不是 S2R）---
+    {
+        const std::vector<std::string> got = lower_to_text(kNtid);
+        CHECK(!got.empty());
+        CHECK(got[0].find("<ERROR>") != 0);
+        bool saw_x = false;
+        bool saw_y = false;
+        for (const std::string& line : got) {
+            if (line.find("c[0x0][0x0]") != std::string::npos) {
+                saw_x = true;
+            }
+            if (line.find("c[0x0][0x4]") != std::string::npos) {
+                saw_y = true;
+            }
+        }
+        CHECK(saw_x);
+        CHECK(saw_y);
+    }
+
+    // --- %ntid.z：偏移随 ptxas 布局变 → 明确报错 ---
+    check_ntid_z_rejected();
 
     return ctxas::test::summary("lower");
 }

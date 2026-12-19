@@ -127,7 +127,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 20)
+            $<TARGET_FILE:ctxas> --baseline 22)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
@@ -136,6 +136,14 @@ add_test(NAME u32_movb32_e2e
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_movb32.ptx" 0 99)
 set_tests_properties(u32_movb32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# %ntid.x + %ntid.y：常量 bank 0x0 的读（不是 S2R）。偏移 x=0x0 / y=0x4（步长 4，逐个实测）。
+# **block_x=8, block_y=3** —— 1×1 启动下 %ntid.x 恒为 1，分不出「读对了」还是「读了个 1」。
+# 期望 8+3=11。
+add_test(NAME u32_ntid_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_ntid.ptx" 0 11 0 8 3)
+set_tests_properties(u32_ntid_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # rebuild-cubin 的三种组合回归（自己组装的 cubin 必须能被 driver 接受）。
 # 缺 nvcc / 无卡时脚本返回 77，ctest 记 SKIP。
