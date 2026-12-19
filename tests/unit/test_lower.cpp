@@ -401,10 +401,12 @@ const char* kMovB32 = R"PTX(
 }
 )PTX";
 
-// `mov.b32` 的寄存器搬运形态（`mov.b32 %r2, %f1;`）**还不在支持范围内** ——
-// 它要 reg-reg 编码且跨寄存器类（f32 → b32）。明确报错，不猜（AGENTS 硬约束 2）。
-// 判据：报错而不是静默产出垃圾。
-void check_mov_b32_reg_form_rejected() {
+// `mov.b32 %r1, %f1;`（**寄存器源**的 mov，跨寄存器类 f32 → b32）——
+// 2026-12-19 起**支持**：SASS 里寄存器不分类型（都在 R0..R255），
+// 与 `mov.u32 %r1, %r2` 同一条编码 → `IMAD.MOV.U32 Rd, RZ, RZ, Rs`（opcode 0x7224）。
+// （此前是「明确报错，不猜」—— 因为那时候还没有 reg-reg 的编码。）
+// 判据：不报错，且输出里出现寄存器源的 `IMAD.MOV.U32 ... RZ, RZ, R?`。
+void check_mov_b32_reg_form() {
     const std::string ptx = R"PTX(
 .version 7.0
 .target sm_89
@@ -423,7 +425,14 @@ void check_mov_b32_reg_form_rejected() {
 )PTX";
     const std::vector<std::string> got = lower_to_text(ptx);
     CHECK(!got.empty());
-    CHECK(got[0].find("<ERROR>") == 0);
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_mov_reg = false;
+    for (const std::string& line : got) {
+        if (line.rfind("IMAD.MOV.U32 ", 0) == 0 && line.find("RZ, RZ, R") != std::string::npos) {
+            saw_mov_reg = true;  // IMAD.MOV.U32 Rd, RZ, RZ, Rs（寄存器源）
+        }
+    }
+    CHECK(saw_mov_reg);
 }
 
 // `mov.u32 %r, %ntid.x` → IMAD.MOV.U32 Rd, RZ, RZ, c[0x0][0x0]（**常量 bank 源，不是 S2R**）。
@@ -1236,8 +1245,8 @@ int main() {
         CHECK(saw_ff);
     }
 
-    // --- mov.b32 寄存器搬运形态：明确报错（不在支持范围）---
-    check_mov_b32_reg_form_rejected();
+    // --- mov.b32 寄存器搬运形态：现在支持（reg-reg，IMAD.MOV.U32 Rd, RZ, RZ, Rs）---
+    check_mov_b32_reg_form();
 
     // --- %ntid.x / %ntid.y：走常量 bank 0x0（不是 S2R）---
     {

@@ -87,6 +87,7 @@ void test_bra_cond_golden();
 const char* const kGoldenFiles[] = {
     "imad_mov_imm",
     "imad_mov_imm_small",
+    "imad_mov_reg",
     "imad_mov_const",
     "mov_const",
     "iadd3_reg",

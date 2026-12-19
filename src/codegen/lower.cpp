@@ -258,10 +258,12 @@ bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
         return true;
     }
     const int width = (bits == 64) ? 2 : 1;
-    if (next + width * decl.count > kMaxReg) {
-        why = "通用寄存器声明超过 256 个";
-        return false;
-    }
+    // ⚠️ 2026-12-19：**不再按「声明数」卡 256** —— 真正的分配是 `allocate_registers`
+    // 按**生命期**做的（只有「实际用到」的 vreg 才进 `ranges`），声明数只是上界。
+    // 实测 `e2e_sgemm_reg`：声明 306 个（%r<65> + %f<125> + %rd<60>×2）但只用 209 个。
+    // 真放不下时 `allocate_registers` 会报「寄存器不够用（已用到上限）」。
+    // `next` 仍按声明顺序累加（`RegInfo.base` 是未走分配时的兜底起点，这里只是让它
+    // 保持单调，不再当硬门槛）。
     regs[decl.key] = RegInfo{bits, next, false, {}};
     next += width * decl.count;
     return true;
@@ -1320,6 +1322,18 @@ bool Emitter::emit_mov_imm(const std::vector<Token>& t, std::size_t begin, std::
     if (reg < 0) {
         return false;
     }
+    // **寄存器源**（`mov.u32 %r102, %r1`，2026-12-19）→ `IMAD.MOV.U32 Rd, RZ, RZ, Rs`
+    // （opcode 0x7224，w1=源、w2 低字节=源 —— 见 spike/sass-movreg/）。
+    std::string ignored;
+    const int src = reg_of(t[begin + 3].text, ignored);
+    if (src >= 0) {
+        Insn insn;
+        insn.op = Op::ImadMovReg;
+        insn.dst = reg;
+        insn.src2_reg = src;
+        insns.push_back(insn);
+        return true;
+    }
     std::uint32_t imm = 0;
     if (!parse_u32(t[begin + 3].text, imm)) {
         why = "mov 的立即数不是数字：" + t[begin + 3].text;
@@ -1952,8 +1966,12 @@ int Emitter::pred_of(const std::string& tok, std::string& why, bool is_def) cons
     return it->second.base + (index - 1);
 }
 
-// `setp.<rel>.u32 %p1, %r1, %r2;` → ISETP.<rel>.U32.AND P1, PT, R1, R2, PT
-// 第二源可以是立即数（此时换成 IsetpImm 的 opcode）。
+// `mov.u32` / `mov.b32` / `mov.u64` / `mov.f32` 都走 `emit_mov` 分派。
+// 抽出来压 `emit_load` 的 CCN（加 mov.f32 后它到了 11，上限 10）。
+bool is_mov_head(const std::string& head) {
+    return head == "mov.u32" || head == "mov.b32" || head == "mov.u64" || head == "mov.f32";
+}
+
 bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                         std::size_t end, std::string& why) {
     if (head.rfind("cvta.", 0) == 0) {
@@ -1964,7 +1982,7 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
         }
         return emit_cvta_global(t, begin, end, why);
     }
-    if (head == "mov.u32" || head == "mov.b32" || head == "mov.u64") {
+    if (is_mov_head(head)) {
         return emit_mov(t, begin, end, why);
     }
     if (head.rfind("ld.global.", 0) == 0) {
@@ -2040,6 +2058,8 @@ bool Emitter::emit_cvta_global(const std::vector<Token>& t, std::size_t begin, s
     return true;
 }
 
+// `setp.<rel>.u32 %p1, %r1, %r2;` → ISETP.<rel>.U32.AND P1, PT, R1, R2, PT
+// 第二源可以是立即数（此时换成 IsetpImm 的 opcode）。
 bool Emitter::emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why) {
     if (has_64bit_type(t[begin].text)) {

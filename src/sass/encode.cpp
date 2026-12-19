@@ -233,6 +233,10 @@ std::uint32_t word2_of_reg(const Insn& insn) {
         case Op::ImadMovConst:
         case Op::ImadWide:
             return imad_word2(insn);
+        // 寄存器源：w2 的低字节是源寄存器号（实测 `IMAD.MOV.U32 R0, RZ, RZ, R20`
+        // → w2 = 0x078e0014；ImadMovImm 那里是 0xff = RZ）。
+        case Op::ImadMovReg:
+            return (kImadLop3Word2 & ~0xffu) | static_cast<std::uint32_t>(insn.src2_reg);
         case Op::MovConst:
             return 0x00000f00u;
         case Op::Iadd3:
@@ -414,6 +418,7 @@ std::string format_reg_insn(const Insn& insn) {
     switch (insn.op) {
         case Op::ImadMovImm:
         case Op::ImadMovConst:
+        case Op::ImadMovReg:
         case Op::ImadWide:
             return format_imad(insn);
         case Op::MovConst:

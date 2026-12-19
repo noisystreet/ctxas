@@ -19,6 +19,16 @@
 
 ### Added
 
+- **`mov` 寄存器源 + 去掉「声明数 256」门槛（2026-12-19）** —— `make check` **40 → 40**；
+  **`lower` 覆盖率 31 → 31**（**阻塞下移**：`mov` reg 4 → 0、寄存器超 256 2 → 0）。
+  ① `mov.u32 %r1, %r2`（reg-reg）→ **`IMAD.MOV.U32 Rd, RZ, RZ, Rs`**（opcode 0x7224）：
+  与立即数版 `ImadMovImm`（0x7424）只差 bit 9，且 **w2 的低字节是源寄存器**；
+  `mov.f32` 也进 `emit_mov`（`0f` 前缀的字面量走 `parse_u32`，早就支持）。
+  spike：`spike/sass-movreg/README.md`；golden：`tests/golden/sass/imad_mov_reg.txt`。
+  ② `record_reg_decl` 原来按**声明数**卡 256 —— 但真正的分配是 `allocate_registers`
+  按**生命期**做的（声明数只是上界）：`e2e_sgemm_reg` 声明 306 个、只用 209 个。
+  现在不再用声明数当门槛，真放不下时 `allocate_registers` 报「寄存器不够用」。
+
 - **`%SPL` + `st.local` / `ld.local`（2026-12-19）** —— `make check` **39 → 40**；
   **`lower` 覆盖率 31 → 31**（**阻塞下移**：`%SPL` 7 → 0）。
   `%SPL` = **R1**（stack pointer，prologue 已发 `MOV R1, c[0x0][0x28]`）——

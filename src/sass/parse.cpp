@@ -152,6 +152,22 @@ void refine_fp_from_source(Insn& insn, bool from_reg) {
     }
 }
 
+// `IMAD.MOV.U32 Rd, RZ, RZ, Rs`（**寄存器源的 mov**，2026-12-19）—— 源在 ops[3]
+// （ops[2] 是占位 RZ）。命中就转成 `ImadMovReg`（opcode 0x7224）。
+// 抽出来压 `find_source` 的 CCN（加这条分支后它到了 11，上限 10）。
+bool find_mov_reg_source(const std::vector<std::string>& ops, Insn& insn) {
+    if (insn.op != Op::ImadMovImm || ops.size() < 4) {
+        return false;
+    }
+    const int reg = parse_reg(ops[3]);
+    if (reg < 0) {
+        return false;
+    }
+    insn.op = Op::ImadMovReg;
+    insn.src2_reg = reg;
+    return true;
+}
+
 // 源操作数：`c[0x0][off]` 优先，其次寄存器（reg-reg 形态），最后纯立即数。
 bool find_source(const std::vector<std::string>& ops, Insn& insn) {
     for (const std::string& tok : ops) {
@@ -173,6 +189,9 @@ bool find_source(const std::vector<std::string>& ops, Insn& insn) {
             refine_fp_from_source(insn, true);
             return true;
         }
+    }
+    if (find_mov_reg_source(ops, insn)) {
+        return true;
     }
     for (const std::string& tok : ops) {
         std::uint32_t value = 0;
