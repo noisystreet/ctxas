@@ -121,6 +121,22 @@ add_test(NAME u32_add64_e2e
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_add64.ptx" 4294967292 42 4)
 set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
+# lower 覆盖率：把 hacc 产物喂 `ctxas lower`，断言「能 lower 的个数」不低于基线。
+# 这套数字此前是手跑的（docs/TODO.md 记着「没有脚本或测试盯着」）—— 现在有脚本了。
+# 无 hacc 产物目录时脚本返回 77 → ctest 记 SKIP（不阻塞无 hacc 的环境）。
+# 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
+add_test(NAME lower_coverage
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
+            $<TARGET_FILE:ctxas> --baseline 20)
+set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
+# 此前 `is_load_or_mov` 只认 mov.u32 → 12 个 hacc 产物卡在「不支持的语句：mov.b32」。
+add_test(NAME u32_movb32_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_movb32.ptx" 0 99)
+set_tests_properties(u32_movb32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # rebuild-cubin 的三种组合回归（自己组装的 cubin 必须能被 driver 接受）。
 # 缺 nvcc / 无卡时脚本返回 77，ctest 记 SKIP。
 add_test(NAME rebuild_smoke

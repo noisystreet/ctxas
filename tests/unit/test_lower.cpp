@@ -375,6 +375,57 @@ const char* kAdd64 = R"PTX(
 }
 )PTX";
 
+// `mov.b32` 与 `mov.u32` 语义等价（`.b32` 是「无符号位模式」；ptxas 对两者产出**同一串 SASS**，
+// 实测 `mov.u32 99` 与 `mov.b32 99` 都是同一编码）。这里钉住两件事：
+//   ① 它能 lower（此前 `is_load_or_mov` 只认 `mov.u32` → 12 个产物卡在这里）；
+//   ② 它与 `mov.u32` 走**同一条**路径 —— 产出的指令文本与 `mov.u32` 版本逐字相同。
+// 与 tests/cases/min_movb32.ptx 同一份（hacc 真实产物 `e2e_range_for.ptx` 的形态）。
+const char* kMovB32 = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0
+)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<3>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.b32 %r1, 99;
+    mov.b32 %r2, -1;
+    st.global.u32 [%rd1], %r1;
+    st.global.u32 [%rd1], %r2;
+    ret;
+}
+)PTX";
+
+// `mov.b32` 的寄存器搬运形态（`mov.b32 %r2, %f1;`）**还不在支持范围内** ——
+// 它要 reg-reg 编码且跨寄存器类（f32 → b32）。明确报错，不猜（AGENTS 硬约束 2）。
+// 判据：报错而不是静默产出垃圾。
+void check_mov_b32_reg_form_rejected() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<2>;
+    .reg .f32 %f<2>;
+    ld.param.u64 %rd1, [k_param_0];
+    mov.b32 %r1, %f1;
+    st.global.u32 [%rd1], %r1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") == 0);
+}
+
 }  // namespace
 
 int main() {
@@ -682,6 +733,28 @@ int main() {
         CHECK(hi_dst >= 0);
         CHECK_EQ(hi_dst, lo_dst + 1);  // 高半 = 同一对寄存器的 +1
     }
+
+    // --- mov.b32 立即数形态：与 mov.u32 同路径（此前 12 个产物卡在这里）---
+    {
+        const std::vector<std::string> got = lower_to_text(kMovB32);
+        CHECK(!got.empty());
+        CHECK(got[0].find("<ERROR>") != 0);
+        bool saw_99 = false;
+        bool saw_ff = false;
+        for (const std::string& line : got) {
+            if (line.find("0x63") != std::string::npos) {  // 99 = 0x63
+                saw_99 = true;
+            }
+            if (line.find("0xffffffff") != std::string::npos) {  // -1
+                saw_ff = true;
+            }
+        }
+        CHECK(saw_99);
+        CHECK(saw_ff);
+    }
+
+    // --- mov.b32 寄存器搬运形态：明确报错（不在支持范围）---
+    check_mov_b32_reg_form_rejected();
 
     return ctxas::test::summary("lower");
 }

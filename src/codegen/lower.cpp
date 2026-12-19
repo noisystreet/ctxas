@@ -839,7 +839,9 @@ bool special_reg_num(const std::string& name, std::uint8_t& out) {
 }
 
 bool is_load_or_mov(const std::string& head) {
-    return head.rfind("ld.", 0) == 0 || head == "mov.u32" || head.rfind("cvta.", 0) == 0;
+    // `mov.b32` 与 `mov.u32` 语义等价（ptxas 两者产出同一串 SASS，见 emit_load 的注释）。
+    return head.rfind("ld.", 0) == 0 || head == "mov.u32" || head == "mov.b32" ||
+           head.rfind("cvta.", 0) == 0;
 }
 
 bool arith_op(const std::string& head, Insn& insn) {
@@ -1115,7 +1117,10 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
         }
         return emit_cvta_global(t, begin, end, why);
     }
-    if (head == "mov.u32") {
+    if (head == "mov.u32" || head == "mov.b32") {
+        // `.b32` 是「无符号位模式」，与 `.u32` 语义等价：ptxas 对两者**产出同一串 SASS**
+        // （实测 `mov.u32 99` 与 `mov.b32 99` 都是同一编码，见 spike 记录）。
+        // 所以这里共用一条路径，不另开分支。
         // `mov.u32 %r, %tid.x` 是读特殊寄存器，不是立即数搬移 —— 走 S2R。
         std::uint8_t sr = 0;
         if (end - begin == 4 && special_reg_num(t[begin + 3].text, sr)) {
