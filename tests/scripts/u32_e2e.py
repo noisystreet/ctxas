@@ -15,6 +15,7 @@
 只做形态断言（寄存器号不相撞）不够，得让它在显卡上**算出 45**（修之前是 0）。
 """
 import ctypes
+import os
 import shutil
 import struct
 import subprocess
@@ -29,6 +30,18 @@ CONTAINER_SRC = (
     'extern "C" __global__ void k(unsigned long long o, unsigned n) '
     "{ ((unsigned*)o)[0] = n; }\n"
 )
+
+# 自定义容器（2026-12-19）：`CTXAS_E2E_CONTAINER=<file.cu>` 时用那个文件当容器。
+# 为什么需要：struct 参数（`.param .align 4 .b8 name[12]`）的签名与默认容器不同
+# （默认是 `k(unsigned long long o, unsigned n)`）。容器变了，**实参也得变** ——
+# 所以自定义容器时只跑「launch + sync」，数值断言交给用例自己（或跳过）。
+def container_src() -> tuple[str, bool]:
+    """返回 (源码, 是否自定义)。"""
+    import os
+    path = os.environ.get("CTXAS_E2E_CONTAINER", "")
+    if path:
+        return Path(path).read_text(encoding="utf-8"), True
+    return CONTAINER_SRC, False
 
 
 def text_insns(cubin: bytes) -> int:
@@ -77,10 +90,25 @@ def run_cuda(cubin_path: Path, n: int, expect: int, o_offset: int = 0,
         # 坑：传设备指针的**值**（不是 addressof）。
         p0 = ctypes.c_uint64(dptr.value + o_offset)
         p1 = ctypes.c_uint32(n)
-        params = (ctypes.c_void_p * 2)(
-            ctypes.cast(ctypes.byref(p0), ctypes.c_void_p),
-            ctypes.cast(ctypes.byref(p1), ctypes.c_void_p),
-        )
+        # struct 参数模式（2026-12-19）：`CTXAS_E2E_STRUCT=1` 时实参换成
+        # `(dim3v{1,2,3}, o)` —— 与 `tests/cases/struct_cont.cu` 的
+        # `k(dim3v d, unsigned long long o)` 对齐。
+        # 为什么：struct 参数的容器签名与默认容器不同，实参布局也得跟着换。
+        # ⚠️ struct 参数**打包成 12 字节连续内存**（驱动 API 的 kernelParams
+        #    是「每个参数一个指针」—— struct 是 1 个参数，不是 3 个）。
+        struct_mode = os.environ.get("CTXAS_E2E_STRUCT", "") == "1"
+        if struct_mode:
+            sd = (ctypes.c_uint32 * 3)(1, 2, 3)  # dim3v{1,2,3} —— 12 字节连续
+            so = ctypes.c_uint64(dptr.value + o_offset)
+            params = (ctypes.c_void_p * 2)(
+                ctypes.cast(ctypes.byref(sd), ctypes.c_void_p),
+                ctypes.cast(ctypes.byref(so), ctypes.c_void_p),
+            )
+        else:
+            params = (ctypes.c_void_p * 2)(
+                ctypes.cast(ctypes.byref(p0), ctypes.c_void_p),
+                ctypes.cast(ctypes.byref(p1), ctypes.c_void_p),
+            )
         if cu.cuLaunchKernel(fn, 1, 1, 1, block_x, block_y, 1, 0, None, params, None) != 0:
             return "launch 失败"
         if cu.cuCtxSynchronize() != 0:
@@ -114,7 +142,8 @@ def main() -> int:
     with tempfile.TemporaryDirectory(prefix="u32-e2e.") as tmp:
         work = Path(tmp)
         src = work / "c.cu"
-        src.write_text(CONTAINER_SRC, encoding="utf-8")
+        csrc, custom = container_src()
+        src.write_text(csrc, encoding="utf-8")
         base = work / "base.cubin"
         try:
             subprocess.run(["nvcc", "-cubin", f"-arch={ARCH}", str(src), "-o", str(base)],

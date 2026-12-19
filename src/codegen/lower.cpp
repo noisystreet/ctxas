@@ -37,6 +37,10 @@ struct Param {
     std::string name;
     std::uint32_t offset = 0;
     int bytes = 0;
+    // `.param .align N` 的 N（对齐要求）—— 2026-12-19 加：
+    // struct 参数 `.param .align 16 .b8 name[16]` 后面那个参数的偏移要按 16 对齐
+    // （实测 ptxas：`c[0x0][0x160]` 的 struct 之后是 `c[0x0][0x170]`，不是 0x16c）。
+    int align = 1;
 };
 
 struct RegInfo {
@@ -318,6 +322,50 @@ std::map<std::string, std::uint32_t> collect_shared_offsets(const std::vector<To
     return out;
 }
 
+// 跳过 `.align N`（若有），返回类型 token 的位置；`align` 记下 N。
+std::size_t skip_align(const std::vector<Token>& tokens, std::size_t j, std::size_t end,
+                       int& align) {
+    align = 1;
+    if (j + 1 < end && tokens[j].text == ".align") {
+        align = static_cast<int>(std::strtoul(tokens[j + 1].text.c_str(), nullptr, 0));
+        return j + 2;
+    }
+    return j;
+}
+
+// 解析一个 `.param` 声明（从 `.param` 那个 token 起）。
+// 两种形态：
+//   1) 标量：`.param` `.u64` `NAME`                 —— 大小 = bits_of_type/8
+//   2) struct：`.param` [`.align` N] `.b8` `NAME` `[` `SIZE` `]` —— 大小 = SIZE
+//      （2026-12-19 加：hacc 产物里 `dim3_kernel_param_0[12]` 这种）
+// 返回 false = 形态不认识（调用方会报「不支持的参数类型」）。
+bool parse_param_decl(const std::vector<Token>& tokens, std::size_t i, std::size_t end, Param& p) {
+    const std::size_t j = skip_align(tokens, i + 1, end, p.align);
+    if (j >= end) {
+        return false;
+    }
+    if (tokens[j].text == ".b8") {
+        // struct 参数：`.b8` `NAME` `[` `SIZE` `]`
+        if (j + 4 >= end || tokens[j + 2].text != "[" || tokens[j + 4].text != "]") {
+            return false;
+        }
+        p.name = tokens[j + 1].text;
+        p.bytes = static_cast<int>(std::strtoul(tokens[j + 3].text.c_str(), nullptr, 0));
+        return p.bytes > 0;
+    }
+    // 标量：`.u64` `NAME`（后面可能还有 `,` 或 `)`）
+    if (j + 1 >= end) {
+        return false;
+    }
+    const int bits = bits_of_type(tokens[j].text);
+    if (bits <= 0) {
+        return false;
+    }
+    p.name = tokens[j + 1].text;
+    p.bytes = bits / 8;
+    return p.bytes > 0;
+}
+
 std::vector<Param> collect_params(const std::vector<Token>& tokens, std::size_t begin,
                                   std::size_t end) {
     std::vector<Param> params;
@@ -327,11 +375,19 @@ std::vector<Param> collect_params(const std::vector<Token>& tokens, std::size_t 
             continue;
         }
         Param p;
-        p.name = tokens[i + 2].text;
-        p.bytes = bits_of_type(tokens[i + 1].text) / 8;
+        if (!parse_param_decl(tokens, i, end, p)) {
+            // 形态不认识 —— 仍 push 一个 bytes=0 的占位，让 check_params 报错
+            p.name = tokens[i + 1].text;
+            p.bytes = 0;
+        }
         p.offset = offset;
         if (p.bytes > 0) {
             offset += static_cast<std::uint32_t>(p.bytes);
+            // 下一个参数按 align 对齐（实测 ptxas：`.align 16` 的 struct 之后是 0x170）
+            if (p.align > 1 && (offset % static_cast<std::uint32_t>(p.align)) != 0) {
+                offset += static_cast<std::uint32_t>(p.align) -
+                          (offset % static_cast<std::uint32_t>(p.align));
+            }
         }
         params.push_back(p);
     }
@@ -736,6 +792,9 @@ class Emitter {
    private:
     bool emit_ld_param(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
+    // 向量加载：`ld.param.v4.f32 {%f1,%f2,%f3,%f4}, [name]` → 4 条 MOV。
+    bool emit_ld_param_vec(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                           std::string& why);
     bool emit_mov_imm(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                       std::string& why);
     bool emit_mov(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -851,7 +910,116 @@ int Emitter::reg_of(const std::string& tok, std::string& why, bool is_def) {
     return it->second.base + (it->second.bits == 64 ? (index - 1) * 2 : (index - 1));
 }
 
+// 解析访存地址 token：`%rd1` 或 `%rd1+4`（PTX 的 `[%rd1+4]` 形态）。
+// 返回 false = 不是这两种形态（不猜）。
+// 为什么需要：hacc 产物里有 `st.global.u32 [%rd1+4], %r9` 这种带偏移的地址
+// （`%rd1+4` 被 tokenize 成一个 token —— `+` 不是结构字符）。
+// 也用于 `ld.param.u32 %r, [dim3_kernel_param_0+8]`（struct 字段）。
+bool parse_addr_tok(const std::string& tok, std::string& reg_tok, std::uint32_t& offset) {
+    offset = 0;
+    const std::size_t plus = tok.find('+');
+    if (plus == std::string::npos) {
+        reg_tok = tok;
+        return true;
+    }
+    reg_tok = tok.substr(0, plus);
+    const std::string off = tok.substr(plus + 1);
+    if (off.empty()) {
+        return false;
+    }
+    offset = static_cast<std::uint32_t>(std::strtoul(off.c_str(), nullptr, 0));
+    return true;
+}
+
+// 向量加载的 lane 数（`ld.param.v4.f32` → 4、`v2.u32` → 2）。0 = 不认识。
+int vec_lanes(const std::string& type) {
+    if (type == "ld.param.v4.f32") {
+        return 4;
+    }
+    if (type == "ld.param.v2.u32") {
+        return 2;
+    }
+    return 0;
+}
+
+// 从 `{` 到 `}` 之间收集寄存器名（跳过 `,` / `{`）。返回 false = 没找到 `}`。
+bool collect_vec_regs(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                      std::vector<std::string>& dsts, std::size_t& close) {
+    close = 0;
+    for (std::size_t i = begin; i < end; ++i) {
+        if (t[i].text == "}") {
+            close = i;
+            break;
+        }
+    }
+    if (close == 0) {
+        return false;
+    }
+    for (std::size_t i = begin + 1; i < close; ++i) {
+        if (t[i].text != "," && t[i].text != "{") {
+            dsts.push_back(t[i].text);
+        }
+    }
+    return true;
+}
+
+// 向量加载：`ld.param.v4.f32 {%f1,%f2,%f3,%f4}, [name]` → 4 条 MOV（ptxas 实测：
+// 展开成 `MOV Rd, c[0x0][off+k*4]`，**不需要新指令**）。
+// token 形态：`ld.param.v4.f32` `{` `%f1` `,` `%f2` `,` `%f3` `,` `%f4` `}` `,` `[` `name` `]`
+// 返回 false = 形态不认识。
+bool Emitter::emit_ld_param_vec(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                                std::string& why) {
+    const std::string& type = t[begin].text;
+    const int lanes = vec_lanes(type);
+    if (lanes == 0) {
+        why = "不支持的向量 ld.param：" + type;
+        return false;
+    }
+    std::vector<std::string> dsts;
+    std::size_t close = 0;
+    if (!collect_vec_regs(t, begin, end, dsts, close)) {
+        why = "ld.param 向量形态不认识：" + type;
+        return false;
+    }
+    if (close + 3 >= end || t[close + 2].text != "[") {
+        why = "ld.param 向量形态不认识：" + type;
+        return false;
+    }
+    // `[` 后面是参数名（可能带 +off）
+    std::string name;
+    std::uint32_t field_off = 0;
+    if (!parse_addr_tok(t[close + 3].text, name, field_off)) {
+        why = "ld.param 向量的地址形态不认识：" + t[close + 3].text;
+        return false;
+    }
+    const Param* p = find_param(params_, name);
+    if (p == nullptr) {
+        why = "未知参数：" + name;
+        return false;
+    }
+    if (static_cast<int>(dsts.size()) != lanes) {
+        why = "ld.param 向量的寄存器个数不对：" + type;
+        return false;
+    }
+    const std::uint32_t base_off = p->offset + field_off;
+    for (int k = 0; k < lanes; ++k) {
+        const int reg = reg_of(dsts[static_cast<std::size_t>(k)], why, true);
+        if (reg < 0) {
+            return false;
+        }
+        Insn insn;
+        insn.op = Op::MovConst;
+        insn.dst = reg;
+        insn.imm = base_off + static_cast<std::uint32_t>(k * 4);
+        insn.imm_is_const = true;
+        insns.push_back(insn);
+    }
+    return true;
+}
+
 // `ld.param.u64 %rd1, [k_param_0]` → 两条 MOV（低/高 32 位）。
+// 参数名可以带偏移（struct 字段）：`[dim3_kernel_param_0+8]` ——
+// 偏移进 `p->offset` 之上（`parse_addr_tok` 拆 `name+off`）。
 bool Emitter::emit_ld_param(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                             std::string& why) {
     if (end < begin + 5) {
@@ -859,7 +1027,13 @@ bool Emitter::emit_ld_param(const std::vector<Token>& t, std::size_t begin, std:
         return false;
     }
     const std::string& dst = t[begin + 1].text;
-    const std::string& name = t[begin + 4].text;
+    // `[name]` 或 `[name+off]`（struct 字段）
+    std::string name;
+    std::uint32_t field_off = 0;
+    if (!parse_addr_tok(t[begin + 4].text, name, field_off)) {
+        why = "ld.param 的地址形态不认识：" + t[begin + 4].text;
+        return false;
+    }
     const Param* p = find_param(params_, name);
     if (p == nullptr) {
         why = "未知参数：" + name;
@@ -869,6 +1043,7 @@ bool Emitter::emit_ld_param(const std::vector<Token>& t, std::size_t begin, std:
     if (reg < 0) {
         return false;
     }
+    const std::uint32_t base_off = p->offset + field_off;
     const std::string& type = t[begin].text;
     if (type == "ld.param.u64") {
         if (p->bytes != 8) {
@@ -880,7 +1055,7 @@ bool Emitter::emit_ld_param(const std::vector<Token>& t, std::size_t begin, std:
             Insn insn;
             insn.op = Op::MovConst;
             insn.dst = reg + half;
-            insn.imm = p->offset + static_cast<std::uint32_t>(half * 4);
+            insn.imm = base_off + static_cast<std::uint32_t>(half * 4);
             insn.imm_is_const = true;
             insns.push_back(insn);
         }
@@ -892,7 +1067,7 @@ bool Emitter::emit_ld_param(const std::vector<Token>& t, std::size_t begin, std:
         Insn insn;
         insn.op = Op::ImadMovConst;
         insn.dst = reg;
-        insn.imm = p->offset;
+        insn.imm = base_off;
         insn.imm_is_const = true;
         insns.push_back(insn);
         return true;
@@ -1044,26 +1219,6 @@ bool Emitter::emit_ntid(const std::vector<Token>& t, std::size_t begin, std::siz
     insn.imm = offset;
     insn.imm_is_const = true;
     insns.push_back(insn);
-    return true;
-}
-
-// 解析访存地址 token：`%rd1` 或 `%rd1+4`（PTX 的 `[%rd1+4]` 形态）。
-// 返回 false = 不是这两种形态（不猜）。
-// 为什么需要：hacc 产物里有 `st.global.u32 [%rd1+4], %r9` 这种带偏移的地址
-// （`%rd1+4` 被 tokenize 成一个 token —— `+` 不是结构字符）。
-bool parse_addr_tok(const std::string& tok, std::string& reg_tok, std::uint32_t& offset) {
-    offset = 0;
-    const std::size_t plus = tok.find('+');
-    if (plus == std::string::npos) {
-        reg_tok = tok;
-        return true;
-    }
-    reg_tok = tok.substr(0, plus);
-    const std::string off = tok.substr(plus + 1);
-    if (off.empty()) {
-        return false;
-    }
-    offset = static_cast<std::uint32_t>(std::strtoul(off.c_str(), nullptr, 0));
     return true;
 }
 
@@ -1546,6 +1701,10 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
     }
     if (head.rfind("ld.shared.", 0) == 0) {
         return emit_ld_shared(head, t, begin, end, why);
+    }
+    // 向量 ld.param（`ld.param.v4.f32 {%f1,...}, [name]`）—— 展开成 N 条 MOV。
+    if (head.rfind("ld.param.v", 0) == 0) {
+        return emit_ld_param_vec(t, begin, end, why);
     }
     return emit_ld_param(t, begin, end, why);
 }

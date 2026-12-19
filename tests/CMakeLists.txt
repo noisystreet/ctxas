@@ -127,7 +127,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 28)
+            $<TARGET_FILE:ctxas> --baseline 31)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
@@ -151,6 +151,18 @@ add_test(NAME u32_shared_e2e
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_shared.ptx" 0 42)
 set_tests_properties(u32_shared_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# struct 参数 + 向量加载：`out[0] = d.x + d.y + d.z = 6`。
+# 覆盖 `.param .align 4 .b8 k_param_0[12]`（struct 参数）+ `ld.param.u32 [k_param_0+8]`
+# （带偏移的 param 读）+ `ld.param.v2.u32 {%r2,%r3}, [k_param_0]`（向量加载）。
+# 容器换成 `tests/cases/struct_cont.cu`（`k(dim3v d, unsigned long long o)`）——
+# 用 `CTXAS_E2E_CONTAINER` 指定；实参也换成 struct（`CTXAS_E2E_STRUCT=1`）。
+add_test(NAME u32_struct_param_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_struct_param.ptx" 0 6)
+set_tests_properties(u32_struct_param_e2e PROPERTIES
+    ENVIRONMENT "CTXAS_E2E_CONTAINER=${CTXAS_CASES}/struct_cont.cu;CTXAS_E2E_STRUCT=1"
+    SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # `.u32` shared 标量 + 符号名做地址：out[0] = s0 + s1 = 42 + 7 = 49。
 # 覆盖 `.shared .u32 s0/s1;` + `st.shared.u32 [s0], %r`（STS [RZ.64]）+ LDS。

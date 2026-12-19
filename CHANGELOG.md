@@ -19,6 +19,22 @@
 
 ### Added
 
+- **struct 参数 + 向量加载（2026-12-19）** —— `make check` **38 → 39**；
+  **`lower` 覆盖率 28 → 31**（+3）。
+  ① **struct 参数**：`.param .align 16 .b8 k_param_0[12]` —— `parse_param_decl`
+  认 `.b8 NAME[SIZE]` + 记 `.align N`；`collect_params` 按 align 对齐
+  （实测 ptxas：`.align 16` 的 struct 之后是 **0x170**，不是 0x16c）。
+  ② **带偏移的 param 读**：`ld.param.u32 %r1, [k_param_0+8]` → `c[0x0][0x168]`。
+  ③ **向量加载**：`ld.param.v4.f32 {%f1,%f2,%f3,%f4}, [name]` → **展开成 4 条 MOV**
+  （ptxas 实测：`MOV Rd, c[0x0][off+k*4]`，**不需要新指令**）。
+  判据：`test_lower` 的 `check_struct_param`（0x160/0x164/0x168 + `!saw_16c`）+
+  真机 `u32_struct_param_e2e`（out[0] = d.x+d.y+d.z = 6）+ 反向验证
+  （对齐写错 → 两个都红）。
+  ⚠️ **反向验证的教训**：第一次注入「对齐写错」时 `test_lower` 仍绿 ——
+  因为断言只查 `saw_170`，而 `k_param_1` 的**高半**恰好也是 0x170。
+  改成 `CHECK(!saw_16c)`（不该出现的未对齐偏移）才抓到。
+  顺带：`u32_e2e.py` 加 `CTXAS_E2E_CONTAINER` / `CTXAS_E2E_STRUCT`（自定义容器 + struct 实参）。
+
 - **`.u32` shared 标量 + 符号名做地址（2026-12-19）** —— `make check` **37 → 38**；
   **`lower` 覆盖率 25 → 28**（+3）。
   hacc 产物里有 `.shared .align 4 .u32 __shared_A_$_0;`（标量，不是 `.b8` 数组）+

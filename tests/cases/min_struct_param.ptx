@@ -1,0 +1,33 @@
+//
+// struct 参数 + 向量加载 e2e：`out[0] = d.x + d.y + d.z`（= 1 + 2 + 3 = 6）。
+//
+// 覆盖（2026-12-19）：
+//   1. `.param .align 4 .b8 k_param_0[12]` —— **struct 参数**（不是标量）
+//   2. `ld.param.u32 %r1, [k_param_0+8]` —— **带偏移的 param 读**（struct 字段）
+//   3. `ld.param.v2.u32 {%r2, %r3}, [k_param_0]` —— **向量加载**（展开成 2 条 MOV）
+//
+// 容器：`tests/cases/struct_cont.cu`（`k(struct {x,y,z}, unsigned long long o)`）——
+// 用 `CTXAS_E2E_CONTAINER` 指定（默认容器是 `k(u64 o, u32 n)`，签名不同）。
+//
+// 判据：真机跑出 out[0] == 6（1+2+3）。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+	.param .align 16 .b8 k_param_0[12],
+	.param .u64 k_param_1
+)
+{
+	.reg .b32 %r<8>;
+	.reg .b64 %rd<2>;
+
+	ld.param.u32 %r1, [k_param_0+8];
+	ld.param.v2.u32 {%r2, %r3}, [k_param_0];
+	ld.param.u64 %rd1, [k_param_1];
+	add.u32 %r4, %r2, %r3;
+	add.u32 %r5, %r4, %r1;
+	st.global.u32 [%rd1], %r5;
+	ret;
+}

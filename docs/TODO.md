@@ -12,10 +12,10 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **38/38**，零 SKIP |
+| `make check` | **39/39**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
-| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_bar_e2e`；无卡时记 SKIP（rc=77） |
+| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
 
 ## M0 · PTX 校验（✅ 规则面完成 2026-12-13）
@@ -86,14 +86,18 @@
       与 shared/global 的编码可能不同）。
       ⚠️ 这条链还带 `atom.global` + 内联汇编块 `{`（见 ④）。
 
-- [ ] **③ struct 参数（`.param .align 4 .b8 name[12]`，3 个产物）** ——
+- [x] **③ struct 参数 + 向量加载（2026-12-19 完成，覆盖率 28 → 31）** ——
       `collect_params` 用 `bits_of_type(tokens[i+1])` 算字节数，但 struct 参数的
-      token 序列是 `.param` `.align` `4` `.b8` `name` `[` `12` `]` ——
+      token 序列是 `.param` `.align` `N` `.b8` `name` `[` `12` `]` ——
       `tokens[i+1]` 是 `.align`，`bits_of_type` 返回 0 → 报「不支持的参数类型」。
-      要做：**解析 `.b8` 数组参数**（大小 = `[N]` 里的 N），按字节累加偏移。
-      然后 `ld.param.u32 %r, [name+8]` 就能按 `name+8` 的偏移读。
+      现在：`parse_param_decl` 认 `.b8 NAME[SIZE]`（struct）+ 记 `.align N`；
+      `collect_params` 按 align 对齐（实测：`.align 16` 的 struct 之后是 0x170，不是 0x16c）；
+      `emit_ld_param` 支持 `[name+off]`（struct 字段）；
+      `emit_ld_param_vec` 展开 `ld.param.v4.f32` / `v2.u32` 成 N 条 MOV。
       **解锁 3 个**（`e2e_dim3_param` / `e2e_vector_type` / `m33_probe`）。
-      ⚠️ 这是**纯解析**（不用新 SASS 指令）—— 投入最小、最该先做。
+      判据：`test_lower` 的 `check_struct_param`（0x160/0x164/0x168 + `!saw_16c`）+
+      真机 `u32_struct_param_e2e`（out[0] = d.x+d.y+d.z = 6）+ 反向验证
+      （对齐写错 → 两个都红）。
 
 - [ ] **④ 内联汇编块 `{ ... }`（3 个产物）** —— hacc 产物里有
       `{ .reg .s32 temp; neg.s32 temp, %r12; atom.global.add.u32 ...; }` 这种
@@ -115,22 +119,22 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-19 复测，`.u32` shared 标量 + 符号名做地址后）**：把 hacc `build/` 下 99 个产物喂
-> `ctxas lower`，只看**第一条**错误 —— **28 个能 lower**。
+> **覆盖率的量法（2026-12-19 复测，struct 参数 + 向量加载后）**：把 hacc `build/` 下 99 个产物喂
+> `ctxas lower`，只看**第一条**错误 —— **31 个能 lower**。
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
 > 真做了 `add.s64/u64` 又回 **13** → `mov.b32` **13 → 20** → `%ntid` **20 → 22** →
 > shared 访存 + shared 符号 **22 → 22** → `bar.sync` **22 → 25** →
-> 谓词按使用分配 + 访存偏移 **25 → 25** → `.u32` shared 标量 + 符号名做地址 **25 → 28**（+3）。）
+> 谓词按使用分配 + 访存偏移 **25 → 25** → `.u32` shared 标量 + 符号名做地址 **25 → 28** →
+> struct 参数 + 向量加载 **28 → 31**（+3）。）
 > 其中 86 个是真 kernel，13 个是没有 `.entry` 的 spike 产物。
 > 当前头号阻塞（**按「基础功能」归类，见上面那一节**）：
-> **谓词超限 5**（→ ①谓词复用）、**`%SPL` 5**（→ ②）、**struct 参数 3**（→ ③）、
-> **内联汇编块 `{` 3**（→ ④）、**寄存器超 256 2**（→ ⑤）、**全局符号 4**（→ ⑥）；
+> **谓词超限 5**（→ ①谓词复用）、**`%SPL` 5**（→ ②）、**内联汇编块 `{` 3**（→ ④）、
+> **寄存器超 256 2**（→ ⑤）、**全局符号 4**（→ ⑥）；
 > 以及指令类：`mad.lo.s32` 4、`cvt.*` 6、`sqrt.rn.f32` 2、`abs.s32` 2、
 > `ld.global.u16` 2、`cp.async` 2、`wmma` 1、`trap` 1、`mov.pred` 1、`max.s32` 1。
 >
-> **建议顺序**：**③ struct 参数**（纯解析、不碰 SASS、解锁 3）→ **① 谓词复用**
-> （解锁 5，但要做 CFG 活跃性）→ **④ 内联汇编块**（解锁 3）→ **② `%SPL`**
-> （解锁 5，但链长：要 st.local + atom）→ **⑤ 寄存器压力** → **⑥ cubin 全局区**。
+> **下一步**：**① 谓词复用**（解锁 5，但要做 CFG 活跃性）→ **④ 内联汇编块**（解锁 3）→
+> **② `%SPL`**（解锁 5，但链长：要 st.local + atom）→ **⑤ 寄存器压力** → **⑥ cubin 全局区**。
 >
 > ⚠️ **`.u32` shared 标量 + 符号名做地址**（2026-12-19）：hacc 产物里有
 > `.shared .align 4 .u32 __shared_A_$_0;`（标量，不是 `.b8` 数组）+ `st.shared.u32 [__shared_A_$_0], %r`

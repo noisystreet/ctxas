@@ -719,6 +719,66 @@ void check_shared_scalar_sym() {
     CHECK(saw_sts4);
 }
 
+// struct 参数 + 向量加载（2026-12-19）：
+//   `.param .align 4 .b8 k_param_0[12]` → struct 参数（大小 12）
+//   `ld.param.u32 %r1, [k_param_0+8]` → 带偏移的 param 读（`c[0x0][0x168]`）
+//   `ld.param.v2.u32 {%r2,%r3}, [k_param_0]` → 展开成 2 条 MOV（0x160 / 0x164）
+// 判据：偏移与 ptxas 对照一致（0x160 / 0x164 / 0x168）。
+void check_struct_param() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .align 16 .b8 k_param_0[12],
+    .param .u64 k_param_1
+)
+{
+    .reg .b32 %r<8>;
+    .reg .b64 %rd<2>;
+
+    ld.param.u32 %r1, [k_param_0+8];
+    ld.param.v2.u32 {%r2, %r3}, [k_param_0];
+    ld.param.u64 %rd1, [k_param_1];
+    add.u32 %r4, %r2, %r3;
+    add.u32 %r5, %r4, %r1;
+    st.global.u32 [%rd1], %r5;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_168 = false;
+    bool saw_160 = false;
+    bool saw_164 = false;
+    bool saw_170 = false;
+    bool saw_16c = false;
+    for (const std::string& line : got) {
+        if (line.find("c[0x0][0x168]") != std::string::npos) {
+            saw_168 = true;  // k_param_0+8（struct 字段）
+        }
+        if (line.find("c[0x0][0x160]") != std::string::npos) {
+            saw_160 = true;  // v2 的第 1 个
+        }
+        if (line.find("c[0x0][0x164]") != std::string::npos) {
+            saw_164 = true;  // v2 的第 2 个
+        }
+        if (line.find("c[0x0][0x170]") != std::string::npos) {
+            saw_170 = true;  // k_param_1 的低半（.align 16 对齐）
+        }
+        if (line.find("c[0x0][0x16c]") != std::string::npos) {
+            saw_16c = true;  // 不该出现（未对齐的偏移）
+        }
+    }
+    CHECK(saw_168);
+    CHECK(saw_160);
+    CHECK(saw_164);
+    CHECK(saw_170);
+    CHECK(!saw_16c);  // 对齐写错时 0x16c 会出现 —— 这条钉住「必须对齐」
+}
+
 // 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
 void check_global_symbol_rejected() {
     const std::string ptx = R"PTX(
@@ -1107,6 +1167,7 @@ int main() {
     check_pred_by_usage();
     check_mem_offset();
     check_shared_scalar_sym();
+    check_struct_param();
 
     return ctxas::test::summary("lower");
 }
