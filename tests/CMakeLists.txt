@@ -152,6 +152,20 @@ add_test(NAME u32_shared_e2e
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_shared.ptx" 0 42)
 set_tests_properties(u32_shared_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
+# local 空间（`%SPL` + `st.local`/`ld.local`）：out[0] = n = 42。
+# 覆盖 `.local .align 4 .b8 __local_depot0[16]` + `mov.u64 %SPL, __local_depot0`
+# （栈帧分配 `IADD3 R1, R1, -0x10, RZ`）+ `st.local.u32` → STL + `ld.local.u32` → LDL。
+# 容器：`tests/cases/local_cont.cu`（同签名，但 kernel 里有 local 用法 ——
+# `.nv.info` 的 FRAME_SIZE 16 与 PTX 的 [16] 对上）。
+# ⚠️ 还要 `CTXAS_E2E_KEEP_PROLOGUE=1` —— 脚本默认会删 `IMAD.MOV.U32 R1, ...`
+# （stack pointer），local 用例必须留着它。
+add_test(NAME u32_local_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_local.ptx" 42 42)
+set_tests_properties(u32_local_e2e PROPERTIES
+    ENVIRONMENT "CTXAS_E2E_CONTAINER=${CTXAS_CASES}/local_cont.cu;CTXAS_E2E_KEEP_PROLOGUE=1"
+    SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # struct 参数 + 向量加载：`out[0] = d.x + d.y + d.z = 6`。
 # 覆盖 `.param .align 4 .b8 k_param_0[12]`（struct 参数）+ `ld.param.u32 [k_param_0+8]`
 # （带偏移的 param 读）+ `ld.param.v2.u32 {%r2,%r3}, [k_param_0]`（向量加载）。

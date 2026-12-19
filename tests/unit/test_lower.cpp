@@ -832,6 +832,60 @@ void check_pred_reuse() {
     CHECK(max_pred <= 5);  // 8 个谓词 → 复用后物理号不超过 P5
 }
 
+// local 空间（2026-12-19）：`.local` + `%SPL` + `st.local` / `ld.local`。
+//   `mov.u64 %SPL, __local_depot0` → 栈帧分配 `IADD3 R1, R1, -<size>, RZ`
+//     （size 向上对齐 8；实测 ptxas：4→8、12→16、36→40、64→64）
+//   `st.local.u32 [%rd2], %r1` → `STL [Rn], Rm`
+//   `ld.local.u32 %r2, [%rd2]` → `LDL Rd, [Rn]`
+// 判据：栈帧的立即数（-16 = 0xfffffff0）+ STL/LDL 都出现。
+void check_local_spl() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0,
+    .param .u32 k_param_1
+)
+{
+    .local .align 4 .b8 __local_depot0[16];
+    .reg .b64 %SPL;
+    .reg .b64 %rd<3>;
+    .reg .b32 %r<4>;
+
+    mov.u64 %SPL, __local_depot0;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    add.u64 %rd2, %SPL, 0;
+    st.local.u32 [%rd2], %r1;
+    ld.local.u32 %r2, [%rd2];
+    st.global.u32 [%rd1], %r2;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_frame = false;
+    bool saw_stl = false;
+    bool saw_ldl = false;
+    for (const std::string& line : got) {
+        if (line.find("0xfffffff0") != std::string::npos) {
+            saw_frame = true;  // IADD3 R1, R1, -0x10 = 栈帧分配
+        }
+        if (line.rfind("STL ", 0) == 0) {
+            saw_stl = true;
+        }
+        if (line.rfind("LDL ", 0) == 0) {
+            saw_ldl = true;
+        }
+    }
+    CHECK(saw_frame);
+    CHECK(saw_stl);
+    CHECK(saw_ldl);
+}
+
 // 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
 void check_global_symbol_rejected() {
     const std::string ptx = R"PTX(
@@ -1222,6 +1276,7 @@ int main() {
     check_shared_scalar_sym();
     check_struct_param();
     check_pred_reuse();
+    check_local_spl();
 
     return ctxas::test::summary("lower");
 }

@@ -12,10 +12,10 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **39/39**，零 SKIP |
+| `make check` | **40/40**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
-| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e`；无卡时记 SKIP（rc=77） |
+| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
 
 ## M0 · PTX 校验（✅ 规则面完成 2026-12-13）
@@ -79,14 +79,20 @@
       判据：`test_lower` 的 `check_pred_reuse`（声明 `%p<9>` 用 8 个短命谓词 →
       能 lower，物理谓词号 ≤ P5）+ 反向验证（不复用 → 红）。
 
-- [ ] **② `%SPL`（local 栈指针，5 个产物）** —— `mov.u64 %SPL, __local_depot0` +
-      `add.u64 %rd, %SPL, N` + `st.local.u32`。
-      两个缺口：**(a)** `%SPL` 不是合法虚拟寄存器名（`split_vreg` 要求以数字结尾）——
-      得给「无编号寄存器名」开一条路（`%SPL` / `%SP` 都是 LLVM 后端产的栈指针）；
-      **(b)** 后面接 **`st.local` / `ld.local`**（ctxas 不支持）。
-      → 要做 `st.local` / `ld.local` 的 SASS（**先 spike**：local 是 thread-local 空间，
-      与 shared/global 的编码可能不同）。
-      ⚠️ 这条链还带 `atom.global` + 内联汇编块 `{`（见 ④）。
+- [x] **② `%SPL` + `st.local`/`ld.local`（2026-12-19 完成，阻塞下移）** ——
+      `mov.u64 %SPL, __local_depot0` + `add.u64 %rd, %SPL, N` + `st.local.u32`。
+      现在：**`%SPL` = R1**（stack pointer，prologue 已发 `MOV R1, c[0x0][0x28]`）——
+      `reg_of` 特判 + `record_reg_decl` 不给它占寄存器池；
+      `mov.u64 %SPL, <local 符号>` → **栈帧分配** `IADD3 R1, R1, -<size>, RZ`
+      （size = local 段总大小**向上对齐 8**；实测 4→8 / 12→16 / 36→40 / 64→64）；
+      `st.local.*` → `STL`（0x7387）、`ld.local.*` → `LDL`（0x7983）——
+      字段布局与 STG/LDG **同构**（见 [spike/sass-local/](../spike/sass-local/README.md)），
+      只差 opcode / w2 宽度 / **LDL 的 w1.low8 = 0**（LDG 是 0x04）。
+      **效果：`%SPL` 阻塞 7 → 0**（5+ 个产物前进到下一层：`shr.s32` / `cvta.local`）。
+      判据：`test_lower` 的 `check_local_spl`（-16 = 0xfffffff0 + STL + LDL）+
+      真机 `u32_local_e2e`（out[0] = n = 42，经 local 存/读）+ 反向验证
+      （st.local 偏移写错 → e2e 红；栈帧符号写错 → 单测红）。
+      ⚠️ 该链还带 `atom.global` + 内联汇编块 `{` + `shr` / `cvta.local`（见 ④ 与指令清单）。
 
 - [x] **③ struct 参数 + 向量加载（2026-12-19 完成，覆盖率 28 → 31）** ——
       `collect_params` 用 `bits_of_type(tokens[i+1])` 算字节数，但 struct 参数的
@@ -121,22 +127,23 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-19 复测，struct 参数 + 向量加载后）**：把 hacc `build/` 下 99 个产物喂
+> **覆盖率的量法（2026-12-19 复测，`%SPL` + local 访存后）**：把 hacc `build/` 下 99 个产物喂
 > `ctxas lower`，只看**第一条**错误 —— **31 个能 lower**。
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
 > 真做了 `add.s64/u64` 又回 **13** → `mov.b32` **13 → 20** → `%ntid` **20 → 22** →
 > shared 访存 + shared 符号 **22 → 22** → `bar.sync` **22 → 25** →
 > 谓词按使用分配 + 访存偏移 **25 → 25** → `.u32` shared 标量 + 符号名做地址 **25 → 28** →
-> struct 参数 + 向量加载 **28 → 31**（+3）。）
+> struct 参数 + 向量加载 **28 → 31** → 谓词复用 **31 → 31** → `%SPL` + local **31 → 31**
+> （后两步都是**阻塞下移**：谓词超限 5→0、`%SPL` 7→0）。）
 > 其中 86 个是真 kernel，13 个是没有 `.entry` 的 spike 产物。
 > 当前头号阻塞（**按「基础功能」归类，见上面那一节**）：
-> **`%SPL` 7**（→ ②）、**内联汇编块 `{` 3**（→ ④）、
-> **寄存器超 256 2**（→ ⑤）、**全局符号 4**（→ ⑥）；
-> 以及指令类：`mad.lo.s32` 4、`cvt.*` 6、`sqrt.rn.f32` 2、`abs.s32` 2、
-> `ld.global.u16` 2、`cp.async` 2、`wmma` 1、`trap` 1、`mov.pred` 1、`max.s32` 1。
+> **内联汇编块 `{` 3**（→ ④）、**寄存器超 256 2**（→ ⑤）、**全局符号 4**（→ ⑥）；
+> 以及指令类：`mad.lo.s32` 5、`cvt.*` 8、`prmt.b32` 2、`abs.s32` 2、`cp.async` 2、
+> `shr.s32` 1、`cvta.local.u64` 1、`sqrt.rn.f32` 2、`ld.global.u16` 2、`wmma` 1、
+> `trap` 1、`mov.pred` 1、`max.s32` 1。
 >
-> **下一步**：**② `%SPL`**（解锁 5+，但链长：要 st.local + atom）→ **④ 内联汇编块**
-> （解锁 3）→ **⑤ 寄存器压力** → **⑥ cubin 全局区**。
+> **下一步**：**④ 内联汇编块 `{`**（解锁 3）→ **⑤ 寄存器压力** → **⑥ cubin 全局区**；
+> 指令类里 `mad.lo.s32` / `cvt.*` 的块头最大。
 >
 > ⚠️ **`.u32` shared 标量 + 符号名做地址**（2026-12-19）：hacc 产物里有
 > `.shared .align 4 .u32 __shared_A_$_0;`（标量，不是 `.b8` 数组）+ `st.shared.u32 [__shared_A_$_0], %r`

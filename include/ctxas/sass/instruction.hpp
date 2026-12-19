@@ -55,6 +55,11 @@ enum class Op : std::uint16_t {
     ShfL = 0x7a19,          // SHF.L.U32 Rd, Rs, c[0][off], RZ
     StgE = 0x7986,          // STG.E[.U8] [Ra.64+off], Rs
     LdgE = 0x7981,          // LDG.E[.U8] Rd, [Ra.64+off]
+    // local 空间（`st.local` / `ld.local`，2026-12-19 实测 spike/sass-local/）：
+    // 编码与 STG/LDG **不同** —— 数据寄存器在 **w0.byte1**、偏移在 **w0.byte2**、
+    // 地址在 **w0.byte3**（STG 的数据在 w1.low8、偏移在 w1.hi24）。
+    StlE = 0x7387,          // STL[.64|.U8] [Ra+off], Rs
+    LdlE = 0x7983,          // LDL[.64|.U8] Rd, [Ra+off]
     // shared 访存（spike/sass-shared/，改字节让 nvdisasm 判定）：
     //   STS [Ra.X4+off], Rs   0x00007388 0x00000007 0x00004800 0x001fe400
     //   LDS Rd, [Ra.X4+off]   0x00057984 0x00000000 0x00004800 0x000e2800
@@ -126,10 +131,12 @@ enum class CmpCode : std::uint8_t {
 enum class MemWidth : std::uint8_t {
     U32,
     U8,
+    U64,  // local 的 `.64`（`STL.64` / `LDL.64`，2026-12-19）
 };
 
 [[nodiscard]] inline bool is_mem(Op op) {
-    return op == Op::StgE || op == Op::LdgE || op == Op::StsE || op == Op::LdsE;
+    return op == Op::StgE || op == Op::LdgE || op == Op::StsE || op == Op::LdsE ||
+           op == Op::StlE || op == Op::LdlE;
 }
 
 // shared 访存的 word2（spike/sass-shared/ 实测）：两条都是 0x00004800。

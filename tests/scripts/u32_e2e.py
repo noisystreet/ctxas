@@ -161,7 +161,16 @@ def main() -> int:
 
         lines = sass.read_text(encoding="utf-8").splitlines()
         # 去掉 stack pointer 那条：容器里用不到它，留着会挤掉尺寸。
-        body = [ln for ln in lines if ln.strip() and not ln.startswith("IMAD.MOV.U32 R1,")]
+        # ⚠️ 例外：**用 local 的用例**（`%SPL`/`st.local`）**必须留着** —— 那条正是
+        # `R1 = c[0x0][0x28]`（stack pointer），删了 `IADD3 R1, R1, -size` 就打到野地址
+        # （实测：删掉后报「sync 失败（非法地址/越界）」）。
+        keep_prologue = os.environ.get("CTXAS_E2E_KEEP_PROLOGUE", "") == "1"
+        body = [
+            ln
+            for ln in lines
+            if ln.strip()
+            and (keep_prologue or not ln.startswith("IMAD.MOV.U32 R1,"))
+        ]
         room = text_insns(base.read_bytes())
         if len(body) > room:
             print(f"❌ 指令数 {len(body)} 超过容器的 {room} 条")

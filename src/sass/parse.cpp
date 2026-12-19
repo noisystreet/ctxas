@@ -329,6 +329,57 @@ ParseResult parse_reg_insn(const std::string& mnemonic, const std::string& opera
     return result;
 }
 
+// 访存助记符 → Op。六类：STG/LDG（global）、STS/LDS（shared）、STL/LDL（local）。
+bool mem_op_from_mnemonic(const std::string& m, Op& out) {
+    if (m.rfind("STS", 0) == 0) {
+        out = Op::StsE;
+        return true;
+    }
+    if (m.rfind("LDS", 0) == 0) {
+        out = Op::LdsE;
+        return true;
+    }
+    if (m.rfind("STL", 0) == 0) {
+        out = Op::StlE;
+        return true;
+    }
+    if (m.rfind("LDL", 0) == 0) {
+        out = Op::LdlE;
+        return true;
+    }
+    if (m.rfind("STG", 0) == 0) {
+        out = Op::StgE;
+        return true;
+    }
+    if (m.rfind("LDG", 0) == 0) {
+        out = Op::LdgE;
+        return true;
+    }
+    return false;
+}
+
+// 宽度后缀：`.U8` → U8、`.64` → U64（local 的 `.64`，2026-12-19）、否则 U32。
+MemWidth mem_width_from_mnemonic(const std::string& m) {
+    if (m.find(".U8") != std::string::npos) {
+        return MemWidth::U8;
+    }
+    if (m.find(".64") != std::string::npos) {
+        return MemWidth::U64;
+    }
+    return MemWidth::U32;
+}
+
+// 访存助记符 → Insn 的公共部分（op、宽度、is_store）。返回 false = 不认识的助记符。
+bool fill_mem_head(const std::string& mnemonic, Insn& insn, bool& is_st) {
+    if (!mem_op_from_mnemonic(mnemonic, insn.op)) {
+        return false;
+    }
+    insn.width = mem_width_from_mnemonic(mnemonic);
+    // store 的语法是 `[addr], data`，load 的是 `data, [addr]`（地址在带方括号的那侧）。
+    is_st = insn.op == Op::StgE || insn.op == Op::StsE || insn.op == Op::StlE;
+    return true;
+}
+
 // `STG.E [R2.64+0x10], R5` / `LDG.E R3, [R2.64]` / `STG.E.U8 [R2.64], R5`
 //
 // 单独一条路径：访存的字段位置与寄存器型不同（见 instruction.hpp 注释），
@@ -340,19 +391,16 @@ ParseResult parse_mem_insn(const std::string& mnemonic, const std::string& opera
         return result;
     }
     Insn insn;
-    // 四类访存：STG/LDG（global）+ STS/LDS（shared）。字段布局同构（spike/sass-shared/），
-    // 只是 opcode 与 word2 不同 —— 那两处由 encode 按 op 分派。
-    const bool is_st = mnemonic.rfind("STG", 0) == 0 || mnemonic.rfind("STS", 0) == 0;
-    if (mnemonic.rfind("STS", 0) == 0) {
-        insn.op = Op::StsE;
-    } else if (mnemonic.rfind("LDS", 0) == 0) {
-        insn.op = Op::LdsE;
-    } else {
-        insn.op = is_st ? Op::StgE : Op::LdgE;
+    // 六类访存：STG/LDG（global）+ STS/LDS（shared）+ STL/LDL（local，2026-12-19）。
+    // 字段布局同构（spike/sass-shared/ + spike/sass-local/），只是 opcode 与 word2
+    // 按 op 分派（见 encode）。
+    bool is_st = false;
+    if (!fill_mem_head(mnemonic, insn, is_st)) {
+        return result;
     }
-    insn.width = mnemonic.find(".U8") != std::string::npos ? MemWidth::U8 : MemWidth::U32;
 
-    // STG/STS 的语法是 `[addr], data`，LDG/LDS 是 `data, [addr]` —— 地址总在带方括号的那侧。
+    // STG/STS/STL 的语法是 `[addr], data`，LDG/LDS/LDL 是 `data, [addr]` ——
+    // 地址总在带方括号的那侧。
     const std::string& addr_tok = is_st ? ops[0] : ops[1];
     const std::string& data_tok = is_st ? ops[1] : ops[0];
     std::uint32_t offset = 0;
@@ -465,7 +513,7 @@ bool parse_isetp_ops(const std::vector<std::string>& ops, Insn& insn) {
 // 助记符分类。抽成函数是为了让 parse_insn_body 的 CCN 只算一次分支。
 bool is_mem_mnemonic(const std::string& m) {
     return m.rfind("STG", 0) == 0 || m.rfind("LDG", 0) == 0 || m.rfind("STS", 0) == 0 ||
-           m.rfind("LDS", 0) == 0;
+           m.rfind("LDS", 0) == 0 || m.rfind("STL", 0) == 0 || m.rfind("LDL", 0) == 0;
 }
 
 bool is_control_mnemonic(const std::string& m) {

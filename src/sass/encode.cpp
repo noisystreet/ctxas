@@ -132,7 +132,7 @@ bool word0_special(const Insn& insn, std::uint32_t& out) {
     }
     if (is_mem(insn.op)) {
         // STG/STS 的 word0 byte2 观测恒为 0；LDG/LDS 放目的寄存器。
-        const bool dst_in_w0 = insn.op == Op::LdgE || insn.op == Op::LdsE;
+        const bool dst_in_w0 = insn.op == Op::LdgE || insn.op == Op::LdsE || insn.op == Op::LdlE;
         const std::uint32_t mid = dst_in_w0 ? static_cast<std::uint32_t>(insn.dst) : 0u;
         out = opcode | (mid << 16) | (static_cast<std::uint32_t>(insn.addr_reg) << 24);
         return true;
@@ -161,11 +161,18 @@ std::uint32_t word0_for(const Insn& insn) {
            (static_cast<std::uint32_t>(insn.src_tail) << 24);
 }
 
-// 访存的 word1：数据寄存器（STG/STS 在 low8；LDG/LDS 恒 kLdgWord1Low）+ 偏移。
+// 访存的 word1：数据寄存器（STG/STS/STL 在 low8；LDG/LDS/LDL 恒 kLdgWord1Low）+ 偏移。
 // 抽出来是为了压 word1_for 的 CCN（加 STS/LDS 后它到了 11，上限 10）。
+// local（STL/LDL）与 STG/LDG **同构**（2026-12-19 复核实测：
+//   `STL [R1+0x18], R8` → w0=0x01007387 w1=0x00001808 → 数据在 w1.low8、偏移在 w1.hi24
+//   `LDL R6, [R1+0xc]`  → w0=0x01067983 w1=0x00000c00 → 目的在 w0.byte2
+// 早先我把 64 位 hex 误读成 w0，得出了「数据在 w0.byte1」的错误结论 —— 已订正）。
 std::uint32_t mem_word1(const Insn& insn) {
-    const bool src_in_w1 = insn.op == Op::StgE || insn.op == Op::StsE;
-    const std::uint32_t low = src_in_w1 ? static_cast<std::uint32_t>(insn.dst) : kLdgWord1Low;
+    const bool src_in_w1 = insn.op == Op::StgE || insn.op == Op::StsE || insn.op == Op::StlE;
+    // LDG 的 w1.low8 恒 0x04（含义未解），但 **LDL 的恒 0x00**（实测：`LDL R4, [R1]`
+    // → w1=0x00000000，`LDL R6, [R1+0xc]` → 0x00000c00）。差这一位会让 nvdisasm 认错。
+    const std::uint32_t low = src_in_w1 ? static_cast<std::uint32_t>(insn.dst)
+                                        : (insn.op == Op::LdlE ? 0u : kLdgWord1Low);
     return low | (insn.imm << kMemOffsetShift);
 }
 
@@ -244,6 +251,14 @@ std::uint32_t word2_of_reg(const Insn& insn) {
 
 // 访存的 word2：宽度标志在 byte1（bit 72..79）。实测 u32 = 0x19、u8 = 0x11，差 bit 75。
 std::uint32_t word2_of_mem(const Insn& insn) {
+    if (insn.op == Op::StlE || insn.op == Op::LdlE) {
+        // local 的 w2（2026-12-19 实测）：u32 = 0x00100800、.64 = 0x00100a00、
+        // .U8 = 0x00100000（低 16 位是宽度：0x800 / 0xa00 / 0x000，外加 0x00100000）。
+        const std::uint32_t width = insn.width == MemWidth::U8    ? 0x0000u
+                                    : insn.width == MemWidth::U64 ? 0x0a00u
+                                                                  : 0x0800u;
+        return 0x00100000u | width;
+    }
     if (insn.op == Op::LdgE) {
         return kLdgWord2U32;  // 观测只有 u32 一档；.U8 的 LDG 未测，不猜
     }
@@ -353,7 +368,9 @@ std::string lut_of(std::uint8_t lut) {
 
 // 地址操作数：`[R2.64]` 或 `[R2.64+0x10]`。
 std::string addr_of(const Insn& insn) {
-    std::string text = "[" + reg_name(insn.addr_reg) + ".64";
+    // local（STL/LDL）的地址是 32 位，nvdisasm 不打印 `.64`（`STL [R1], R0`）。
+    const char* suf = (insn.op == Op::StlE || insn.op == Op::LdlE) ? "" : ".64";
+    std::string text = "[" + reg_name(insn.addr_reg) + suf;
     if (insn.imm != 0) {
         char buf[24];
         std::snprintf(buf, sizeof(buf), "+0x%x", insn.imm);
@@ -416,15 +433,23 @@ std::string format_reg_insn(const Insn& insn) {
 }
 
 std::string format_mem_insn(const Insn& insn) {
-    const std::string suffix = insn.width == MemWidth::U8 ? ".U8" : "";
+    const std::string suffix = insn.width == MemWidth::U8    ? ".U8"
+                               : insn.width == MemWidth::U64 ? ".64"
+                                                             : "";
     if (insn.op == Op::StgE) {
         return "STG.E" + suffix + " " + addr_of(insn) + ", " + reg_name(insn.dst);
     }
     if (insn.op == Op::StsE) {
         return "STS" + suffix + " " + addr_of(insn) + ", " + reg_name(insn.dst);
     }
+    if (insn.op == Op::StlE) {
+        return "STL" + suffix + " " + addr_of(insn) + ", " + reg_name(insn.dst);
+    }
     if (insn.op == Op::LdsE) {
         return "LDS" + suffix + " " + reg_name(insn.dst) + ", " + addr_of(insn);
+    }
+    if (insn.op == Op::LdlE) {
+        return "LDL" + suffix + " " + reg_name(insn.dst) + ", " + addr_of(insn);
     }
     return "LDG.E" + suffix + " " + reg_name(insn.dst) + ", " + addr_of(insn);
 }

@@ -241,6 +241,11 @@ bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
     if (bits == 0 || !parse_reg_decl(tokens[i + 2].text, decl)) {
         return true;
     }
+    // `%SPL` 是 stack pointer 的别名 —— 固定映射到 R1（见 `reg_of` 的特判），
+    // **不占寄存器池**（否则会白吃一对寄存器、把别的 vreg 全部顶偏）。
+    if (decl.key == "SPL") {
+        return true;
+    }
     if (regs.count(decl.key) != 0) {
         return true;  // 同一声明写两次，以第一次为准
     }
@@ -321,6 +326,33 @@ std::map<std::string, std::uint32_t> collect_shared_offsets(const std::vector<To
         offset += size;
     }
     return out;
+}
+
+// local 段的总大小（2026-12-19）—— 扫描 `.local .align N .b8 NAME[SIZE]` 声明，
+// 累加（按 align 对齐），再**向上对齐到 8 的倍数**（实测 ptxas：4→8、12→16、36→40、64→64）。
+// 为什么需要：ptxas 在 kernel 开头发 `IADD3 R1, R1, -<size>, RZ`（栈帧分配）——
+// `mov.u64 %SPL, __local_depot0` 就是它。
+std::uint32_t collect_local_size(const std::vector<Token>& tokens) {
+    std::uint32_t total = 0;
+    for (std::size_t i = 0; i + 3 < tokens.size(); ++i) {
+        if (tokens[i].text != ".local") {
+            continue;
+        }
+        std::string name;
+        std::uint32_t align = 1;
+        std::uint32_t size = 0;
+        if (!parse_shared_decl(tokens, i, tokens.size(), name, align, size)) {
+            continue;
+        }
+        if (align > 1 && (total % align) != 0) {
+            total += align - (total % align);
+        }
+        total += size;
+    }
+    if (total == 0) {
+        return 0;
+    }
+    return (total + 7u) & ~7u;  // 向上对齐 8（实测）
 }
 
 // 跳过 `.align N`（若有），返回类型 token 的位置；`align` 记下 N。
@@ -790,6 +822,8 @@ class Emitter {
     }
     // 谓词分配结果（`allocate_preds` 的产物）—— 由 `lower_entry` 注入。
     void set_pred_alloc(std::map<int, int> alloc) { pred_alloc_ = std::move(alloc); }
+    // local 段大小（`collect_local_size` 的产物，已对齐 8）—— 由 `lower_entry` 注入。
+    void set_local_size(std::uint32_t size) { local_size_ = size; }
 
     // 收集模式：不产出 Insn，只把每个虚拟寄存器的 def/use 位置记进 `ranges`。
     // 分配完成后再用 `set_ranges` 让它按分配结果发射。
@@ -854,12 +888,22 @@ class Emitter {
                   std::string& why);
     bool emit_mov_shared(const std::vector<Token>& t, std::size_t begin, std::uint32_t offset,
                          std::string& why);
+    // `mov.u64` 的符号源（%SPL / shared 符号）分派。
+    bool emit_mov_u64_sym(const std::vector<Token>& t, std::size_t begin, std::size_t end, bool& ok,
+                          std::string& why);
     bool emit_ntid(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                    std::string& why);
     bool emit_st_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why);
     bool emit_st_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why);
+    // local（`st.local` / `ld.local`）—— 2026-12-19。
+    bool emit_st_local(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why);
+    bool emit_ld_local(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                       std::size_t end, std::string& why);
+    // `mov.u64 %SPL, __local_depot0` → 栈帧分配 `IADD3 R1, R1, -<size>, RZ`。
+    bool emit_spl_frame(const std::vector<Token>& t, std::string& why);
     // `st.*` / `bar.*` 的分派（global / shared / barrier）—— 抽出来压 `emit_stmt` 的 CCN。
     bool emit_store(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                     std::size_t end, std::string& why);
@@ -911,6 +955,8 @@ class Emitter {
     std::map<std::string, std::uint32_t> shared_offsets_;
     // 谓词分配结果：`%p<N>` 的 N → 物理谓词号（0..5）。空 = 还没分配（走老路径）。
     std::map<int, int> pred_alloc_;
+    // local 段总大小（已对齐 8）—— `mov.u64 %SPL, <local 符号>` 发栈帧分配时用。
+    std::uint32_t local_size_ = 0;
     RangeTable* ranges_ = nullptr;          // 非空时记录生命期（收集模式）
     const RangeTable* assigned_ = nullptr;  // 非空时按分配结果取值
     mutable CfgFacts cfg_;  // 逐语句的控制流事实（mutable：pred_of 是 const 也要记 use/def）
@@ -933,7 +979,19 @@ void Emitter::record_live_range(const std::string& rk, const std::string& key, i
     }
 }
 
+// 没走分配时的兜底：按声明起点算（保证不会编出越界号）。
+int fallback_reg(const RegInfo& info, int index) {
+    return info.base + (info.bits == 64 ? (index - 1) * 2 : (index - 1));
+}
+
 int Emitter::reg_of(const std::string& tok, std::string& why, bool is_def) {
+    // `%SPL` 是 stack pointer 的**别名**（不是虚拟寄存器）—— 对应 **R1**
+    // （prologue 已发 `IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]`，即 stack pointer）。
+    // 实测 ptxas：`mov.u64 %SPL, __local_depot0` + `add.u64 %rd, %SPL, N` →
+    // 地址算出来是 R1 + 偏移（`IADD3 R1, R1, -0x28` 是栈帧分配）。
+    if (tok == "%SPL") {
+        return 1;  // R1 = stack pointer（prologue 里已设）
+    }
     std::string key;
     int index = 0;
     if (!split_vreg(tok, key, index) || index < 1) {
@@ -966,7 +1024,7 @@ int Emitter::reg_of(const std::string& tok, std::string& why, bool is_def) {
         return found->second.reg;
     }
     // 没走分配（理论上不该发生）：退回按声明起点算，保证不会编出越界号。
-    return it->second.base + (it->second.bits == 64 ? (index - 1) * 2 : (index - 1));
+    return fallback_reg(it->second, index);
 }
 
 // 解析访存地址 token：`%rd1` 或 `%rd1+4`（PTX 的 `[%rd1+4]` 形态）。
@@ -1175,15 +1233,54 @@ bool Emitter::emit_mov(const std::vector<Token>& t, std::size_t begin, std::size
     if (end - begin == 4 && t[begin + 3].text.rfind("%ntid.", 0) == 0) {
         return emit_ntid(t, begin, end, why);
     }
-    // `mov.u64 %rd, <shared 符号>` → 立即数偏移（spike/shared-symbol/）。
-    // 只认 shared 符号（`shared_offsets_` 里有的）；别的符号（g_cnt 等）明确报错。
-    if (end - begin == 4 && t[begin].text == "mov.u64") {
-        const auto it = shared_offsets_.find(t[begin + 3].text);
-        if (it != shared_offsets_.end()) {
-            return emit_mov_shared(t, begin, it->second, why);
-        }
+    // `mov.u64` 的符号源：`%SPL`（栈帧分配）/ shared 符号（段内偏移）。
+    bool sym_ok = false;
+    if (emit_mov_u64_sym(t, begin, end, sym_ok, why)) {
+        return sym_ok;
     }
     return emit_mov_imm(t, begin, end, why);
+}
+
+// `mov.u64` 的符号源分派（抽出来压 `emit_mov` 的 CCN）：
+//   `mov.u64 %SPL, __local_depot0` → **栈帧分配**（实测 ptxas：`IADD3 R1, R1, -<size>, RZ`，
+//     size = local 段总大小对齐到 8 的倍数）。`%SPL` 本身 = R1（stack pointer，
+//     prologue 已发 `MOV R1, c[0x0][0x28]`）。
+//   `mov.u64 %rd, <shared 符号>` → 立即数偏移（spike/shared-symbol/）。
+// 返回 true = 已处理（`ok` 里是结果）；false = 不是符号源（交给 emit_mov_imm）。
+bool Emitter::emit_mov_u64_sym(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                               bool& ok, std::string& why) {
+    if (end - begin != 4 || t[begin].text != "mov.u64") {
+        return false;
+    }
+    if (t[begin + 1].text == "%SPL") {
+        ok = emit_spl_frame(t, why);
+        return true;
+    }
+    const auto it = shared_offsets_.find(t[begin + 3].text);
+    if (it != shared_offsets_.end()) {
+        ok = emit_mov_shared(t, begin, it->second, why);
+        return true;
+    }
+    return false;
+}
+
+// `mov.u64 %SPL, __local_depot0` → `IADD3 R1, R1, -<size>, RZ`（栈帧分配，32 位）。
+// 实测 ptxas：`.local .b8 x[36]` → `IADD3 R1, R1, -0x28, RZ`（36 向上对齐 8 → 40）。
+// 立即数是**负数**（0 - size 的 32 位补码，`imm_is_const=false`）。
+bool Emitter::emit_spl_frame(const std::vector<Token>& t, std::string& why) {
+    (void)t;
+    if (local_size_ == 0) {
+        why = "mov.u64 %SPL 但没有 `.local` 声明（栈帧大小为 0）";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::Iadd3;
+    insn.dst = 1;                 // R1 = stack pointer
+    insn.src_tail = 1;            // R1
+    insn.imm = 0u - local_size_;  // 负数（32 位补码）
+    insn.imm_is_const = false;
+    insns.push_back(insn);
+    return true;
 }
 
 // `mov.u64 %rd4, __shared_sdata` → 立即数偏移（`IMAD.MOV.U32 Rd, RZ, RZ, <offset>`）。
@@ -1364,7 +1461,88 @@ bool Emitter::emit_st_shared(const std::vector<Token>& t, std::size_t begin, std
     return true;
 }
 
-// `st.*` / `bar.*` 的分派：global（STG.E）/ shared（STS）/ barrier（BAR.SYNC）。
+// `st.local.u32 [%rd2], %r2` → `STL [Rn], Rm`（2026-12-19）。
+// 与 st.shared 同构（都是 mem 家族）：数据在 w1.low8、偏移在 w1.hi24、地址在 w0.byte3。
+// 宽度只认 u32/f32/b32/s32（→ U32）与 u8（→ U8）；别的明确报错。
+bool Emitter::emit_st_local(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    const std::string& head = t[begin].text;
+    if (end < begin + 6) {
+        why = "st.local 形态不认识";
+        return false;
+    }
+    MemWidth width = MemWidth::U32;
+    if (head == "st.local.u8") {
+        width = MemWidth::U8;
+    } else if (head != "st.local.u32" && head != "st.local.f32" && head != "st.local.b32" &&
+               head != "st.local.s32") {
+        why = "不支持的 st.local 类型：" + head;
+        return false;
+    }
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 2].text, addr_tok, offset)) {
+        why = "st.local 的地址形态不认识：" + t[begin + 2].text;
+        return false;
+    }
+    const int addr_reg = reg_of(addr_tok, why);
+    if (addr_reg < 0) {
+        return false;
+    }
+    const int value_reg = reg_of(t[begin + 5].text, why);
+    if (value_reg < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::StlE;
+    insn.dst = value_reg;
+    insn.addr_reg = addr_reg;
+    insn.imm = offset;
+    insn.width = width;
+    insns.push_back(insn);
+    return true;
+}
+
+// `ld.local.u32 %r3, [%rd2]` → `LDL Rd, [Rn]`（目的在 w0.byte2，与 LDG/LDS 同构）。
+bool Emitter::emit_ld_local(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                            std::size_t end, std::string& why) {
+    if (end < begin + 6) {
+        why = "ld.local 形态不认识";
+        return false;
+    }
+    MemWidth width = MemWidth::U32;
+    if (head == "ld.local.u8") {
+        width = MemWidth::U8;
+    } else if (head != "ld.local.u32" && head != "ld.local.f32" && head != "ld.local.b32" &&
+               head != "ld.local.s32") {
+        why = "不支持的 ld.local 类型：" + head;
+        return false;
+    }
+    const int dst_reg = reg_of(t[begin + 1].text, why, true);
+    if (dst_reg < 0) {
+        return false;
+    }
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 4].text, addr_tok, offset)) {
+        why = "ld.local 的地址形态不认识：" + t[begin + 4].text;
+        return false;
+    }
+    const int addr_reg = reg_of(addr_tok, why);
+    if (addr_reg < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::LdlE;
+    insn.dst = dst_reg;
+    insn.addr_reg = addr_reg;
+    insn.imm = offset;
+    insn.width = width;
+    insns.push_back(insn);
+    return true;
+}
+
+// `st.*` / `bar.*` 的分派：global（STG.E）/ shared（STS）/ local（STL）/ barrier（BAR.SYNC）。
 // 抽出来压 emit_stmt 的 CCN。
 bool Emitter::emit_store(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                          std::size_t end, std::string& why) {
@@ -1373,6 +1551,9 @@ bool Emitter::emit_store(const std::string& head, const std::vector<Token>& t, s
     }
     if (head.rfind("st.shared", 0) == 0) {
         return emit_st_shared(t, begin, end, why);
+    }
+    if (head.rfind("st.local", 0) == 0) {
+        return emit_st_local(t, begin, end, why);
     }
     if (head.rfind("bar.", 0) == 0) {
         return emit_bar_sync(t, begin, end, why);
@@ -1792,6 +1973,9 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
     if (head.rfind("ld.shared.", 0) == 0) {
         return emit_ld_shared(head, t, begin, end, why);
     }
+    if (head.rfind("ld.local.", 0) == 0) {
+        return emit_ld_local(head, t, begin, end, why);
+    }
     // 向量 ld.param（`ld.param.v4.f32 {%f1,...}, [name]`）—— 展开成 N 条 MOV。
     if (head.rfind("ld.param.v", 0) == 0) {
         return emit_ld_param_vec(t, begin, end, why);
@@ -2056,6 +2240,7 @@ bool alloc_preds_into(RangeTable& ranges, Emitter& emitter, std::string& error) 
 bool collect_pass(const std::vector<Token>& tokens, const EntryLoc& loc, RangeTable& ranges,
                   Emitter& collector, std::string& error) {
     collector.set_shared_offsets(collect_shared_offsets(tokens, loc.body, loc.body_end));
+    collector.set_local_size(collect_local_size(tokens));
     collector.collect_into(&ranges);
     if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, collector, error)) {
         return false;
@@ -2121,6 +2306,7 @@ Lowered lower_entry(const std::vector<Token>& tokens) {
     // 第二遍：按分配结果真正发射。
     Emitter emitter(regs, params);
     emitter.set_shared_offsets(collect_shared_offsets(tokens, loc.body, loc.body_end));
+    emitter.set_local_size(collect_local_size(tokens));
     // 谓词按生命期分配（池 P0..P5）—— 谓词池只有 6 个，按「一个 %p<N> 占一个全程」
     // 装不下（LLVM 后端会声明 `%p<9>` / `%p<25>`）。复用死掉的号。
     if (!alloc_preds_into(ranges, emitter, result.error)) {

@@ -19,6 +19,20 @@
 
 ### Added
 
+- **`%SPL` + `st.local` / `ld.local`（2026-12-19）** —— `make check` **39 → 40**；
+  **`lower` 覆盖率 31 → 31**（**阻塞下移**：`%SPL` 7 → 0）。
+  `%SPL` = **R1**（stack pointer，prologue 已发 `MOV R1, c[0x0][0x28]`）——
+  `reg_of` 特判 + `record_reg_decl` 不占寄存器池；
+  `mov.u64 %SPL, __local_depot0` → 栈帧分配 `IADD3 R1, R1, -<size>, RZ`
+  （size **向上对齐 8**：实测 4→8、12→16、36→40、64→64）；
+  `st.local.*` → `STL`（0x7387）/ `ld.local.*` → `LDL`（0x7983）——
+  字段布局与 STG/LDG **同构**，只差 opcode、w2 宽度位、**LDL 的 w1.low8 = 0**
+  （LDG 是 0x04）。spike 结论：`spike/sass-local/README.md`。
+  判据：`test_lower` 的 `check_local_spl` + 真机 `u32_local_e2e`（out[0]=n=42）
+  + 反向验证（st.local 偏移写错 → e2e 红；栈帧符号写错 → 单测红）。
+  ⚠️ `u32_e2e.py` 加 `CTXAS_E2E_KEEP_PROLOGUE=1`（脚本默认会删 stack pointer 那行，
+  local 用例必须留着 —— 删了是野地址）。
+
 - **谓词按生命期复用（2026-12-19）** —— `make check` **39 → 39**；
   **`lower` 覆盖率 31 → 31**（**阻塞下移**）。
   谓词池只有 P0..P5 六个（P6 留给 64 位加法的进位、P7 是 PT），而 LLVM 后端会声明
