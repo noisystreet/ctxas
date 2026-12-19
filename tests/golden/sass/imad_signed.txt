@@ -1,0 +1,9 @@
+# 通用 `IMAD Rd, Ra, Rb, Rc`（`mad.lo.s32`）—— 2026-12-19 实测。
+# 字段：Rd = w0.byte2、Ra = w0.byte3、Rb = w1、Rc = w2 的低字节；
+#   opcode 随 Rb 类型：reg 0x7224 / imm 0x7824（不能用 0x7424：那个不接受非 RZ 的 Ra/Rc）；
+#   w2 有 0x200 位（signed → nvdisasm 显示 "IMAD"，无它显示 "IMAD.U32"）。
+# 两条都来自 ptxas 真实产物（md4/md5 的 ptxas -arch=sm_89 输出，去掉了 .reuse 提示）：
+#   IMAD R5, R0, R5, R4  → 0x00057224 0x00000005 0x078e0204  （all-reg，mad.lo.s32）
+#   IMAD R7, R0, 0x3, R5 → 0x00077824 0x00000003 0x078e0205  （imm 乘数）
+IMAD R5, R0, R5, R4	247205000500000004028e0700ca0f00
+IMAD R7, R0, 0x3, R5	247807000300000005028e0700e40f14

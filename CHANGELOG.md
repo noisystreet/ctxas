@@ -19,6 +19,17 @@
 
 ### Added
 
+- **`mad.lo.s32` → `IMAD Rd, Ra, Rb, Rc`（2026-12-19）** —— `make check` **40 → 40**；
+  **`lower` 覆盖率 31 → 31**（**阻塞下移**：mad 5 → 0）。
+  字段：`Rd`=w0.byte2、`Ra`=w0.byte3、`Rb`=w1、`Rc`=w2 低字节；
+  opcode 随 Rb 类型：reg `0x7224`（与 `IMAD.MOV.U32` 同一档）/ imm **`0x7824`**
+  （**不能**用 0x7424 —— nvdisasm 报 `imad__RRsI_RRI` undefined：那个 opcode 不接受
+  非 RZ 的 Ra/Rc）；w2 还要 **0x200**（signed → nvdisasm 显示 `IMAD`，否则 `IMAD.U32`）。
+  新增 `Insn::rc_reg`（Rc）与 `Insn::imad_signed`；`emit_mad` + `Op::ImadImm`（0x7824）。
+  判据：golden `imad_signed`（两条：all-reg / imm 乘数，w0..w2 逐字节）+ `check_mad`
+  + 反向验证（去掉 0x200 位 → golden 2 断言红）。
+  ⚠️ 不做 ptxas 的 `LEA` 强度削减（2 的幂乘数）；`mad … imm, imm`（c 也是立即数）明确报错。
+
 - **`mov` 寄存器源 + 去掉「声明数 256」门槛（2026-12-19）** —— `make check` **40 → 40**；
   **`lower` 覆盖率 31 → 31**（**阻塞下移**：`mov` reg 4 → 0、寄存器超 256 2 → 0）。
   ① `mov.u32 %r1, %r2`（reg-reg）→ **`IMAD.MOV.U32 Rd, RZ, RZ, Rs`**（opcode 0x7224）：

@@ -135,24 +135,26 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-19 复测，`mov` reg-reg + 去掉声明数门槛后）**：把 hacc `build/` 下 99 个产物喂
+> **覆盖率的量法（2026-12-19 复测，`mad.lo.s32` 后）**：把 hacc `build/` 下 99 个产物喂
 > `ctxas lower`，只看**第一条**错误 —— **31 个能 lower**。
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
 > 真做了 `add.s64/u64` 又回 **13** → `mov.b32` **13 → 20** → `%ntid` **20 → 22** →
 > shared 访存 + shared 符号 **22 → 22** → `bar.sync` **22 → 25** →
 > 谓词按使用分配 + 访存偏移 **25 → 25** → `.u32` shared 标量 + 符号名做地址 **25 → 28** →
 > struct 参数 + 向量加载 **28 → 31** → 谓词复用 **31 → 31** → `%SPL` + local **31 → 31** →
-> `mov` reg-reg + ⑤ 去声明数门槛 **31 → 31**
-> （后四步都是**阻塞下移**：谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、`mov` reg 4→0）。）
+> `mov` reg-reg + ⑤ 去声明数门槛 **31 → 31** → `mad.lo.s32` **31 → 31**
+> （后五步都是**阻塞下移**：谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、`mov` reg 4→0、
+> mad 5→0）。）
 > 其中 86 个是真 kernel，13 个是没有 `.entry` 的 spike 产物。
 > 当前头号阻塞（**按「基础功能」归类，见上面那一节**）：
-> **`cvta.shared.u64` 4**、**内联汇编块 `{` 3**（→ ④ device call）、**全局符号 4**（→ ⑥）；
-> 以及指令类：`mad.lo.s32` 5、`cvt.*` 8、`prmt.b32` 2、`abs.s32` 2、`cp.async` 2、
-> `shr.u32`/`shr.s32` 2、`not.b32` 1、`sqrt.rn.f32` 2、`ld.global.u16` 2、`wmma` 1、
-> `trap` 1、`mov.pred` 1、`max.s32` 1。
+> **`mov.pred` 4**、**`cvta.shared.u64` 4**、**内联汇编块 `{` 3**（→ ④ device call）、
+> **全局符号 4**（→ ⑥）；
+> 以及指令类：`cvt.*`（rn.fN.sN 3 + sN.sN 2 + rn.fN.uN 2 + rn.fN.fN 2 ≈ 10）、`prmt.b32` 2、
+> `cp.async` 2、`abs.s32` 2、`shr` 2、`max.s32` 2、`ld.global.u64` 2、`sqrt.rn.f32` 2、
+> `wmma` 1、`trap` 1、`not.b32` 1。
 >
-> **下一步**：**⑥ cubin 全局区**（→ 4）/ **④ device call**（大工程）；指令类里
-> `mad.lo.s32` 5 / `cvt.*` 8 / `cvta.shared.u64` 4 的块头最大。
+> **下一步**：**`mov.pred`**（→ 4）/ **`cvta.shared.u64`**（→ 4）/ ⑥ cubin 全局区 /
+> ④ device call；指令类里 `cvt.*` 的块头最大。
 >
 > ⚠️ **`.u32` shared 标量 + 符号名做地址**（2026-12-19）：hacc 产物里有
 > `.shared .align 4 .u32 __shared_A_$_0;`（标量，不是 `.b8` 数组）+ `st.shared.u32 [__shared_A_$_0], %r`
@@ -169,16 +171,15 @@
 > （`%rd1+4` 被 tokenize 成一个 token）。偏移进 `insn.imm`（编码器存原值，不 <<6）。
 > 效果：未声明虚拟寄存器 **5 → 0**（5 个产物前进到下一层阻塞）。
 >
-> ⚠️ **`mad.lo.s32` 没做**（2026-12-19 调研后放弃）：hacc 产物是 `mad.lo.s32 d, a, imm, c`
-> （第二源是立即数、第三源是寄存器）。ptxas 的编法**取决于乘数**：
-> 2 的幂（16/64/4/2）→ **`LEA`**（左移加，新指令）；非 2 的幂（3/10）→ **`IMAD`**。
-> 需要 `LEA` + `IMAD` 两种指令，且「立即数先 materialize」是另一套机制 ——
-> 工作量比预想大，本轮未做。
-> **2026-12-19 复核实测（`IMAD Rd, Ra, Rb, Rc` 的字段，ptxas `IMAD R5, R0, R5, R4`）**：
+> ✅ **`mad.lo.s32` 2026-12-19 已做（阻塞 5 → 0）** —— `IMAD Rd, Ra, Rb, Rc`：
 > `Rd` = w0.byte2、`Ra` = w0.byte3、`Rb` = **w1**、`Rc` = **w2 的低字节**；
-> opcode 随 Rb 的类型变：reg `0x7224` / imm `0x7424` / const `0x7624`
-> （与 `IMAD.MOV.U32` 是同一族 —— 后者就是 Ra=Rb=RZ、Rc=Rs 那一档）。
-> ⚠️ 旧注里的「b=w2.byte0、c=w1」是**错的**（受 nvdisasm 64 位 hex 拆分错误影响）。
+> opcode 随 Rb 的类型变：reg `0x7224`（与 IMAD.MOV.U32 同一档）/ imm `0x7824`
+> （**不能**用 0x7424 —— nvdisasm 报 `imad__RRsI_RRI` undefined：那个 opcode 不接受非 RZ 的 Ra/Rc）；
+> w2 还要 **0x200**（signed → nvdisasm 显示 `IMAD`，无它显示 `IMAD.U32`）。
+> 实现：`Insn::rc_reg`（Rc）+ `Insn::imad_signed`；`emit_mad` → `Op::ImadImm`(0x7824) /
+> `Op::ImadMovReg`(0x7224)。golden `imad_signed` + `check_mad` + 反向验证（去 0x200 → 红）。
+> ⚠️ 仍**不做** ptxas 的 `LEA` 强度削减（2 的幂乘数）：我们一律发 `IMAD`，语义一样。
+> ⚠️ `mad.lo.s32 %r, %r, imm, imm`（c 也是立即数，hacc 里有 1 条）→ 明确报错。
 >
 > ⚠️ **`mov.u64` 不是独立收益**（2026-12-19 实测）：把 18 个产物的第一条 `mov.u64` 临时
 > 换成 `mov.u32` 后，**没有一个能过** —— 每个都立刻卡在下一个阻塞（`g_cnt` / `__shared_*` /
@@ -230,11 +231,9 @@
       判据：`test_lower` 的 `check_pred_by_usage`（声明 %p<9> 只用 1 个 → 压缩成 P0）+
       `check_mem_offset`（`[%rd1+4]` → `STG.E …+0x4`）+ 反向验证（退回按声明数分配 →
       `test_lower` 2 断言红 → 回滚绿）。
-      ⚠️ **`mad.lo.s32` 调研后放弃**：hacc 是 `mad.lo.s32 d, a, imm, c`（第二源立即数、
-      第三源寄存器）。ptxas 按乘数分两路：2 的幂 → `LEA`（新指令）、非 2 的幂 → `IMAD`。
-      需要 `LEA` + `IMAD` 两种，工作量比预想大 —— IMAD 的实现试过后**回滚了**。
-      ℹ️ IMAD 的字段已复核实测（见下面「指令」那节的注）：Rd=w0.byte2 / Ra=w0.byte3 /
-      Rb=w1 / Rc=w2.low8；**旧注里的「b=w2.byte0、c=w1」是错的**。
+      ✅ `mad.lo.s32` **2026-12-19 已做**（阻塞 5 → 0）：`IMAD Rd, Ra, Rb, Rc` = w0.b2/b3/w1/w2.low8，
+      opcode reg 0x7224 / imm 0x7824，w2 带 0x200（signed）—— 详见下面「指令」那节的注。
+      （不做 ptxas 的 LEA 强度削减，一律发 IMAD，语义一样。）
 - [x] **`bar.sync`**（2026-12-19）—— **覆盖率 22 → 25**（+3）。
       `bar.sync N` → `BAR.SYNC.DEFER_BLOCKING N`（`spike/sass-bar/` 实测）：
       opcode `0x7b1d`、**barrier 编号在 w1 bit 22**（`n << 22`）、w2 = `0x00010000`。

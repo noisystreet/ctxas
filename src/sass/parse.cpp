@@ -104,6 +104,10 @@ bool op_from_mnemonic(const std::string& mnemonic, Op& out) {
         out = Op::ImadMovImm;  // Const 形态由源类型再改
         return true;
     }
+    if (mnemonic == "IMAD") {
+        out = Op::ImadImm;  // 通用 4 操作数形态；Rb 是寄存器时 parse 会改成 ImadMovReg
+        return true;
+    }
     if (mnemonic == "MOV") {
         out = Op::MovConst;
         return true;
@@ -164,7 +168,39 @@ bool find_mov_reg_source(const std::vector<std::string>& ops, Insn& insn) {
         return false;
     }
     insn.op = Op::ImadMovReg;
-    insn.src2_reg = reg;
+    insn.rc_reg = reg;  // 源在 **Rc**（w2 低字节）；src2_reg 留 -1 → w1 = RZ
+    return true;
+}
+
+// 通用 `IMAD Rd, Ra, Rb, Rc`（`mad.lo.s32`，2026-12-19）：4 个操作数，
+//   ops[0]=Rd（w0.byte2）、ops[1]=Ra（w0.byte3）、ops[2]=Rb（w1）、ops[3]=Rc（w2 低字节）。
+// Rb 是寄存器 → `ImadMovReg`（opcode 0x7224，与 IMAD.MOV 同一档）；Rb 是立即数 → `ImadImm`
+// （0x7824 —— **不能**用 0x7424：那个 opcode 不接受非 RZ 的 Ra/Rc）。
+bool parse_imad_operands(const std::vector<std::string>& ops, Insn& insn) {
+    if (ops.size() < 4) {
+        return false;
+    }
+    const int ra = parse_reg(ops[1]);
+    const int rc = parse_reg(ops[3]);
+    if (ra < 0 || rc < 0) {
+        return false;
+    }
+    insn.src_tail = ra;
+    insn.rc_reg = rc;
+    insn.imad_signed = true;  // `mad.lo.s32` 的文本是 `IMAD …`（有 0x200 位）
+    const int rb = parse_reg(ops[2]);
+    if (rb >= 0) {
+        insn.op = Op::ImadMovReg;
+        insn.src2_reg = rb;
+        return true;
+    }
+    std::uint32_t imm = 0;
+    if (!parse_hex(ops[2], imm)) {
+        return false;
+    }
+    insn.op = Op::ImadImm;
+    insn.imm = imm;
+    insn.imm_is_const = false;
     return true;
 }
 
@@ -320,6 +356,20 @@ bool parse_carry_forms(const std::string& mnemonic, const std::vector<std::strin
     return true;
 }
 
+// 专属操作数布局（命中就不走 find_source）：
+//   IADD3 的带进位形态（parse_carry_forms）/ 通用 `IMAD Rd, Ra, Rb, Rc`（parse_imad_operands）。
+// 抽出来压 parse_reg_insn 的 CCN（加 IMAD 后它到了 11）。
+bool parse_special_forms(const std::string& mnemonic, const std::vector<std::string>& ops,
+                         Insn& insn) {
+    if (insn.op == Op::Iadd3) {
+        return parse_carry_forms(mnemonic, ops, insn);
+    }
+    if (insn.op == Op::ImadImm) {
+        return parse_imad_operands(ops, insn);
+    }
+    return false;
+}
+
 ParseResult parse_reg_insn(const std::string& mnemonic, const std::string& operands) {
     ParseResult result;
     Op op = Op::Exit;
@@ -331,9 +381,9 @@ ParseResult parse_reg_insn(const std::string& mnemonic, const std::string& opera
     const std::vector<std::string> ops = split_operands(operands);
     parse_dst_and_tail(ops, insn);
 
-    // IADD3 的带进位形态有自己的操作数布局，单独走一条路径（见 parse_carry_forms）。
-    const bool carry_form = insn.op == Op::Iadd3 && parse_carry_forms(mnemonic, ops, insn);
-    const bool have_source = carry_form || find_source(ops, insn);
+    // 专属操作数布局（IADD3 带进位形态 / 通用 IMAD）—— 命中就不走 find_source。
+    const bool special_form = parse_special_forms(mnemonic, ops, insn);
+    const bool have_source = special_form || find_source(ops, insn);
     if (insn.op == Op::ImadMovImm && insn.imm_is_const) {
         insn.op = Op::ImadMovConst;
     }

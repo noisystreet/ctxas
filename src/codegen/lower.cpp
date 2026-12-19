@@ -920,6 +920,11 @@ class Emitter {
                     std::string& why);
     bool emit_mul_wide(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
+    bool emit_mad(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                  std::string& why);
+    // `mul.wide.*` / `mad.*` 的专属路径（true = 已处理）。
+    bool emit_arith_special(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            bool& ok, std::string& why);
     bool emit_arith_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
     // 取 dst 与第一源两个寄存器（任一取不到就 false）。抽出来是为了压 emit_arith 的 CCN。
@@ -1323,14 +1328,14 @@ bool Emitter::emit_mov_imm(const std::vector<Token>& t, std::size_t begin, std::
         return false;
     }
     // **寄存器源**（`mov.u32 %r102, %r1`，2026-12-19）→ `IMAD.MOV.U32 Rd, RZ, RZ, Rs`
-    // （opcode 0x7224，w1=源、w2 低字节=源 —— 见 spike/sass-movreg/）。
+    // （opcode 0x7224，**源在 Rc = w2.low8**、w1 是 RZ —— 见 spike/sass-movreg/）。
     std::string ignored;
     const int src = reg_of(t[begin + 3].text, ignored);
     if (src >= 0) {
         Insn insn;
         insn.op = Op::ImadMovReg;
         insn.dst = reg;
-        insn.src2_reg = src;
+        insn.rc_reg = src;
         insns.push_back(insn);
         return true;
     }
@@ -1649,7 +1654,8 @@ bool Emitter::emit_bar_sync(const std::vector<Token>& t, std::size_t begin, std:
 // PTX 算术助记符 → (SASS op, LUT)。`sub` 不换 opcode，靠 negate 位。
 // 算术助记符判定。抽出来是为了让 `emit_stmt` 的分派链不至于把 CCN 顶穿。
 bool is_arith(const std::string& head) {
-    static const char* kPrefixes[] = {"add.", "sub.", "and.", "or.", "xor.", "shl.", "mul."};
+    static const char* kPrefixes[] = {"add.", "sub.", "and.", "or.",
+                                      "xor.", "shl.", "mul.", "mad."};
     for (const char* prefix : kPrefixes) {
         if (head.rfind(prefix, 0) == 0) {
             return true;
@@ -1741,10 +1747,27 @@ bool Emitter::arith_regs(const std::vector<Token>& t, std::size_t begin, Insn& i
     return insn.src_tail >= 0;
 }
 
+// `mul.wide.*` / `mad.*` 的专属路径（不是普通 32 位算术）。
+// 抽出来压 `emit_arith` 的 CCN（加 mad 后它到了 11）。
+// 返回 true = 已处理（`ok` 是结果）。
+bool Emitter::emit_arith_special(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                                 bool& ok, std::string& why) {
+    if (t[begin].text.rfind("mul.wide.", 0) == 0) {
+        ok = emit_mul_wide(t, begin, end, why);
+        return true;
+    }
+    if (t[begin].text.rfind("mad.", 0) == 0) {
+        ok = emit_mad(t, begin, end, why);
+        return true;
+    }
+    return false;
+}
+
 bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                          std::string& why) {
-    if (t[begin].text.rfind("mul.wide.", 0) == 0) {
-        return emit_mul_wide(t, begin, end, why);
+    bool special_ok = false;
+    if (emit_arith_special(t, begin, end, special_ok, why)) {
+        return special_ok;
     }
     if (has_64bit_type(t[begin].text)) {
         return emit_arith_64(t, begin, end, why);
@@ -1878,6 +1901,58 @@ bool Emitter::emit_mul_wide(const std::vector<Token>& t, std::size_t begin, std:
             why = "mul.wide 的第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
             return false;
         }
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
+// `mad.lo.s32 d, a, b, c` → `IMAD Rd, Ra, Rb, Rc`（2026-12-19 实测）：
+//   Rd = w0.byte2、Ra = w0.byte3、Rb = w1、Rc = w2 的低字节。
+//   Rb 是寄存器 → opcode 0x7224（与 IMAD.MOV.U32 同一档）；Rb 是立即数 → 0x7824
+//   （**不能**用 0x7424：那个 opcode 不接受非 RZ 的 Ra/Rc）。
+// ⚠️ c 必须是寄存器 —— hacc 里有一条 `mad.lo.s32 %r16, %r15, -1431655765, 715827882`
+//    （c 也是立即数），那种形态明确报错、不猜。
+bool Emitter::emit_mad(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why) {
+    if (t[begin].text != "mad.lo.s32") {
+        why = "不支持的 mad 形态：" + t[begin].text;
+        return false;
+    }
+    if (end < begin + 8) {
+        why = "mad 形态不认识";
+        return false;
+    }
+    const int dst = reg_of(t[begin + 1].text, why, true);
+    if (dst < 0) {
+        return false;
+    }
+    const int ra = reg_of(t[begin + 3].text, why);
+    if (ra < 0) {
+        return false;
+    }
+    const int rc = reg_of(t[begin + 7].text, why);
+    if (rc < 0) {
+        return false;  // c 不是寄存器（hacc 那条 `mad.lo.s32 %r, %r, imm, imm`）→ 报错
+    }
+    Insn insn;
+    insn.dst = dst;
+    insn.src_tail = ra;
+    insn.rc_reg = rc;
+    insn.imad_signed = true;  // `mad.lo.s32` → w2 的 0x200 位（nvdisasm 显示 "IMAD"）
+    std::string ignored;
+    const int rb = reg_of(t[begin + 5].text, ignored);
+    if (rb >= 0) {
+        insn.op = Op::ImadMovReg;
+        insn.src2_reg = rb;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "mad 的第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.op = Op::ImadImm;
         insn.imm = imm;
         insn.imm_is_const = false;
     }

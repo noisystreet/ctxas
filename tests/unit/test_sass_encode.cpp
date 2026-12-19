@@ -88,6 +88,8 @@ const char* const kGoldenFiles[] = {
     "imad_mov_imm",
     "imad_mov_imm_small",
     "imad_mov_reg",
+    // 通用 `IMAD Rd, Ra, Rb, Rc`（`mad.lo.s32`）：reg 0x7224 / imm 0x7824，w2 带 0x200。
+    "imad_signed",
     "imad_mov_const",
     "mov_const",
     "iadd3_reg",

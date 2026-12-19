@@ -55,6 +55,13 @@ enum class Op : std::uint16_t {
     //    **源在 Rc = w2.low8**，w1 是 RZ（第一版把 w1 也写成源，语义等价但字节不符）。
     //    见 spike/sass-movreg/）。
     ImadMovReg = 0x7224,    // IMAD.MOV.U32 Rd, RZ, RZ, Rs
+    // 通用 `IMAD Rd, Ra, <imm>, Rc`（`mad.lo.s32` 的立即数乘数形态，2026-12-19 实测：
+    //   `IMAD R7, R0, 0x3, R5` → w0=0x00077824 w1=0x3 w2=0x078e0205
+    //   `IMAD R5, R0, 0x10, R5` → w0=0x00057824 w1=0x10 w2=0x078e0205
+    // —— **不能用 0x7424（ImadMovImm）**：那个 opcode 不接受非 RZ 的 Ra/Rc
+    //   （nvdisasm: Opclass imad__RRsI_RRI undefined）。reg 形态与 ImadMovReg 同一个
+    //   opcode 0x7224（`IMAD R5, R0, R5, R4` = 0x00057224）。
+    ImadImm = 0x7824,       // IMAD Rd, Ra, <imm>, Rc
     MovConst = 0x7a02,      // MOV Rd, c[0][off]
     Iadd3 = 0x7a10,         // IADD3 Rd, Rs, c[0][off], RZ
     Lop3 = 0x7a12,          // LOP3.LUT Rd, Rs, c[0][off], RZ, <lut>, !PT
@@ -208,6 +215,14 @@ struct Insn {
     // 此时 word1 直接放寄存器号而不是偏移/立即数。
     // 依据：spike/sass-regop/ 里 `SHF.L.U32 R5, R0, R5, RZ` = w0=0x00057219 w1=0x5。
     int src2_reg = -1;
+    // IMAD 家族的**加数 Rc**（w2 的低字节）。`IMAD Rd, Ra, Rb, Rc` 的字段是：
+    //   Rd = w0.byte2、Ra = w0.byte3（src_tail）、Rb = w1（imm/src2_reg）、Rc = w2.low8。
+    // `IMAD.MOV.U32 Rd, RZ, RZ, Rs` 就是 Ra=Rb=RZ、**Rc=Rs** 那一档（实测 ptxas）。
+    int rc_reg = kRz;
+    // IMAD 家族的**有符号位**（w2 的 bit 9 = 0x200）。实测 ptxas：
+    //   `mad.lo.s32` → `IMAD R7, R0, 0x3, R5` w2=0x078e0205（有 0x200 → nvdisasm 显示 "IMAD"）
+    //   而 `IMAD.MOV.U32 Rd, RZ, RZ, Rs` 的 w2=0x078e00ff（无 0x200）。
+    bool imad_signed = false;
     std::uint8_t lut = 0;            // 仅 Lop3：三输入真值表（AND=0xc0 / OR=0xfc / XOR=0x3c）
     bool negate = false;             // 仅 Iadd3：第三源取反（= 减法，不单独占 opcode）
     MemWidth width = MemWidth::U32;  // 仅访存

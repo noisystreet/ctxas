@@ -895,6 +895,51 @@ void check_local_spl() {
     CHECK(saw_ldl);
 }
 
+// `mad.lo.s32 d, a, b, c` → `IMAD Rd, Ra, Rb, Rc`（2026-12-19）：
+//   Rd = w0.byte2、Ra = w0.byte3、Rb = w1、Rc = w2 低字节；
+//   Rb 是寄存器 → opcode 0x7224（与 IMAD.MOV.U32 同一档）；Rb 是立即数 → 0x7824
+//   （**不能**用 0x7424：那个 opcode 不接受非 RZ 的 Ra/Rc）；w2 带 0x200（signed）。
+// 判据：输出里有 "IMAD R?, R?, R?, R?"（all-reg）与 "IMAD R?, R?, 0x.., R?"（imm 乘数）。
+void check_mad() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<6>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    add.s32 %r2, %r1, 1;
+    add.s32 %r3, %r1, 2;
+    mad.lo.s32 %r4, %r2, %r3, %r1;
+    mad.lo.s32 %r5, %r2, 10, %r1;
+    st.global.u32 [%rd1], %r4;
+    st.global.u32 [%rd1+4], %r5;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_reg = false;
+    bool saw_imm = false;
+    for (const std::string& line : got) {
+        if (line.rfind("IMAD ", 0) != 0) {
+            continue;
+        }
+        if (line.find("0x") != std::string::npos) {
+            saw_imm = true;
+        } else {
+            saw_reg = true;
+        }
+    }
+    CHECK(saw_reg);
+    CHECK(saw_imm);
+}
+
 // 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
 void check_global_symbol_rejected() {
     const std::string ptx = R"PTX(
@@ -1286,6 +1331,7 @@ int main() {
     check_struct_param();
     check_pred_reuse();
     check_local_spl();
+    check_mad();
 
     return ctxas::test::summary("lower");
 }

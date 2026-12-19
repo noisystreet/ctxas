@@ -179,11 +179,14 @@ std::uint32_t mem_word1(const Insn& insn) {
 // 寄存器型指令的 w1（第二源）。抽出来压 `word1_for` 的 CCN（加 ImadMovReg 后它到 11）。
 // `IMAD.MOV.U32 Rd, RZ, RZ, Rs`（0x7224）的**源在 Rc（w2 低字节）**、w1 是 RZ ——
 // 实测 ptxas：`IMAD.MOV.U32 R0, RZ, RZ, R20` → w0=0xff007224 w1=0x000000ff w2=0x078e0014。
+// 而通用 `IMAD Rd, Ra, Rb, Rc`（同 opcode）的 w1 就是 **Rb**（src2_reg）。
 std::uint32_t reg_word1(const Insn& insn) {
-    if (insn.op == Op::ImadMovReg) {
-        return static_cast<std::uint32_t>(kRz);
-    }
-    return static_cast<std::uint32_t>(insn.src2_reg);
+    return static_cast<std::uint32_t>(insn.src2_reg >= 0 ? insn.src2_reg : kRz);
+}
+
+// w1 是不是「寄存器源」那一档：src2_reg 有值，或 `IMAD.MOV.U32`（Rb = RZ 也要进这条）。
+bool word1_is_reg(const Insn& insn) {
+    return insn.src2_reg >= 0 || insn.op == Op::ImadMovReg;
 }
 
 std::uint32_t word1_for(const Insn& insn) {
@@ -200,7 +203,7 @@ std::uint32_t word1_for(const Insn& insn) {
     // `IMAD.MOV.U32 Rd, RZ, RZ, Rs`（0x7224）：源在 **Rc（w2 的低字节）**，w1 是 RZ。
     // 实测 ptxas：`IMAD.MOV.U32 R0, RZ, RZ, R20` → w0=0xff007224 **w1=0x000000ff** w2=0x078e0014
     // （先把 w1 也写成源是**错的** —— 语义碰巧等价（0*Rs+Rs=Rs）但字节和 ptxas 不一致）。
-    if (insn.src2_reg >= 0) {
+    if (word1_is_reg(insn)) {
         return reg_word1(insn);
     }
     if (is_branch(insn.op)) {
@@ -240,16 +243,26 @@ std::uint32_t iadd3_word2(const Insn& insn) {
 // 寄存器型的 word2 修饰字，逐 op 实测所得：
 //   IMAD.MOV 与 LOP3 共用 0x078e00ff 的骨架（LOP3 把 LUT 填进 byte1）
 //   MOV 只要 0x00000f00；SHF 是 0x000006ff；EXIT 是 0x03800000
+// IMAD 家族的 word2：`kImadLop3Word2` 骨架 + **有符号位 0x200** + **Rc（低字节）**。
+// 抽出来压 `word2_of_reg` 的 CCN（加 ImadImm 后它到了 12）。
+std::uint32_t imad_rc_word2(const Insn& insn) {
+    return (kImadLop3Word2 & ~0xffu) | (insn.imad_signed ? 0x200u : 0u) |
+           static_cast<std::uint32_t>(insn.rc_reg);
+}
+
+// IMAD 家族里走「rc/signed」那套 word2 的 op（ImadMovImm / ImadMovConst / ImadMovReg / ImadImm）。
+bool is_imad_rc_family(Op op) {
+    return op == Op::ImadMovImm || op == Op::ImadMovConst || op == Op::ImadMovReg ||
+           op == Op::ImadImm;
+}
+
 std::uint32_t word2_of_reg(const Insn& insn) {
+    if (is_imad_rc_family(insn.op)) {
+        return imad_rc_word2(insn);
+    }
     switch (insn.op) {
-        case Op::ImadMovImm:
-        case Op::ImadMovConst:
         case Op::ImadWide:
             return imad_word2(insn);
-        // 寄存器源：w2 的低字节是源寄存器号（实测 `IMAD.MOV.U32 R0, RZ, RZ, R20`
-        // → w2 = 0x078e0014；ImadMovImm 那里是 0xff = RZ）。
-        case Op::ImadMovReg:
-            return (kImadLop3Word2 & ~0xffu) | static_cast<std::uint32_t>(insn.src2_reg);
         case Op::MovConst:
             return 0x00000f00u;
         case Op::Iadd3:
@@ -410,7 +423,14 @@ std::string format_imad(const Insn& insn) {
         return std::string("IMAD.WIDE") + (insn.wide_unsigned ? ".U32" : "") + " " +
                reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + src_of(insn) + ", RZ";
     }
-    return "IMAD.MOV.U32 " + reg_name(insn.dst) + ", RZ, RZ, " + src_of(insn);
+    // 通用 `IMAD Rd, Ra, Rb, Rc`：ImadImm（Rb 立即数）或 Ra/Rb 不是 RZ 的 ImadMovReg。
+    if (insn.op == Op::ImadImm || insn.src_tail != kRz || insn.src2_reg >= 0) {
+        return "IMAD " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + src_of(insn) +
+               ", " + reg_name(insn.rc_reg);
+    }
+    // `IMAD.MOV.U32 Rd, RZ, RZ, Rs` 别名（Ra = Rb = RZ、源在 Rc）。
+    const std::string src = insn.op == Op::ImadMovReg ? reg_name(insn.rc_reg) : src_of(insn);
+    return "IMAD.MOV.U32 " + reg_name(insn.dst) + ", RZ, RZ, " + src;
 }
 
 // IADD3 三种写法：普通 / 带进位输出（低半）/ `.X` 带进位输入（高半）。
@@ -432,6 +452,7 @@ std::string format_reg_insn(const Insn& insn) {
         case Op::ImadMovImm:
         case Op::ImadMovConst:
         case Op::ImadMovReg:
+        case Op::ImadImm:
         case Op::ImadWide:
             return format_imad(insn);
         case Op::MovConst:
