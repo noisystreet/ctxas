@@ -73,6 +73,17 @@
 > **谓词声明超 6 个** **10**（P6 留给 64 位加法的进位 → 用户只能 P0..P5）、
 > 未声明的虚拟寄存器 5、`st.shared` 3、参数类型 3、内联汇编块 `{` 3、`cvt` 2、`abs` 2、
 > `mad.lo` 2、`bar.sync` 2、`sqrt` 2。
+>
+> ⚠️ **`mov.u64` 不是独立收益**（2026-12-19 实测）：把 18 个产物的第一条 `mov.u64` 临时
+> 换成 `mov.u32` 后，**没有一个能过** —— 每个都立刻卡在下一个阻塞（`g_cnt` / `__shared_*` /
+> `%SPL` / `st.shared` / `add.s64`）。所以「做完 `mov.u64` 就 +1」是错的：
+> **它必须和「符号地址 + shared/local 访问」整条链一起做**。
+>
+> **`spike/shared-symbol/`（2026-12-19）结论**：`mov.u64 %rd, __shared_*` 在 SASS 里是
+> **立即数偏移**（`STS [RZ]` / `STS [0x200]`），**按声明顺序累加大小**（文档没规定，
+> 是 ptxas 实现细节 → 必须实测）；`mov`+`add` 的链整体折成带偏移的 `STS`；
+> **动态 shared（`.extern .shared`）走 uniform register**（`ULDC UR4, c[0x0][0x160]` +
+> `STS [UR4]`），ctxas 现在没有这条路径。
 > **量法已固化成脚本**：`tests/scripts/lower_coverage.py`（ctest `lower_coverage`，基线 22）。
 > 新指令落地后**同步改 CMakeLists 里的 `--baseline` 与本节数字**，否则这条会红 —— 这是故意的。
 
