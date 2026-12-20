@@ -1,0 +1,23 @@
+//
+// `cvt.rn.f32.s32`（→ `I2F Rd, Rs`）的真机 e2e：out[0] = float(n) 的位模式。
+// 容器：`u32_e2e.py` 的默认容器 `k(unsigned long long o, unsigned n)`（参数 0x160 / 0x168）。
+//
+// 取 n = 4294967292（= -4 的补码）→ 有符号解释是 -4 → -4.0f = 0xC0800000。
+// **为什么用负数**：正数在 s32/u32 两种解释下结果一样 —— 分不出「符号位有没有编对」。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+	.reg .b64 %rd<2>;
+	.reg .b32 %r<4>;
+	.reg .f32 %f<4>;
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	cvt.rn.f32.s32 %f1, %r1;
+	st.global.f32 [%rd1], %f1;
+	ret;
+}

@@ -19,6 +19,18 @@
 
 ### Added
 
+- **`cvt.rn.f32.s32/u32` → `I2F[.U32] Rd, Rs`（2026-12-20）** —— `make check` **40 → 42**；
+  **`lower` 覆盖率 31 → 34**（+3，**真解锁**：`tests/e2e_incrdecr` / `spike_gaps/incrdecr_e2e` /
+  `tests/template_device_naming`）。
+  字段（`spike/i2f/` 实测）：opcode **`0x7306`**（寄存器源；常量 bank 档 `0x7b06` 不走）、
+  dst = w0.byte2、**源在 w1**（**不是** byte3 —— 与 IADD3/SHF 相反）、w0.byte3 恒 0；
+  w2 = `0x00201000` | (signed << 10)（有符号 `0x00201400` / 无符号 `0x00201000`；舍入在
+  bit 14..15，四种都实测过但 `lower` 只放 `.rn`）。新增 `Op::I2F` + `Insn::cvt_unsigned` +
+  `emit_cvt`（别的 cvt 形态明确报错）+ `parse_i2f` / `format_i2f`。
+  判据：golden `i2f.txt`（signed/unsigned 两行）+ `test_lower` 的 `check_cvt`
+  + 真机 `u32_cvt_s32_e2e`（n=-4 → 0xC0800000）+ `u32_cvt_u32_e2e`（n=3e9 → 0x4F32D05E）
+  + 三次反向验证。⚠️ `cvt.sN.sN` / `cvt.rn.fN.fN`（f16）/ `cvt.uN.uN` 是**另外三条指令**，未做。
+
 - **`mad.lo.s32` → `IMAD Rd, Ra, Rb, Rc`（2026-12-19）** —— `make check` **40 → 40**；
   **`lower` 覆盖率 31 → 31**（**阻塞下移**：mad 5 → 0）。
   字段：`Rd`=w0.byte2、`Ra`=w0.byte3、`Rb`=w1、`Rc`=w2 低字节；

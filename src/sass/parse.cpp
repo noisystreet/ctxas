@@ -370,7 +370,34 @@ bool parse_special_forms(const std::string& mnemonic, const std::vector<std::str
     return false;
 }
 
+// `I2F Rd, Rs` / `I2F.U32 Rd, Rs` —— `cvt.rn.f32.s32/u32` 的 SASS 形态（2026-12-19）。
+// dst 在 w0.byte2；**源在 w1**（填 src2_reg），w0.byte3 恒 0（所以 src_tail 显式 0）。
+// `.U32` 只差 w2 的 bit 10 —— 编码器按 cvt_unsigned 决定。
+// 放 parse_reg_insn 之外：op_from_mnemonic 的 CCN 已经贴着 10 的上限。
+ParseResult parse_i2f(const std::string& mnemonic, const std::string& operands) {
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    if (ops.size() != 2) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::I2F;
+    insn.dst = parse_reg(ops[0]);
+    insn.src2_reg = parse_reg(ops[1]);
+    insn.src_tail = 0;
+    if (insn.dst < 0 || insn.src2_reg < 0) {
+        return result;
+    }
+    insn.cvt_unsigned = mnemonic.find(".U32") != std::string::npos;
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
 ParseResult parse_reg_insn(const std::string& mnemonic, const std::string& operands) {
+    if (mnemonic.rfind("I2F", 0) == 0) {
+        return parse_i2f(mnemonic, operands);
+    }
     ParseResult result;
     Op op = Op::Exit;
     if (!op_from_mnemonic(mnemonic, op)) {

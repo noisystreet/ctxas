@@ -119,6 +119,12 @@ bool word0_special(const Insn& insn, std::uint32_t& out) {
         out = opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
         return true;
     }
+    if (insn.op == Op::I2F) {
+        // dst 在 byte2；**byte3 恒 0**（源不在 w0 —— 与 IADD3/SHF 相反，实测
+        // `I2F R3, R4` → w0=0x00037306，源 R4 在 w1）。
+        out = opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
+        return true;
+    }
     if (insn.op == Op::BarSync) {
         // w0 就是 opcode（0x00007b1d）—— barrier 编号在 w1（见 word1_for）。
         out = opcode;
@@ -319,6 +325,13 @@ bool word2_special(const Insn& insn, std::uint32_t& out) {
     if (insn.op == Op::BarSync) {
         // word2 恒 0x00010000（spike/sass-bar/ 实测）。
         out = kBarSyncWord2;
+        return true;
+    }
+    if (insn.op == Op::I2F) {
+        // w2 骨架 0x00201000（无符号）/ 0x00201400（有符号，bit 10 = 0x400）；
+        // 舍入 rn=0 / rm=1 / rp=2 / rz=3 落在 bit 14..15（spike/i2f/ 四种都实测）。
+        // ctxas 只发 `.rn`（hacc 只产这一种）—— 别的舍入模式在 lower 层就明确报错。
+        out = insn.cvt_unsigned ? 0x00201000u : 0x00201400u;
         return true;
     }
     if (is_isetp(insn.op)) {
@@ -609,33 +622,55 @@ std::string format_s2r(const Insn& insn) {
     return out;
 }
 
+std::string format_i2f(const Insn& insn) {
+    // `I2F Rd, Rs` / `I2F.U32 Rd, Rs`（源是 w1 的寄存器号，不是 w0.byte3）。
+    return std::string("I2F") + (insn.cvt_unsigned ? ".U32" : "") + " " + reg_name(insn.dst) +
+           ", " + reg_name(insn.src2_reg);
+}
+
+// to_string 的「特殊 op」分支（BarSync / S2R / ISETP / Bra / ULDC / I2F / 浮点）。
+// 抽出来压 `to_string` 的 CCN（加 I2F 后它就要越 10 的上限了）。
+bool to_string_special(const Insn& insn, std::string& out) {
+    if (insn.op == Op::BarSync) {
+        out = "BAR.SYNC.DEFER_BLOCKING 0x" + std::to_string(insn.imm);
+        return true;
+    }
+    if (insn.op == Op::S2R) {
+        out = format_s2r(insn);
+        return true;
+    }
+    if (is_isetp(insn.op)) {
+        out = format_isetp(insn);
+        return true;
+    }
+    if (insn.op == Op::Bra) {
+        out = format_bra(insn);
+        return true;
+    }
+    if (insn.op == Op::Uldc64) {
+        out = "ULDC.64 " + ur_name(insn.dst) + ", " + src_of(insn);
+        return true;
+    }
+    if (insn.op == Op::I2F) {
+        out = format_i2f(insn);
+        return true;
+    }
+    if (is_fp_arith(insn.op)) {
+        out = format_fp_arith(insn);
+        return true;
+    }
+    return false;
+}
+
 std::string to_string(const Insn& insn) {
     if (has_no_operands(insn.op)) {
         return insn.op == Op::Nop ? "NOP" : "EXIT";
     }
-    if (insn.op == Op::BarSync) {
-        return "BAR.SYNC.DEFER_BLOCKING 0x" + std::to_string(insn.imm);
+    std::string special;
+    if (to_string_special(insn, special)) {
+        return special;
     }
-    if (insn.op == Op::S2R) {
-        return format_s2r(insn);
-    }
-    if (is_isetp(insn.op)) {
-        return format_isetp(insn);
-    }
-    if (insn.op == Op::Bra) {
-        return format_bra(insn);
-    }
-    if (is_mem(insn.op)) {
-        return format_mem_insn(insn);
-    }
-    if (insn.op == Op::Uldc64) {
-        return "ULDC.64 " + ur_name(insn.dst) + ", " + src_of(insn);
-    }
-    if (is_fp_arith(insn.op)) {
-        // 放这一层而不是 format_reg_insn 里：后者的 switch 已经顶着 CCN 上限 10。
-        return format_fp_arith(insn);
-    }
-    return format_reg_insn(insn);
+    return is_mem(insn.op) ? format_mem_insn(insn) : format_reg_insn(insn);
 }
 
 }  // namespace ctxas::sass

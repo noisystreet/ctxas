@@ -124,6 +124,14 @@ enum class Op : std::uint16_t {
     // bit9/bit11 与 IADD3 同一套（常量 bank / 立即数 / 寄存器源），**有符号与无符号
     // 只差 word2 的 bit 9**（0x078e02ff vs 0x078e00ff）—— 所以不另立 opcode。
     ImadWide = 0x7a25,
+    // I2F：`cvt.rn.f32.s32` / `cvt.rn.f32.u32`（整数 → f32，2026-12-19 实测 spike/i2f/）：
+    //   `I2F R3, R4`     → w0=0x00037306 w1=0x00000004 w2=0x00201400
+    //   `I2F.U32 R3, R0` → w0=0x00007306 w1=0x00000000 w2=0x00201000
+    //   `I2F R0, c[0x0][0x170]` → w0=0x00007b06 w1=0x00005c00（常量 bank 档，ctxas 暂不发）
+    // **源在 w1**（不是 w0.byte3 —— 与 IADD3/SHF 那套相反），w0.byte3 恒 0；dst 在 w0.byte2。
+    // w2 = 0x00201000 | (signed << 10) | (round << 14)：有符号多 0x400；
+    // 舍入 rn=0 / rm=1 / rp=2 / rz=3（四种都实测过，见 spike/i2f/README.md）。
+    I2F = 0x7306,
 };
 
 // ISETP 的比较码，落在 word2 的 bit 12..14（`code << 12`）。
@@ -236,6 +244,9 @@ struct Insn {
     std::uint8_t sr = 0;
     /// 仅 ImadWide：`mul.wide.u32`（无符号）档。有符号/无符号只差 word2 的 bit 9。
     bool wide_unsigned = false;
+    /// 仅 I2F：`cvt.rn.f32.u32`（无符号源）档（`I2F.U32`）。有符号/无符号只差 w2 的
+    /// bit 10（0x400）—— 实测 `I2F R3, R0` 0x00201400 vs `I2F.U32 R3, R0` 0x00201000。
+    bool cvt_unsigned = false;
     /// 仅 Iadd3：**进位输出谓词**（64 位加法的低半）。0..7，**7 = 不写进位** —— 那一档
     /// 的 word2 正好回到普通 IADD3 的 0x07ffe0ff（见 encode.cpp 的 iadd3_word2）。
     std::uint8_t carry_out = 7;

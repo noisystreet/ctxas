@@ -940,6 +940,56 @@ void check_mad() {
     CHECK(saw_imm);
 }
 
+// `cvt.rn.f32.s32/u32` → `I2F Rd, Rs` / `I2F.U32 Rd, Rs`（2026-12-19）：
+//   dst = w0.byte2、**源在 w1**、w0.byte3 恒 0；w2 = 0x00201000 | (signed << 10)。
+// 判据（形态档）：输出里必须同时有 `I2F <dst>, <src>` 与 `I2F.U32 <dst>, <src>`，
+// 且**源寄存器 = 装参数的那个寄存器**（写错字段会变成 RZ 或别的号）。
+void check_cvt() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<4>;
+    .reg .f32 %f<4>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    cvt.rn.f32.s32 %f1, %r1;
+    cvt.rn.f32.u32 %f2, %r1;
+    add.f32 %f3, %f1, %f2;
+    st.global.f32 [%rd1], %f3;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    std::string param_reg;
+    for (const std::string& line : got) {
+        // `IMAD.MOV.U32 R4, RZ, RZ, c[0x0][0x168]` —— 取装载参数的目的寄存器
+        const std::size_t off = line.find("c[0x0][0x168]");
+        if (off != std::string::npos && line.rfind("IMAD.MOV.U32 ", 0) == 0) {
+            param_reg = line.substr(13, line.find(',', 13) - 13);
+        }
+    }
+    CHECK(!param_reg.empty());
+    bool saw_signed = false;
+    bool saw_unsigned = false;
+    for (const std::string& line : got) {
+        if (line.rfind("I2F ", 0) == 0 && line.find(", " + param_reg) != std::string::npos) {
+            saw_signed = true;
+        }
+        if (line.rfind("I2F.U32 ", 0) == 0 && line.find(", " + param_reg) != std::string::npos) {
+            saw_unsigned = true;
+        }
+    }
+    CHECK(saw_signed);
+    CHECK(saw_unsigned);
+}
+
 // 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
 void check_global_symbol_rejected() {
     const std::string ptx = R"PTX(
@@ -1332,6 +1382,7 @@ int main() {
     check_pred_reuse();
     check_local_spl();
     check_mad();
+    check_cvt();
 
     return ctxas::test::summary("lower");
 }

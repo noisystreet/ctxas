@@ -933,6 +933,9 @@ class Emitter {
                   std::uint8_t pred, bool pred_not, std::string& why);
     bool emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                    std::string& why);
+    // `cvt.rn.f32.s32/u32` → I2F（整数 → f32，2026-12-19）。
+    bool emit_cvt(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                  std::size_t end, std::string& why);
     bool emit_load(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                    std::size_t end, std::string& why);
     bool emit_ld_global(const std::string& head, const std::vector<Token>& t, std::size_t begin,
@@ -2195,6 +2198,40 @@ bool Emitter::emit_bra(const std::vector<Token>& t, std::size_t begin, std::size
     return true;
 }
 
+// `cvt.rn.f32.s32 %f1, %r1;` / `cvt.rn.f32.u32 %f1, %r1;` → `I2F Rd, Rs`（2026-12-19）。
+// 实测（spike/i2f/）：opcode 0x7306（常量 bank 源是 0x7b06，ctxas 不产）；
+// dst = w0.byte2、**源在 w1**、w0.byte3 恒 0；w2 = 0x00201000 | (signed << 10)。
+// 只认这两种（hacc 只产 `.rn` + s32/u32 源）。别的 cvt 形态（`cvt.s64.s32` /
+// `cvt.rn.f32.f32`（f16）/ `cvt.rzi.s32.f32`（F2I）…）明确报错，不猜。
+bool Emitter::emit_cvt(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                       std::size_t end, std::string& why) {
+    const bool unsigned_in = head == "cvt.rn.f32.u32";
+    if (head != "cvt.rn.f32.s32" && !unsigned_in) {
+        why = "不支持的 cvt 形态：" + head;
+        return false;
+    }
+    if (end - begin != 4) {
+        why = "cvt 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::I2F;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    // 源必须是虚拟寄存器：hacc 的 `cvt` 源总是 `ld.param` 之后的寄存器
+    // （ptxas 会把 ld.param 折进 `I2F Rd, c[0x0][off]`，ctxas 不做这个折叠）。
+    insn.src2_reg = reg_of(t[begin + 3].text, why);
+    if (insn.src2_reg < 0) {
+        return false;
+    }
+    insn.src_tail = 0;  // w0.byte3 恒 0（实测）
+    insn.cvt_unsigned = unsigned_in;
+    insns.push_back(insn);
+    return true;
+}
+
 bool Emitter::emit_stmt(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why) {
     if (begin >= end) {
@@ -2231,6 +2268,9 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
                          std::size_t end, std::uint8_t pred, bool pred_not, std::string& why) {
     if (is_arith(head)) {
         return emit_arith(t, b, end, why);
+    }
+    if (head.rfind("cvt.", 0) == 0) {
+        return emit_cvt(head, t, b, end, why);
     }
     if (head == "bra" || head.rfind("bra.", 0) == 0) {
         return emit_bra(t, b, end, pred, pred_not, why);

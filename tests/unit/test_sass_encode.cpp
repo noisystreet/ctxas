@@ -119,6 +119,8 @@ const char* const kGoldenFiles[] = {
     "iadd3_carry",
     // BAR.SYNC.DEFER_BLOCKING（`bar.sync N`）：barrier 编号在 word1 bit 22。
     "bar_sync",
+    // I2F（`cvt.rn.f32.s32/u32`）：源在 w1（不是 byte3），w2 的 bit10 = signed。
+    "i2f",
 };
 
 int main() {

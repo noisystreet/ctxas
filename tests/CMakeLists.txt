@@ -127,7 +127,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 31)
+            $<TARGET_FILE:ctxas> --baseline 34)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
@@ -191,6 +191,21 @@ add_test(NAME u32_bar_e2e
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_bar.ptx" 0 42)
 set_tests_properties(u32_bar_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# cvt.rn.f32.s32 → I2F（整数 → f32，2026-12-19）：out[0] = float(n) 的位模式。
+# n = 4294967292（-4 的补码）→ -4.0f = 0xC0800000（3229614080）。
+# **用负数是故意的**：正数在 s32/u32 两种解释下结果一样，分不出符号位编对没编对。
+add_test(NAME u32_cvt_s32_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_cvt_s32.ptx" 4294967292 3229614080)
+set_tests_properties(u32_cvt_s32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# cvt.rn.f32.u32 → I2F.U32：n = 3000000000（> 2^31）→ 3e9 → 0x4F32D05E（1328730206）。
+# 少了 w2 的 0x400（按有符号编）→ n 变负 → 符号位为 1 → 这条立刻红。
+add_test(NAME u32_cvt_u32_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_cvt_u32.ptx" 3000000000 1328730206)
+set_tests_properties(u32_cvt_u32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # rebuild-cubin 的三种组合回归（自己组装的 cubin 必须能被 driver 接受）。
 # 缺 nvcc / 无卡时脚本返回 77，ctest 记 SKIP。

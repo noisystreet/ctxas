@@ -12,10 +12,10 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **40/40**，零 SKIP |
+| `make check` | **42/42**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
-| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e`；无卡时记 SKIP（rc=77） |
+| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
 
 ## M0 · PTX 校验（✅ 规则面完成 2026-12-13）
@@ -135,26 +135,32 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-19 复测，`mad.lo.s32` 后）**：把 hacc `build/` 下 99 个产物喂
-> `ctxas lower`，只看**第一条**错误 —— **31 个能 lower**。
+> **覆盖率的量法（2026-12-20 复测，`cvt` → I2F 后）**：把 hacc `build/` 下 99 个产物喂
+> `ctxas lower`，只看**第一条**错误 —— **34 个能 lower**。
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
 > 真做了 `add.s64/u64` 又回 **13** → `mov.b32` **13 → 20** → `%ntid` **20 → 22** →
 > shared 访存 + shared 符号 **22 → 22** → `bar.sync` **22 → 25** →
 > 谓词按使用分配 + 访存偏移 **25 → 25** → `.u32` shared 标量 + 符号名做地址 **25 → 28** →
 > struct 参数 + 向量加载 **28 → 31** → 谓词复用 **31 → 31** → `%SPL` + local **31 → 31** →
-> `mov` reg-reg + ⑤ 去声明数门槛 **31 → 31** → `mad.lo.s32` **31 → 31**
-> （后五步都是**阻塞下移**：谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、`mov` reg 4→0、
-> mad 5→0）。）
+> `mov` reg-reg + ⑤ 去声明数门槛 **31 → 31** → `mad.lo.s32` **31 → 31** →
+> `cvt.rn.f32.s32/u32`（I2F）**31 → 34**。
+> 后六步里前五步是**阻塞下移**（谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、
+> `mov` reg 4→0、mad 5→0），**最后一步是真解锁**：`tests/e2e_incrdecr` +
+> `spike_gaps/incrdecr_e2e`（`cvt.rn.f32.s32`）、`tests/template_device_naming`
+> （`cvt.rn.f32.u32`）。）
 > 其中 86 个是真 kernel，13 个是没有 `.entry` 的 spike 产物。
 > 当前头号阻塞（**按「基础功能」归类，见上面那一节**）：
 > **`mov.pred` 4**、**`cvta.shared.u64` 4**、**内联汇编块 `{` 3**（→ ④ device call）、
-> **全局符号 4**（→ ⑥）；
-> 以及指令类：`cvt.*`（rn.fN.sN 3 + sN.sN 2 + rn.fN.uN 2 + rn.fN.fN 2 ≈ 10）、`prmt.b32` 2、
+> **全局符号 3**（→ ⑥）；
+> 以及指令类：`cvt.*` 剩 5（`sN.sN` 2 + `rn.fN.fN` 2 + `uN.uN` 1）、`prmt.b32` 2、
 > `cp.async` 2、`abs.s32` 2、`shr` 2、`max.s32` 2、`ld.global.u64` 2、`sqrt.rn.f32` 2、
 > `wmma` 1、`trap` 1、`not.b32` 1。
 >
-> **下一步**：**`mov.pred`**（→ 4）/ **`cvta.shared.u64`**（→ 4）/ ⑥ cubin 全局区 /
-> ④ device call；指令类里 `cvt.*` 的块头最大。
+> **下一步**：**`mov.pred`**（4 —— ⚠️ 实测只有 `spike/logic_ptr` 是「mov.pred 之后就能过」，
+> 另外三个还堵在 cvt / selp+cvta.local / call.uni）/ **`cvta.shared.u64`**（4，后面全是 `wmma.*`）/
+> ⑥ cubin 全局区（后面还堵 `atom.global`）/ ④ device call；
+> 指令类里 `cvt.*` 还是块头最大，但**剩下的三种形态是三条不同的指令**
+> （`cvt.sN.sN` 整数扩展、`cvt.rn.f32.f32` 是 f16、`cvt.uN.uN` 截断）—— 不是「把 I2F 放宽一点」。
 >
 > ⚠️ **`.u32` shared 标量 + 符号名做地址**（2026-12-19）：hacc 产物里有
 > `.shared .align 4 .u32 __shared_A_$_0;`（标量，不是 `.b8` 数组）+ `st.shared.u32 [__shared_A_$_0], %r`
@@ -212,6 +218,23 @@
 > 且 `%SPL` 不是合法虚拟寄存器名（`split_vreg` 要求以数字结尾）。
 > 5 个产物卡在这里，**链很长**（st.local + atom.global + 内联汇编块 `{`）。
 
+- [x] **`cvt.rn.f32.s32/u32` → `I2F[.U32] Rd, Rs`**（2026-12-20）—— **覆盖率 31 → 34**（**真解锁** +3）。
+      `e2e_incrdecr` / `spike_gaps/incrdecr_e2e`（s32）+ `tests/template_device_naming`（u32）。
+      字段（`spike/i2f/` 实测）：opcode **`0x7306`**（寄存器源；常量 bank 档是 `0x7b06`，ctxas 不做
+      ld.param 折叠所以不走）、dst = w0.byte2、**源在 w1**（**不是** byte3 —— 与 IADD3/SHF 相反）、
+      w0.byte3 恒 0；w2 = `0x00201000` | (signed << 10)（有符号 `0x00201400` / 无符号 `0x00201000`）。
+      新增 `Op::I2F` + `Insn::cvt_unsigned`；`emit_cvt` 只认 `.rn` + s32/u32 源
+      （别的 cvt 形态明确报错）；`parse_i2f` + `format_i2f`（`to_string` 抽出 `to_string_special`
+      压 CCN）；golden `tests/golden/sass/i2f.txt`（signed/unsigned 两行）。
+      判据：`test_lower` 的 `check_cvt`（**源寄存器 = 装参数的那个**）+ 真机 `u32_cvt_s32_e2e`
+      （n=4294967292 → -4.0f = 0xC0800000）+ `u32_cvt_u32_e2e`（n=3e9 → 0x4F32D05E，
+      少了 0x400 就变负）+ 反向验证三次（w2 的 signed 位 → golden 字节红 + e2e 红；
+      lower 忽略 unsigned → `check_cvt` 与 u32 e2e 红；源填进 byte3 而不是 w1 → `check_cvt` 红
+      + 两条 e2e 的 emit-text 红）。
+      ⚠️ 舍入字段（bit 14..15：rn=0/rm=1/rp=2/rz=3）四种都实测了，**但 lower 只放 `.rn`**；
+      uniform 源（`I2F R0, UR4`，0x7d06）未验、也没有路径。
+      ⚠️ **`cvt` 这个家族不止 I2F**：`cvt.sN.sN` / `cvt.rn.fN.fN`（f16）/ `cvt.uN.uN` 是**另外三条
+      指令**，别把它当成「同一个 cvt 的其它参数」。
 - [x] **`.u32` shared 标量 + 符号名做地址**（2026-12-19）—— **覆盖率 25 → 28**（+3）。
       hacc 产物里有 `.shared .align 4 .u32 __shared_A_$_0;`（标量，不是 `.b8` 数组）+
       `st.shared.u32 [__shared_A_$_0], %r`（**符号名直接做地址**，不经 `mov.u64`）。

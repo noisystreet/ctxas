@@ -31,6 +31,8 @@
 | `min_add64.ptx` | **64 位地址加法**（`out[-1] = 42`，`o=buf+4` 加 -4）：`add.s64` → 低半 `IADD3 …, P6, …, RZ` + 高半 `IADD3.X …, P6, !PT`。`u32_e2e.py` 真机跑（第 5 个参数 `o_offset=4`） |
 | `min_mulwide.ptx` | **64 位乘法**（`out[0] = low32(n*5)` → 35）：`mul.wide.s32` → `IMAD.WIDE`，顺带钉住「64 位目的偶数对齐」 |
 | `min_ldglob.ptx` | **读输入再存回**（`out[0] = out[0] + 1` → 1）：`cvta.to.global.u64` 不产指令（别名）+ `ld.global.u32` → `LDG.E`。`u32_e2e.py` 真机跑 |
+| `min_cvt_s32.ptx` | **整数 → f32**（`cvt.rn.f32.s32` → `I2F Rd, Rs`）：n = 4294967292（= -4）→ `-4.0f` = `0xC0800000`。**取负数是故意的** —— 正数在 s32/u32 下结果一样，分不出符号位 |
+| `min_cvt_u32.ptx` | **无符号整数 → f32**（`cvt.rn.f32.u32` → `I2F.U32 Rd, Rs`）：n = 3000000000（> 2^31）→ `0x4F32D05E`；少了 w2 的 0x400 就变负 |
 
 ## 刷新正例的方法
 
