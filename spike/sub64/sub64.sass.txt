@@ -1,0 +1,23 @@
+# 生成：sh probe.sh
+## probe_uniform（参数都在 uniform 数据通路 → UIADD3，形态一样）
+        /*0050*/                   UIADD3 UR6, UP0, UR4, -UR6, URZ ;          /* 0x8000000604067290 */
+                                                                              /* 0x000fe4000ff1e03f */
+        /*0060*/                   UIADD3 UR4, UP1, UR4, -0x64, URZ ;         /* 0xffffff9c04047890 */
+                                                                              /* 0x000fe4000ff3e03f */
+        /*0070*/                   UIADD3.X UR7, UR5, ~UR7, URZ, UP0, !UPT ;  /* 0x8000000705077290 */
+                                                                              /* 0x000fe400087fe43f */
+        /*0080*/                   UIADD3.X UR5, UR5, -0x1, URZ, UP1, !UPT ;  /* 0xffffffff05057890 */
+                                                                              /* 0x000fe20008ffe43f */
+## ../../../hacc/build/tests/e2e_ptr_diff.ptx（真 artifact：e2e_ptr_diff.ptx）
+        /*0080*/                   IADD3 R6, P0, R4.reuse, c[0x0][0x170], RZ ;          /* 0x00005c0004067a10 */
+                                                                                        /* 0x040fe40007f1e0ff */
+        /*0090*/                   IADD3 R13, P1, -R4, 0x4, RZ ;                        /* 0x00000004040d7810 */
+                                                                                        /* 0x000fc40007f3e1ff */
+        /*00a0*/                   IADD3.X R4, R5, c[0x0][0x174], RZ, P0, !PT ;         /* 0x00005d0005047a10 */
+                                                                                        /* 0x000fe200007fe4ff */
+--
+        /*00e0*/                   IADD3 R15, P1, RZ, -c[0x0][0x180], RZ ;              /* 0x80006000ff0f7a10 */
+                                                                                        /* 0x000fe20007f3e0ff */
+--
+        /*0140*/                   IADD3.X R17, RZ, ~R11, RZ, P1, !PT ;                 /* 0x8000000bff117210 */
+                                                                                        /* 0x000fc40000ffe4ff */

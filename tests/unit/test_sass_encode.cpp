@@ -140,6 +140,8 @@ const char* const kGoldenFiles[] = {
     "frnd",
     // FSETP（`setp.*.f32`）：与 ISETP 同一位域，但比较码 4 位、无 0x70 尾。
     "fsetp",
+    // 64 位减法的两半：`-Rb`（低半）/ `~Rb`（高半）—— 同一个 w1 bit31。
+    "iadd3_sub",
 };
 
 int main() {

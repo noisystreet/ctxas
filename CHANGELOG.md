@@ -19,6 +19,13 @@
 
 ### Added
 
+- **`sub.s64` / `sub.u64`**（2026-12-21，`spike/sub64/`）—— 低半 `IADD3 Rd, P6, Ra, -Rb, RZ`、
+  高半 `IADD3.X Rd+1, Ra+1, ~Rb+1, RZ, P6, !PT`；`-` 与 `~` 是同一个 w1 bit31。
+  立即数：低半 `0 - imm`、高半 `0xFFFFFFFF`。golden `iadd3_sub.txt` + `check_sub64` + 真机
+  `u32_sub64_e2e`。**覆盖率 46 → 47 / 86**（`e2e_pointer_address_space`）。
+- **修掉静默错值**：`reg_word1` 没置修饰位 → 寄存器源的 `sub.s32` 编出的是**加法**；
+  同时 `-R` / `~R` 前缀进 parse（`emit-text` round-trip 以前对 `-R5` 解析失败）。
+
 - **cvta 四族都折成别名**（2026-12-21，`spike/cvta-fold/`）—— `cvta.shared.u64` /
   `cvta.local.u64` / `cvta.to.local.u64` 与 `cvta.to.global.u64` 一样**不产指令**
   （ptxas 实测），统一走 `is_cvta_alias(head)` + `emit_cvta_alias`。单测

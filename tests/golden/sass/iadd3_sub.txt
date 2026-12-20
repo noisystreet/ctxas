@@ -1,0 +1,6 @@
+# 64 位减法的高/低半（`sub.s64`）：ptxas 直接汇编 `e2e_ptr_diff.ptx`（sm_80）。
+#   `IADD3   Rd, Pn, Ra, -Rb, RZ`      低半 —— 第三源取反（-）
+#   `IADD3.X Rd, Ra, ~Rb, RZ, Pn, !PT` 高半 —— 第三源**按位非**（~）
+# 两行的 w1 都只置 bit31（0x80000000）：`-` 与 `~` 是**同一个位**（见 spike/sub64/）。
+IADD3 R15, P1, RZ, -c[0x0][0x180], RZ	107a0fff00600080ffe0f30700ca0f00
+IADD3.X R17, RZ, ~R11, RZ, P1, !PT	107211ff0b000080ffe4ff0000ca0f00

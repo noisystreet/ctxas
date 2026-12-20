@@ -194,6 +194,17 @@ bool parse_imad_operands(const std::vector<std::string>& ops, Insn& insn) {
 }
 
 // 源操作数：`c[0x0][off]` 优先，其次寄存器（reg-reg 形态），最后纯立即数。
+// `-Rb` / `~Rb` 的前缀：剥掉并记进 insn（位域是 w1 的 bit31，见 spike/sub64/）。
+// `-` = 取反（减法低半）；`~` = 按位非（64 位减法高半）。
+std::string strip_source_modifier(const std::string& tok, Insn& insn) {
+    if (!tok.empty() && (tok[0] == '-' || tok[0] == '~')) {
+        insn.negate = tok[0] == '-';
+        insn.not_b = tok[0] == '~';
+        return tok.substr(1);
+    }
+    return tok;
+}
+
 bool find_source(const std::vector<std::string>& ops, Insn& insn) {
     for (const std::string& tok : ops) {
         std::uint32_t value = 0;
@@ -208,7 +219,7 @@ bool find_source(const std::vector<std::string>& ops, Insn& insn) {
     // 浮点也走这里：`FADD Rd, Rs, Rt` 的第二源同样在 ops[2]。
     const bool three_src = has_second_reg_src(insn.op);
     if (three_src && ops.size() > 2) {
-        const int reg = parse_reg(ops[2]);
+        const int reg = parse_reg(strip_source_modifier(ops[2], insn));
         if (reg >= 0) {
             insn.src2_reg = reg;
             refine_fp_from_source(insn, true);
@@ -286,18 +297,20 @@ int parse_pred_num(const std::string& tok) {
 
 // 第二源（`Rb`）的三种写法：寄存器 / 常量 bank / 立即数。填好 src2_reg 或 imm。
 bool parse_second_source(const std::string& tok, Insn& insn) {
-    const int reg = parse_reg(tok);
+    // 修饰前缀要剥掉之后才交给 parse_reg / parse_const（`-c[0x0][0x180]` 也算第二源）。
+    const std::string bare = strip_source_modifier(tok, insn);
+    const int reg = parse_reg(bare);
     if (reg >= 0) {
         insn.src2_reg = reg;
         return true;
     }
     std::uint32_t value = 0;
-    if (parse_const(tok, value)) {
+    if (parse_const(bare, value)) {
         insn.imm = value;
         insn.imm_is_const = true;
         return true;
     }
-    if (parse_hex(tok, value)) {
+    if (parse_hex(bare, value)) {
         insn.imm = value;
         insn.imm_is_const = false;
         return true;

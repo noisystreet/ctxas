@@ -135,9 +135,9 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-21 复测，FRND + FSETP + abs.f32 后）**：把 hacc `build/` 下
+> **覆盖率的量法（2026-12-21 复测，sub.s64 后）**：把 hacc `build/` 下
 > **86 个带 `.entry` 的 kernel** 喂 `ctxas lower`，只看**第一条**错误 ——
-> **46 个能 lower（53%）**（`e2e_round_fma` 通了）。全部自带 `--baseline`。
+> **47 个能 lower（55%）**。全部自带 `--baseline`。
 > （分母已剔掉 13 个没有 `.entry` 的 spike 产物 —— 它们**永远过不了**，`lower_coverage.py`
 > 现在单独报数；老写法 `37/99` 里含 13 个不可能项。）
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
@@ -261,6 +261,16 @@
       **覆盖率没变**（`e2e_round_fma` 还差 `abs.f32` 与 `FSETP`，见下）。与 F2I 同形
       （源在 w1、byte3 恒 0），`w2 = 0x00201000 | (舍入 << 14)`（比 F2I 少「有符号」位）。
       四件套齐；golden `frnd.txt`（4 行）+ `check_frnd`。
+- [x] **`sub.s64` / `sub.u64`**（2026-12-21，`spike/sub64/`）—— 与 `add.s64` 共用进位谓词
+      P6：低半 `IADD3 Rd, P6, Ra, -Rb, RZ`、高半 `IADD3.X Rd+1, Ra+1, ~Rb+1, RZ, P6, !PT`。
+      **`-` 与 `~` 是同一个 w1 bit31**（只差文本；实测字节一样）。立即数形态同 ptxas：
+      低半 `0 - imm`、高半 **0xFFFFFFFF**（⚠️ 不是 `~imm`）。
+      顺带修掉一个**静默错值**：`reg_word1` 没置修饰位 → 寄存器源的 `sub.s32` 编出的是加法；
+      并让 `-R` / `~R` 前缀在 parse 两侧都认（`emit-text` round-trip 以前对 `-R5` 就打不开）。
+      **覆盖率 46 → 47 / 86**（`e2e_pointer_address_space` 通了；同批另两个下一站 `shr.u64`）。
+      测试：golden `iadd3_sub.txt`（2 行 ptxas 实测）+ `check_sub64` + 真机 `u32_sub64_e2e`
+      （`(o+8)-8 == o`）；反向验证 `lo.negate=false` → 单测 + 真机双红。
+      make check 56 → **57**；baseline 46 → **47**。
 - [ ] **⬛ `st.param` 不是独立一步：它属于 device call ABI**（2026-12-21 探过，
       `spike/call/`）—— 头号阻塞 4 个，但 `st.param` **没有自己的指令**：参数落
       param bank（callee 的 `ld.param` 读同一格），`call.uni` → `CALL.REL.NOINC`、

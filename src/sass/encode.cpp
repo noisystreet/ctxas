@@ -209,7 +209,13 @@ std::uint32_t mem_word1(const Insn& insn) {
 // 实测 ptxas：`IMAD.MOV.U32 R0, RZ, RZ, R20` → w0=0xff007224 w1=0x000000ff w2=0x078e0014。
 // 而通用 `IMAD Rd, Ra, Rb, Rc`（同 opcode）的 w1 就是 **Rb**（src2_reg）。
 std::uint32_t reg_word1(const Insn& insn) {
-    return static_cast<std::uint32_t>(insn.src2_reg >= 0 ? insn.src2_reg : kRz);
+    std::uint32_t word = static_cast<std::uint32_t>(insn.src2_reg >= 0 ? insn.src2_reg : kRz);
+    // ⚠️ 修饰位（`-Rb` / `~Rb`）**寄存器源也要带** —— 以前只在立即数那条路加，
+    // 于是 `sub.s32 d, a, b`（寄存器）编出来是 `IADD3 d, a, b, RZ` = **加法**（静默错值）。
+    if (insn.op == Op::Iadd3 && (insn.negate || insn.not_b)) {
+        word |= kNegateBit;
+    }
+    return word;
 }
 
 // w1 是不是「寄存器源」那一档：src2_reg 有值，或 `IMAD.MOV.U32`（Rb = RZ 也要进这条）。
@@ -259,7 +265,9 @@ std::uint32_t word1_for(const Insn& insn) {
     }
     std::uint32_t word = insn.imm_is_const ? (insn.imm << kConstShift) : insn.imm;
     // `sub` 不换 opcode，而是把第三源取反（实测 bit 63）。
-    if (insn.op == Op::Iadd3 && insn.negate) {
+    // `~Rb`（64 位减法高半的 `IADD3.X`）**同一位**：见 spike/sub64/ 的两行 ptxas 样本
+    // （`-Rb` → w1=0x80006000、`~Rb` → w1=0x8000000b，都只置 bit31）。
+    if (insn.op == Op::Iadd3 && (insn.negate || insn.not_b)) {
         word |= kNegateBit;
     }
     return word;
@@ -642,16 +650,18 @@ std::string format_imad(const Insn& insn) {
 
 // IADD3 三种写法：普通 / 带进位输出（低半）/ `.X` 带进位输入（高半）。
 std::string format_iadd3(const Insn& insn) {
+    // 第三源的修饰：`-Rb`（减法）/ `~Rb`（64 位减法高半的按位非）。
+    const char* const mod = insn.negate ? "-" : (insn.not_b ? "~" : "");
     if (insn.carry_in >= 0) {
-        return "IADD3.X " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
+        return "IADD3.X " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + mod +
                src_of(insn) + ", RZ, P" + std::to_string(insn.carry_in) + ", !PT";
     }
     if (insn.carry_out != 7) {
         return "IADD3 " + reg_name(insn.dst) + ", P" + std::to_string(insn.carry_out) + ", " +
-               reg_name(insn.src_tail) + ", " + src_of(insn) + ", RZ";
+               reg_name(insn.src_tail) + ", " + mod + src_of(insn) + ", RZ";
     }
-    return "IADD3 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
-           (insn.negate ? "-" : "") + src_of(insn) + ", RZ";
+    return "IADD3 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + mod +
+           src_of(insn) + ", RZ";
 }
 
 std::string format_mov_const(const Insn& insn) {

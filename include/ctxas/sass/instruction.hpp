@@ -337,6 +337,10 @@ struct Insn {
     bool imad_signed = false;
     std::uint8_t lut = 0;            // 仅 Lop3：三输入真值表（AND=0xc0 / OR=0xfc / XOR=0x3c）
     bool negate = false;             // 仅 Iadd3：第三源取反（= 减法，不单独占 opcode）
+    // 仅 Iadd3.X：第三源**按位非**（64 位减法的**高半**，见 spike/sub64/）。
+    // 与 negate **同一个 w1 bit31**（ptxas 实测：`IADD3 Rd, Pn, Ra, -Rb, RZ` 与
+    // `IADD3.X Rd, Ra, ~Rb, RZ, Pn, !PT` 的 w1 都只差那一位）—— 位相同，文本不同。
+    bool not_b = false;
     MemWidth width = MemWidth::U32;  // 仅访存
     // 仅 Bra：谓词号 0..7（7 = 无条件）与取反位。编码时拼进 opcode 的 bit 12..14 / bit 15，
     // 不是独立字段 —— 依据 spike/mb-branch/ 的 11 条 BRA 对照表。

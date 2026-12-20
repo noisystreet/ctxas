@@ -160,16 +160,84 @@ bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::si
     return true;
 }
 
-// 64 位算术：目前只做 `add.s64` / `add.u64` —— 一条拆成两条（进位写进保留谓词 P7）：
+// 64 位算术的减法那一档（表驱动：加一个形态 = 加一行）。
+bool is_sub_64(const std::string& head) {
+    static const char* const kTable[] = {"sub.s64", "sub.u64"};
+    for (const char* name : kTable) {
+        if (head == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 64 位减法 `sub.s64 / sub.u64 d, a, b` —— 与加法**同一套进位谓词**，只是第三源的修饰：
+//   IADD3   Rd,   P6, Ra,   -Rb,  RZ            低半（取反 → 进位就是「借位」）
+//   IADD3.X Rd+1,     Ra+1, ~Rb+1, RZ, P6, !PT  高半（**按位非**，不是取反）
+// 形态见 spike/sub64/（ptxas：`IADD3 R15, P1, RZ, -c[0x0][0x180], RZ` +
+// `IADD3.X R17, RZ, ~R11, RZ, P1, !PT`）。`-` 与 `~` 是**同一个 w1 bit31**。
+// 立即数形态：ptxas 把常数**先在编译期取负**（`-0x64`，高半 `-0x1`）→ 我们也这么算：
+// 低半 = 0 - imm，高半 = ~imm（32 位立即数的高半恒 0）。
+bool Emitter::emit_sub_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                          std::string& why) {
+    if (end < begin + 6) {
+        why = "64 位减形态不认识";
+        return false;
+    }
+    Insn lo;
+    lo.op = Op::Iadd3;
+    lo.dst = reg_of(t[begin + 1].text, why, true);
+    if (lo.dst < 0) {
+        return false;
+    }
+    lo.src_tail = reg_of(t[begin + 3].text, why);
+    if (lo.src_tail < 0) {
+        return false;
+    }
+    lo.carry_out = static_cast<std::uint8_t>(kCarryPred);
+    Insn hi;
+    hi.op = Op::Iadd3;
+    hi.dst = lo.dst + 1;
+    hi.src_tail = lo.src_tail + 1;
+    hi.carry_in = kCarryPred;
+    std::string ignored;
+    const int src2 = reg_of(t[begin + 5].text, ignored);
+    if (src2 >= 0) {
+        lo.src2_reg = src2;
+        lo.negate = true;  // -Rb
+        hi.src2_reg = src2 + 1;
+        hi.not_b = true;  // ~Rb
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "64 位减的第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        lo.imm = 0u - imm;  // 低半：编译期取负（ptxas 也是 -0x64）
+        lo.imm_is_const = false;
+        // 高半：**不是** `~imm` —— 32 位立即数的高半是 0，它的按位非是 0xFFFFFFFF
+        // （ptxas 高半发 `-0x1`）。写 `~imm` 会得到 0xFFFFFF9C，差得离谱。
+        hi.imm = 0xFFFFFFFFu;
+        hi.imm_is_const = false;
+    }
+    insns.push_back(lo);
+    insns.push_back(hi);
+    return true;
+}
+
+// 64 位算术：`add.s64` / `add.u64` —— 一条拆成两条（进位写进保留谓词 P7）：
 //   IADD3   Rd,      P7, Ra,   Rb,   RZ         低半（进位输出）
 //   IADD3.X Rd + 1,      Ra+1, Rb+1, RZ, P7, !PT  高半（进位输入）
-// 形态与位域见 spike/add64/。其余 64 位算术（sub/and/shl/setp/st…）仍**明确报错**
+// 形态与位域见 spike/add64/。减法走 emit_sub_64。其余 64 位算术（and/shl/setp/st…）仍**明确报错**
 // ——只发一条 32 位指令会把高半丢掉（静默错值）。
 bool Emitter::emit_arith_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                             std::string& why) {
     const std::string& head = t[begin].text;
+    if (is_sub_64(head)) {  // `sub.s64` / `sub.u64` 走减法那条（取反 + 按位非）
+        return emit_sub_64(t, begin, end, why);
+    }
     if (head != "add.s64" && head != "add.u64") {
-        why = "不支持的 64 位算术：" + head + "（只做了 add.s64 / add.u64）";
+        why = "不支持的 64 位算术：" + head + "（只做了 add/sub 的 s64/u64）";
         return false;
     }
     if (end < begin + 6) {

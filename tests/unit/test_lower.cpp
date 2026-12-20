@@ -414,7 +414,8 @@ void check_mul_wide_lowering(const std::vector<std::string>& got) {
 }
 
 // 64 位的算术 / 比较 / 存储都必须**明确报错** —— 只发一条 32 位指令 = 丢高半 = 静默错值。
-// 进位形态已经 spike 出来（`spike/add64/`），但进位谓词的分配还没做 → 在那之前「宁可编不过」。
+// 已经做了的：`add.s64/u64`（spike/add64/）与 `sub.s64/u64`（spike/sub64/）—— 剩下的
+// （and/xor/shl/setp/st …）仍「宁可编不过，不要静默错值」。
 void check_64bit_rejected(const char* insn) {
     const std::string ptx =
         std::string(
@@ -1181,6 +1182,51 @@ void check_selp() {
     CHECK_EQ(static_cast<long long>(n_fsel), 1LL);
     CHECK(saw_negated);  // 「a 是立即数」那行换位 + 取反
     CHECK(saw_mov);      // 「两个源都是立即数」→ 先搬进 Rd
+}
+
+// `sub.s64`（2026-12-21，spike/sub64/）：两条 —— 低半 `-Rb`（取反 + 进位出），
+// 高半 `~Rb`（**按位非**）+ 进位进。判据：文本上低半有 `-R`、高半有 `~R`，
+// 两条都写 P6（kCarryPred），且目的/源是成对的（+1）。
+const char* kSub64 = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0,
+    .param .u32 k_param_1
+)
+{
+    .reg .b64 %rd<5>;
+    .reg .b32 %r<3>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    mul.wide.u32 %rd2, %r1, 1;
+    add.s64 %rd3, %rd1, %rd2;
+    sub.s64 %rd4, %rd3, %rd2;
+    mov.u32 %r2, 42;
+    st.global.u32 [%rd4], %r2;
+    ret;
+}
+)PTX";
+
+// 64 位减法两条的判据（形态档）：低半 `-R`、高半 `~R`、都用 P6、目的成对。
+void check_sub64(const std::vector<std::string>& got) {
+    bool saw_lo = false;
+    bool saw_hi = false;
+    for (const std::string& line : got) {
+        if (line.rfind("IADD3 R", 0) == 0 && line.find(", P6, ") != std::string::npos &&
+            line.find(", -R") != std::string::npos) {
+            saw_lo = true;
+        }
+        if (line.rfind("IADD3.X R", 0) == 0 && line.find(", ~R") != std::string::npos &&
+            line.find("P6, !PT") != std::string::npos) {
+            saw_hi = true;
+        }
+    }
+    CHECK(saw_lo);  // 低半：取反（借位）
+    CHECK(saw_hi);  // 高半：**按位非**（不是取反）
 }
 
 // `cvt.*.f32.f32` → `FRND`（2026-12-21，spike/frnd/）；`setp.*.f32` **必须报错**
@@ -1969,6 +2015,12 @@ int main() {
         check_cvta_aliased(got);
     }
 
+    // --- sub.s64：低半 `-R`、高半 `~R`，同一个进位谓词 ---
+    {
+        const std::vector<std::string> got = lower_to_text(kSub64);
+        check_sub64(got);
+    }
+
     // --- cvta.shared 折叠：STS 与 LDS 用同一个地址寄存器 ---
     {
         const std::vector<std::string> got = lower_to_text(kCvtaShared);
@@ -1995,7 +2047,6 @@ int main() {
 
     // --- 64 位算术 / 比较 / 存储：宁可编不过（静默错值已修）---
     {
-        check_64bit_rejected("sub.s64 %rd2, %rd1, %rd1;");
         check_64bit_rejected("xor.b64 %rd2, %rd1, %rd1;");
         check_64bit_rejected("and.b64 %rd2, %rd1, %rd1;");
         check_64bit_rejected("shl.b64 %rd2, %rd1, 4;");

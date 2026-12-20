@@ -1,0 +1,25 @@
+//
+// `sub.s64`（32 位寄存器对，借位进高半）的真机 e2e。
+//   n = 8（u32） → mul.wide.u32 得 64 位的 8
+//   (o + 8) - 8 == o
+//   高半若写成 `-Rb`（而不是 `~Rb`）或丢了进位 → 地址会差 4GB（飞出去，不会静默对）
+// out[0] = 42（写到 o 处）
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+	.reg .b64 %rd<5>;
+	.reg .b32 %r<3>;
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	mul.wide.u32 %rd2, %r1, 1;
+	add.s64 %rd3, %rd1, %rd2;
+	sub.s64 %rd4, %rd3, %rd2;
+	mov.u32 %r2, 42;
+	st.global.u32 [%rd4], %r2;
+	ret;
+}
