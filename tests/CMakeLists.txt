@@ -167,6 +167,13 @@ set_tests_properties(u32_local_e2e PROPERTIES
     ENVIRONMENT "CTXAS_E2E_CONTAINER=${CTXAS_CASES}/local_cont.cu;CTXAS_E2E_KEEP_PROLOGUE=1"
     SKIP_RETURN_CODE 77 TIMEOUT 300)
 
+# `cvta.shared.u64`（SASS 里没有指令，d = s）—— out[0] = n = 42。
+# 判据：st.shared 写进去、ld.shared 读回来（别名没接上会读回垃圾）。
+add_test(NAME u32_cvta_shared_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_cvta_shared.ptx" 42 42)
+set_tests_properties(u32_cvta_shared_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # struct 参数 + 向量加载：`out[0] = d.x + d.y + d.z = 6`。
 # 覆盖 `.param .align 4 .b8 k_param_0[12]`（struct 参数）+ `ld.param.u32 [k_param_0+8]`
 # （带偏移的 param 读）+ `ld.param.v2.u32 {%r2,%r3}, [k_param_0]`（向量加载）。

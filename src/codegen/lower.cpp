@@ -1098,12 +1098,26 @@ bool is_mov_head(const std::string& head) {
     return head == "mov.u32" || head == "mov.b32" || head == "mov.u64" || head == "mov.f32";
 }
 
+// 这几族 cvta 在 SASS 里**都没有指令**（ptxas 折掉，spike/cvta/ 实测）：
+//   `cvta.to.global.u64`（hacc 里 172 次）/ `cvta.shared.u64`（21）/ `cvta.local.u64`（1）/
+//   `cvta.to.local.u64`（1）—— 一律 d = s。
+bool is_cvta_alias(const std::string& head) {
+    static const char* const kTable[] = {"cvta.to.global.u64", "cvta.shared.u64", "cvta.local.u64",
+                                         "cvta.to.local.u64"};
+    for (const char* name : kTable) {
+        if (head == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
 // `cvta.to.global.u64 %rd2, %rd1;` → **不产指令**（ptxas 也折掉：参数本来就是 global 地址）。
 // 只把 (d, s) 记成别名，由分配器让它们用同一个物理寄存器。
-bool Emitter::emit_cvta_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
-                               std::string& why) {
+bool Emitter::emit_cvta_alias(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                              std::string& why) {
     if (end - begin != 4) {
-        why = "cvta.to.global 形态不认识";
+        why = "cvta 语句形态不认识";
         return false;
     }
     if (reg_of(t[begin + 1].text, why, true) < 0 || reg_of(t[begin + 3].text, why) < 0) {
@@ -1112,7 +1126,7 @@ bool Emitter::emit_cvta_global(const std::vector<Token>& t, std::size_t begin, s
     const std::string dst = rk_of(t[begin + 1].text);
     const std::string src = rk_of(t[begin + 3].text);
     if (dst.empty() || src.empty()) {
-        why = "cvta.to.global 的操作数不是虚拟寄存器";
+        why = "cvta 的操作数不是虚拟寄存器";
         return false;
     }
     cfg_.aliases.emplace_back(dst, src);

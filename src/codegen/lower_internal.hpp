@@ -294,8 +294,8 @@ class Emitter {
                    std::size_t end, std::string& why);
     bool emit_ld_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why);
-    bool emit_cvta_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
-                          std::string& why);
+    bool emit_cvta_alias(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                         std::string& why);
     // 谓词号：`%p<N>` → 物理谓词号。`is_def` = 这一处是定义（`setp` 的 dst）。
     // 收集遍会把谓词的生命期记进 ranges_（key = "p#<N>"），分配后查结果。
     int pred_of(const std::string& tok, std::string& why, bool is_def = false) const;
@@ -383,6 +383,8 @@ bool ntid_offset(const std::string& name, std::uint32_t& out);
 bool is_load_or_mov(const std::string& head);
 bool arith_op(const std::string& head, Insn& insn);
 bool refine_fp_op(Insn& insn, std::string& why);
+// 这几族 cvta 在 SASS 里没有指令（d = s），见 spike/cvta/。
+bool is_cvta_alias(const std::string& head);
 bool is_mov_head(const std::string& head);
 void emit_prologue(std::vector<Insn>& insns, bool needs_global_desc);
 bool needs_global_desc(const std::vector<Token>& tokens, const EntryLoc& loc);

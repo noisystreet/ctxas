@@ -261,6 +261,17 @@
       **覆盖率没变**（`e2e_round_fma` 还差 `abs.f32` 与 `FSETP`，见下）。与 F2I 同形
       （源在 w1、byte3 恒 0），`w2 = 0x00201000 | (舍入 << 14)`（比 F2I 少「有符号」位）。
       四件套齐；golden `frnd.txt`（4 行）+ `check_frnd`。
+- [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
+      （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
+      `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址
+      `c[0x0][0x18]`、local 走算出来的栈基址）→ 都记别名 `d = s`。
+      判据：`is_cvta_alias(head)`（表驱动）；`emit_cvta_global` 更名 `emit_cvta_alias`。
+      测试：单测 `check_cvta_shared`（STS/LDS 同一个地址号 + 那个号**被写过** —— 后者
+      才抓得到「别名没接上」，注入实测地址号会变成没人写过的 R8）+ 真机 e2e
+      `u32_cvta_shared_e2e`（shared 里存 n 再读回 → out[0] = n）。
+      **覆盖率没涨**（46 不变）：堵它的 5 个产物下一站是 wmma.load（3）/ st.param（1）/
+      `%SP`（1），都是大件。头号阻塞因此变成 **st.param.bN 4**。
+      make check 55 → **56**。
 - [x] **`setp.{eq,ne,lt,le,gt,ge}.f32` → FSETP**（2026-12-21，`spike/fsetp/`）——
       ⚠️ 原先按**整数** ISETP 编（比位模式：`-1.0f > 0.0f` 会成真）= **静默错值**。
       opcode reg 0x720b / imm 0x780b（常量 bank 0x7a0b）；**与 ISETP 同一个位域**
@@ -483,6 +494,7 @@
       判据：`test_lower` 的 `check_cvta_aliased` + 真机 `u32_ldglob_e2e`
       （`out[0] = out[0] + 1` → 1）、两条反向验证。
       只认 `cvta.to.global.u64`；`cvta.shared` / `cvta.to.local` 等形态**明确报错**、不猜
+      （2026-12-21 起这四族都认了，见下条）
 - [x] **`mul.wide.s32/u32`（`IMAD.WIDE`）**（2026-12-13）—— 覆盖率 6 → **13**。
       真字节与字段见 `spike/mul-wide/`：opcode `0x7a25` 走与 `IADD3` 同一套 bit9/bit11 规则，
       **signed/unsigned 只差 `w2` 的 bit 9**（`0x078e02ff` vs `0x078e00ff`）。

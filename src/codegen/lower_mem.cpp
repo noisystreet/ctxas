@@ -437,13 +437,14 @@ bool Emitter::emit_bar_sync(const std::vector<Token>& t, std::size_t begin, std:
 bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                         std::size_t end, std::string& why) {
     if (head.rfind("cvta.", 0) == 0) {
-        // 只认 `to.global`（hacc 的 172 次里 171 次是它）；别的形态明确报错，不猜。
+        // 认四族（to.global / shared / local / to.local）—— SASS 里**都没有指令**
+        // （ptxas 折掉，spike/cvta/）→ 记别名。别的形态明确报错，不猜。
         // 留在这里而不是进表：报错文案不同（覆盖率按第一条错误归类，改文案会改统计）。
-        if (head != "cvta.to.global.u64") {
+        if (!is_cvta_alias(head)) {
             why = "不支持的 cvta 形态：" + head;
             return false;
         }
-        return emit_cvta_global(t, begin, end, why);
+        return emit_cvta_alias(t, begin, end, why);
     }
     if (is_mov_head(head)) {
         return emit_mov(t, begin, end, why);

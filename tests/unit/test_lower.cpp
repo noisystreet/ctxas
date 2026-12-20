@@ -243,6 +243,87 @@ const char* kCvtaLd = R"PTX(
 }
 )PTX";
 
+// `cvta.shared.u64` 同样**不产指令**（2026-12-21，spike/cvta/）—— `%rd3` 必须与 `%rd2`
+// 共用同一个号。判据：STS 与 LDS 的**地址寄存器同一个**（别名没接上 → LDS 读回垃圾）。
+const char* kCvtaShared = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0,
+    .param .u32 k_param_1
+)
+{
+    .reg .b64 %rd<4>;
+    .reg .b32 %r<4>;
+    .shared .align 16 .b8 sa[64];
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    mov.u64 %rd2, sa;
+    cvta.shared.u64 %rd3, %rd2;
+    st.shared.u32 [%rd3], %r1;
+    ld.shared.u32 %r2, [%rd3];
+    st.global.u32 [%rd1], %r2;
+    ret;
+}
+)PTX";
+
+// 取 `[R6.64]` 里的 `R6`；没有方括号 → 空串。
+std::string bracket_reg(const std::string& line) {
+    const std::size_t lb = line.find('[');
+    if (lb == std::string::npos) {
+        return {};
+    }
+    const std::size_t rb = line.find_first_of(",.]", lb);
+    if (rb == std::string::npos) {
+        return {};
+    }
+    return line.substr(lb + 1, rb - lb - 1);
+}
+
+// 每行第一个操作数是 R<n> → 记下来（「这个号被写过」）。
+std::vector<std::string> dst_regs(const std::vector<std::string>& got) {
+    std::vector<std::string> out;
+    for (const std::string& line : got) {
+        const std::size_t sp = line.find(' ');
+        if (sp == std::string::npos) {
+            continue;
+        }
+        const std::string first = trim_spaces(split_by_comma(line.substr(sp + 1))[0]);
+        if (first.size() >= 2 && first[0] == 'R' && first[1] >= '0' && first[1] <= '9') {
+            out.push_back(first);
+        }
+    }
+    return out;
+}
+
+// cvta.shared / cvta.local 折叠的判据（同 cvta.to.global）：d = s。
+// 两条：① STS 与 LDS 的地址号**同一个**；② 那个号**被写过**。
+//   —— ② 才是抓「别名没接上」的那条：不记别名时地址号是个没人写过的（实测 R8，
+//   而 mov 写的是 R6）→ 真机读回垃圾（e2e 那时才红，单测得自己盯着）。
+void check_cvta_shared(const std::vector<std::string>& got) {
+    std::string sts_reg;
+    std::string lds_reg;
+    for (const std::string& line : got) {
+        if (line.rfind("STS ", 0) == 0) {
+            sts_reg = bracket_reg(line);
+        }
+        if (line.rfind("LDS ", 0) == 0) {
+            lds_reg = bracket_reg(line);
+        }
+    }
+    CHECK(!sts_reg.empty());
+    CHECK(!lds_reg.empty());
+    CHECK(sts_reg == lds_reg);  // 同一个号 = cvta 折叠生效
+    bool written = false;
+    for (const std::string& d : dst_regs(got)) {
+        written = written || d == sts_reg;
+    }
+    CHECK(written);  // 地址号必须被写过（不然就是没接上别名）
+}
+
 // `ld.global.f32` 走同一条 LDG.E（f32 只是位模式）。
 const char* kLdGlobF32 = R"PTX(
 .version 7.0
@@ -1886,6 +1967,12 @@ int main() {
     {
         const std::vector<std::string> got = lower_to_text(kCvtaLd);
         check_cvta_aliased(got);
+    }
+
+    // --- cvta.shared 折叠：STS 与 LDS 用同一个地址寄存器 ---
+    {
+        const std::vector<std::string> got = lower_to_text(kCvtaShared);
+        check_cvta_shared(got);
     }
 
     // --- ld.global.f32 与 ld.global.u32 同一条 LDG.E ---

@@ -48,3 +48,17 @@ ptxas (13.x, sm_80) 编出来：
   shared/local 地址上是不是也折掉，没测（hacc 目前不产这种形态）。
 - 其它 `cvta.*` 形态（`cvta.shared.u64` 21 次、`cvta.to.local.u64`、`cvta.local.u64`）
   **未实现**：`emit_load` 里明确报「不支持的 cvta 形态」，不猜。
+
+## 2026-12-21 追加：`shared` / `local` / `to.local` 也一样折
+
+`cvta.shared.u64` 是 hacc 产物的第二号 cvta 形态（21 次），`cvta.local.u64` 与
+`cvta.to.local.u64` 各 1 次。同样用 ptxas 当 oracle：`sh probe_shared.sh` →
+[`shared_local.sass.txt`](shared_local.sass.txt)。
+
+- `cvta.shared.u64`：**没有指令** —— `LDS/STS` 的地址直接是共享窗口基址
+  `ULDC UR6, c[0x0][0x18]`（+ 偏移），不经任何转换指令。
+- `cvta.local.u64` / `cvta.to.local.u64`：**没有指令** —— 栈基址是算出来的
+  （`IADD3 R1, R1, -0x40, RZ`），`STL/LDL` 直接用。
+- 结论：四族 cvta 都只要「别名 d = s」，ctxas 侧判据是 `is_cvta_alias(head)`。
+  没接上别名的样子：地址号是个**没人写过**的寄存器（实测 `STS [R8.64]` 而 mov 写 R6）
+  → 真机读回垃圾。单测 `check_cvta_shared` 会盯住它。

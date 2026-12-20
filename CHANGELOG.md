@@ -19,6 +19,11 @@
 
 ### Added
 
+- **cvta 四族都折成别名**（2026-12-21，`spike/cvta-fold/`）—— `cvta.shared.u64` /
+  `cvta.local.u64` / `cvta.to.local.u64` 与 `cvta.to.global.u64` 一样**不产指令**
+  （ptxas 实测），统一走 `is_cvta_alias(head)` + `emit_cvta_alias`。单测
+  `check_cvta_shared` + 真机 e2e `u32_cvta_shared_e2e`；覆盖率 46 不变（下一站是 wmma）。
+
 - **`setp.{eq,ne,lt,le,gt,ge}.f32` → FSETP**（2026-12-21，`spike/fsetp/`）—— 修掉一个
   **静默错值**：它原先按整数 ISETP 编（比位模式，`-1.0f > 0.0f` 会成真）。opcode
   reg 0x720b / imm 0x780b；与 ISETP 同一位域，但比较码 4 位、无 0x70 的 U32/S32 尾。
