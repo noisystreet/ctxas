@@ -25,6 +25,27 @@ nvcc -cubin -arch=sm_89 k.cu -o k.cubin && nvdisasm -c k.cubin
 
 样本放进 `spike/<名字>/`，复现脚本一起入库。
 
+## 0.5 表驱动分派：**加指令 = 加一行**
+
+2026-12-20 起，四处分派已经从 if 链换成了**表**（原来那几串 if 的 CCN 都顶着 10，
+每加一条指令都先得抽函数）。新加指令时**只要在表里加一行**，不必再动分派函数：
+
+| 分派 | 在哪 | 表的形态 |
+| --- | --- | --- |
+| `lower`：助记符前缀 → 发射函数 | `lower.cpp: Emitter::emit_other` 的 `kHeadTable` | `{前缀, 成员函数指针}`，**顺序即优先级** |
+| `parse`：助记符前缀 → 解析函数 | `parse.cpp: parse_by_table` 的 `kTable` | `{前缀, ParseResult(*)(mnemonic, operands)}` |
+| `parse`：助记符 → `Op` | `parse.cpp: op_from_mnemonic` 的 `kTable` | `{前缀, 是否要求整体相等, Op}` |
+| `encode`：`Op` → w0 / w2 | `encode.cpp: word0_unary` / `word2_unary` 的 `kTable` | `{Op, uint32_t(*)(const Insn&)}` |
+
+⚠️ **表里的顺序是优先级**：`mul.wide.` 必须排在 `mul.` 之前。写反了不会编译报错 ——
+反向验证时实测过：把 `mul.` 提到前面 → `mul.wide.s32` 被当成普通 `mul.`，
+`test_lower` 与 `u32_mulwide_e2e` 一起红。
+
+**还没换表的**（`Op` 多、但字段布局同构，暂时留着 if 链 / switch）：
+`encode.cpp` 的 `word1_for` / `word2_of_reg` / `to_string_special` / `format_reg_insn`，
+`lower.cpp` 的 `arith_op` / `emit_load` / `emit_store`。加指令落到这几个里时**仍要先抽函数**
+（CCN ≤ 10，无豁免清单）。
+
 ## 1. `include/ctxas/sass/instruction.hpp`
 
 ```cpp

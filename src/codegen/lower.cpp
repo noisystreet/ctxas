@@ -949,9 +949,6 @@ class Emitter {
     // `max/min.s32/u32` → `IMNMX[.U32]`（2026-12-20）。
     bool emit_imnmx(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                     std::string& why);
-    // `mul.wide.*` / `mad.*` 的专属路径（true = 已处理）。
-    bool emit_arith_special(const std::vector<Token>& t, std::size_t begin, std::size_t end,
-                            bool& ok, std::string& why);
     bool emit_arith_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
     // 取 dst 与第一源两个寄存器（任一取不到就 false）。抽出来是为了压 emit_arith 的 CCN。
@@ -961,8 +958,8 @@ class Emitter {
     bool emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                    std::string& why);
     // `cvt.rn.f32.s32/u32` → I2F（整数 → f32，2026-12-19）。
-    bool emit_cvt(const std::string& head, const std::vector<Token>& t, std::size_t begin,
-                  std::size_t end, std::string& why);
+    bool emit_cvt(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                  std::string& why);
     // `mov.pred %pX, 0|-1|%pY` → ISETP（SASS 没有谓词搬移，2026-12-20）。
     bool emit_mov_pred(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
@@ -1686,17 +1683,6 @@ bool Emitter::emit_bar_sync(const std::vector<Token>& t, std::size_t begin, std:
 
 // PTX 算术助记符 → (SASS op, LUT)。`sub` 不换 opcode，靠 negate 位。
 // 算术助记符判定。抽出来是为了让 `emit_stmt` 的分派链不至于把 CCN 顶穿。
-bool is_arith(const std::string& head) {
-    static const char* kPrefixes[] = {"add.", "sub.", "and.", "or.",  "xor.", "shl.",
-                                      "shr.", "mul.", "mad.", "max.", "min."};
-    for (const char* prefix : kPrefixes) {
-        if (head.rfind(prefix, 0) == 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
 bool is_load_or_mov(const std::string& head) {
     // `mov.b32` 与 `mov.u32` 语义等价（ptxas 两者产出同一串 SASS，见 emit_load 的注释）。
     // `mov.u64` 只认 shared 符号（`emit_mov_shared`）；别的形态会落到 emit_mov_imm 报错。
@@ -1783,33 +1769,8 @@ bool Emitter::arith_regs(const std::vector<Token>& t, std::size_t begin, Insn& i
 // `mul.wide.*` / `mad.*` 的专属路径（不是普通 32 位算术）。
 // 抽出来压 `emit_arith` 的 CCN（加 mad 后它到了 11）。
 // 返回 true = 已处理（`ok` 是结果）。
-bool Emitter::emit_arith_special(const std::vector<Token>& t, std::size_t begin, std::size_t end,
-                                 bool& ok, std::string& why) {
-    if (t[begin].text.rfind("mul.wide.", 0) == 0) {
-        ok = emit_mul_wide(t, begin, end, why);
-        return true;
-    }
-    if (t[begin].text.rfind("mad.", 0) == 0) {
-        ok = emit_mad(t, begin, end, why);
-        return true;
-    }
-    if (t[begin].text.rfind("shr.", 0) == 0) {
-        ok = emit_shr(t, begin, end, why);
-        return true;
-    }
-    if (t[begin].text.rfind("max.", 0) == 0 || t[begin].text.rfind("min.", 0) == 0) {
-        ok = emit_imnmx(t, begin, end, why);
-        return true;
-    }
-    return false;
-}
-
 bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                          std::string& why) {
-    bool special_ok = false;
-    if (emit_arith_special(t, begin, end, special_ok, why)) {
-        return special_ok;
-    }
     if (has_64bit_type(t[begin].text)) {
         return emit_arith_64(t, begin, end, why);
     }
@@ -2332,8 +2293,9 @@ bool Emitter::emit_bra(const std::vector<Token>& t, std::size_t begin, std::size
 // dst = w0.byte2、**源在 w1**、w0.byte3 恒 0；w2 = 0x00201000 | (signed << 10)。
 // 只认这两种（hacc 只产 `.rn` + s32/u32 源）。别的 cvt 形态（`cvt.s64.s32` /
 // `cvt.rn.f32.f32`（f16）/ `cvt.rzi.s32.f32`（F2I）…）明确报错，不猜。
-bool Emitter::emit_cvt(const std::string& head, const std::vector<Token>& t, std::size_t begin,
-                       std::size_t end, std::string& why) {
+bool Emitter::emit_cvt(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why) {
+    const std::string& head = t[begin].text;
     const bool unsigned_in = head == "cvt.rn.f32.u32";
     if (head != "cvt.rn.f32.s32" && !unsigned_in) {
         why = "不支持的 cvt 形态：" + head;
@@ -2440,18 +2402,26 @@ bool Emitter::emit_stmt(const std::vector<Token>& t, std::size_t begin, std::siz
 // 抽出来压 emit_stmt 的 CCN（加 bar. 后它到了 11，上限 10）。
 bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, std::size_t b,
                          std::size_t end, std::uint8_t pred, bool pred_not, std::string& why) {
-    if (is_arith(head)) {
-        return emit_arith(t, b, end, why);
+    // 助记符前缀 → 处理函数。**加一条指令 = 加一行**（不加 if 分支、不涨任何函数的 CCN）——
+    // 这就是 AGENTS.md 那半句「查表分派」。顺序即优先级：`mul.wide.` 必须在 `mul.` 之前。
+    using Fn = bool (Emitter::*)(const std::vector<Token>&, std::size_t, std::size_t, std::string&);
+    static const std::pair<const char*, Fn> kHeadTable[] = {
+        {"mul.wide.", &Emitter::emit_mul_wide}, {"mad.", &Emitter::emit_mad},
+        {"shr.", &Emitter::emit_shr},           {"max.", &Emitter::emit_imnmx},
+        {"min.", &Emitter::emit_imnmx},         {"add.", &Emitter::emit_arith},
+        {"sub.", &Emitter::emit_arith},         {"and.", &Emitter::emit_arith},
+        {"or.", &Emitter::emit_arith},          {"xor.", &Emitter::emit_arith},
+        {"shl.", &Emitter::emit_arith},         {"mul.", &Emitter::emit_arith},
+        {"cvt.", &Emitter::emit_cvt},           {"mov.pred", &Emitter::emit_mov_pred},
+    };
+    if (pred != 7 && head.rfind("mov.pred", 0) == 0) {
+        why = "带谓词的 mov.pred 暂不支持：" + head;
+        return false;
     }
-    if (head.rfind("cvt.", 0) == 0) {
-        return emit_cvt(head, t, b, end, why);
-    }
-    if (head.rfind("mov.pred", 0) == 0) {
-        if (pred != 7) {
-            why = "带谓词的 mov.pred 暂不支持：" + head;
-            return false;
+    for (const auto& [prefix, fn] : kHeadTable) {
+        if (head.rfind(prefix, 0) == 0) {
+            return (this->*fn)(t, b, end, why);
         }
-        return emit_mov_pred(t, b, end, why);
     }
     if (head == "bra" || head.rfind("bra.", 0) == 0) {
         return emit_bra(t, b, end, pred, pred_not, why);

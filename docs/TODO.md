@@ -220,6 +220,14 @@
 > 且 `%SPL` 不是合法虚拟寄存器名（`split_vreg` 要求以数字结尾）。
 > 5 个产物卡在这里，**链很长**（st.local + atom.global + 内联汇编块 `{`）。
 
+- [x] **架构整理（P1）：表驱动分派**（2026-12-20）—— `lower` 的 `emit_other`（`kHeadTable`）、
+      `parse` 的 `parse_by_table` + `op_from_mnemonic`、`encode` 的 `word0_unary` / `word2_unary`
+      都换成表（**加一条指令 = 加一行**）。删了 `is_arith` / `emit_arith_special` /
+      `parse_reg_insn` 的 I2F 分支；CCN=10 的函数 **20 → 17**。
+      ⚠️ 表内**顺序即优先级**（`mul.wide.` 必须在 `mul.` 前）；反向验证：把 `mul.` 提到前面 →
+      `test_lower` + `u32_mulwide_e2e` 红。**还没换表**的：`word1_for` / `word2_of_reg` /
+      `to_string_special` / `format_reg_insn` / `arith_op` / `emit_load` / `emit_store`
+      （清单见 `docs/adding-an-instruction.md` §0.5）。
 - [x] **架构整理（P0）**（2026-12-20）—— 三条都不是「加指令」，是把**同一件事的重复实现**收掉：
       ① **参数偏移**：`ptx/param_layout` 当唯一实现（原来 lower 只在写了 `.align` 才对，
          `.u32,.u64` 里 u64 落到 0x164 而 ptxas 是 **0x168** —— 静默错值，见上面

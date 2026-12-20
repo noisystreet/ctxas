@@ -106,19 +106,33 @@ std::uint32_t apply_src_type_bits(std::uint32_t opcode, const Insn& insn) {
 
 // 「单源」类（I2F / SHF.R）的 word0：dst 在 byte2，byte3 有各自的固定值。
 // 抽出来压 `word0_special` 的 CCN（加 I2F 后它已经到 10 的上限）。
+// 「单源」类的 w0：dst 在 byte2，byte3 有各自的固定值。
+// **表驱动**：加一条这类指令 = 加一行（不加 if 分支 —— word0_special 的 CCN 已是 10）。
+std::uint32_t w0_dst_only(const Insn& insn) {  // I2F：byte3 恒 0（源在 w1，spike/i2f/）
+    return static_cast<std::uint32_t>(insn.op) | (static_cast<std::uint32_t>(insn.dst) << 16);
+}
+
+std::uint32_t w0_dst_rz(const Insn& insn) {  // SHF.R：byte3 恒 RZ（`.HI` 形态）
+    return static_cast<std::uint32_t>(insn.op) | (static_cast<std::uint32_t>(insn.dst) << 16) |
+           (static_cast<std::uint32_t>(kRz) << 24);
+}
+
 bool word0_unary(const Insn& insn, std::uint32_t& out) {
-    const std::uint32_t opcode = static_cast<std::uint32_t>(insn.op);
-    if (insn.op == Op::I2F) {
-        // **byte3 恒 0**（源在 w1 —— 与 IADD3/SHF 相反，实测 `I2F R3, R4` → w0=0x00037306）。
-        out = opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
-        return true;
-    }
-    if (is_shfr(insn.op)) {
-        // byte3 恒 RZ(0xff)（`.HI` 形态）；位移量在 w1，opcode 已按「立即数 / 寄存器」分成
-        // 两个实测值（0x7819 / 0x7219）—— 不在这里改 bit。
-        out = opcode | (static_cast<std::uint32_t>(insn.dst) << 16) |
-              (static_cast<std::uint32_t>(kRz) << 24);
-        return true;
+    using Fn = std::uint32_t (*)(const Insn&);
+    struct Entry {
+        Op op;
+        Fn fn;
+    };
+    static constexpr Entry kTable[] = {
+        {Op::I2F, w0_dst_only},
+        {Op::ShfRImm, w0_dst_rz},
+        {Op::ShfRReg, w0_dst_rz},
+    };
+    for (const Entry& e : kTable) {
+        if (e.op == insn.op) {
+            out = e.fn(insn);
+            return true;
+        }
     }
     return false;
 }
@@ -333,28 +347,41 @@ std::uint32_t word3_for(const Insn& insn) {
 
 // 「单源 / 比较选择」类的 w2（I2F / SHF.R / IMNMX）—— 抽出来压 `word2_special` 的 CCN
 // （它已经顶到 10 的上限）。三个 op 的 w2 都是「固定骨架 + 有符号位 + 自己的小字段」。
+// 逐 op 的 w2（同样是表驱动，理由同上）。
+std::uint32_t w2_i2f(const Insn& insn) {
+    // 0x00201000（无符号）/ 0x00201400（有符号，bit 10 = 0x400）；舍入位在 bit 14..15
+    // （rn=0/rm=1/rp=2/rz=3 四种都实测）—— ctxas 只发 `.rn`，别的在 lower 层就报错。
+    return insn.src_unsigned ? 0x00201000u : 0x00201400u;
+}
+
+std::uint32_t w2_shfr(const Insn& insn) {
+    // 0x00011400（S32）/ 0x00011600（U32，bit 9 = 0x200）| **源寄存器（低字节）**。
+    return 0x00011400u | (insn.src_unsigned ? 0x200u : 0u) |
+           static_cast<std::uint32_t>(insn.rc_reg);
+}
+
+std::uint32_t w2_imnmx(const Insn& insn) {
+    // 0x03800000（min）| 0x04000000（max）| 0x200（有符号）—— 四种组合都实测（spike/imnmx/）。
+    return 0x03800000u | (insn.imnmx_max ? 0x04000000u : 0u) | (insn.src_unsigned ? 0u : 0x200u);
+}
+
 bool word2_unary(const Insn& insn, std::uint32_t& out) {
-    if (insn.op == Op::I2F) {
-        // w2 骨架 0x00201000（无符号）/ 0x00201400（有符号，bit 10 = 0x400）；
-        // 舍入 rn=0 / rm=1 / rp=2 / rz=3 落在 bit 14..15（spike/i2f/ 四种都实测）。
-        // ctxas 只发 `.rn`（hacc 只产这一种）—— 别的舍入模式在 lower 层就明确报错。
-        out = insn.src_unsigned ? 0x00201000u : 0x00201400u;
-        return true;
-    }
-    if (is_shfr(insn.op)) {
-        // w2 = 0x00011400（S32）/ 0x00011600（U32，bit 9 = 0x200）| **源寄存器（低字节）**。
-        // 实测 spike/shr/：`SHF.R.S32.HI R9, RZ, 0x2, R0` → 0x00011400；
-        //                   `SHF.R.U32.HI R7, RZ, 0x2, R0` → 0x00011600。
-        out = 0x00011400u | (insn.src_unsigned ? 0x200u : 0u) |
-              static_cast<std::uint32_t>(insn.rc_reg);
-        return true;
-    }
-    if (insn.op == Op::Imnmx) {
-        // w2 = 0x03800000（min）| 0x04000000（max）| 0x200（有符号）—— 四种组合都实测
-        // （spike/imnmx/）：max.s32 0x07800200 / min.s32 0x03800200 /
-        //                   max.u32 0x07800000 / min.u32 0x03800000。
-        out = 0x03800000u | (insn.imnmx_max ? 0x04000000u : 0u) | (insn.src_unsigned ? 0u : 0x200u);
-        return true;
+    using Fn = std::uint32_t (*)(const Insn&);
+    struct Entry {
+        Op op;
+        Fn fn;
+    };
+    static constexpr Entry kTable[] = {
+        {Op::I2F, w2_i2f},
+        {Op::ShfRImm, w2_shfr},
+        {Op::ShfRReg, w2_shfr},
+        {Op::Imnmx, w2_imnmx},
+    };
+    for (const Entry& e : kTable) {
+        if (e.op == insn.op) {
+            out = e.fn(insn);
+            return true;
+        }
     }
     return false;
 }

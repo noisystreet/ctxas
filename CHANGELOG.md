@@ -19,6 +19,15 @@
 
 ### Changed
 
+- **表驱动分派（P1，2026-12-20）** —— 四处 if 链换成表，**加一条指令 = 加一行**，
+  不再「先抽函数才能过 CCN 门」：
+  `lower.cpp` 的 `emit_other`（`kHeadTable`：前缀 → 成员函数指针）、
+  `parse.cpp` 的 `parse_by_table`（I2F/SHF.R/IMNMX）+ `op_from_mnemonic`（助记符 → `Op`）、
+  `encode.cpp` 的 `word0_unary` / `word2_unary`（`Op` → w0/w2）。
+  顺带删掉 `is_arith` / `emit_arith_special` / `parse_reg_insn` 里的 I2F 分支。
+  CCN=10 的函数 20 → 17。⚠️ 表里**顺序即优先级**（`mul.wide.` 在 `mul.` 之前）——
+  反向验证：把 `mul.` 提到前面 → `test_lower` + `u32_mulwide_e2e` 红。
+  `docs/adding-an-instruction.md` 加「0.5 表驱动分派」一节（含还没换表的清单）。
 - **`lower` 的语句切分复用 `ptx/statement`（2026-12-20）** —— 删掉自己那套按 `;` 切
   （`is_decl` 一起删了）。收益：`{ … }` 的 device-call 块以前被当成**语句头**，报
   「不支持的语句：{」；现在报错指向块里的真指令（3 个产物的首错从 `{` 变成 `st.param`）。

@@ -100,43 +100,32 @@ bool parse_addr(const std::string& tok, int& reg, std::uint32_t& offset) {
 }
 
 bool op_from_mnemonic(const std::string& mnemonic, Op& out) {
-    if (mnemonic.rfind("IMAD.MOV", 0) == 0) {
-        out = Op::ImadMovImm;  // Const 形态由源类型再改
-        return true;
-    }
-    if (mnemonic == "IMAD") {
-        out = Op::ImadImm;  // 通用 4 操作数形态；Rb 是寄存器时 parse 会改成 ImadMovReg
-        return true;
-    }
-    if (mnemonic == "MOV") {
-        out = Op::MovConst;
-        return true;
-    }
-    if (mnemonic.rfind("IMAD.WIDE", 0) == 0) {
-        out = Op::ImadWide;
-        return true;
-    }
-    if (mnemonic.rfind("IADD3", 0) == 0) {
-        out = Op::Iadd3;
-        return true;
-    }
-    if (mnemonic.rfind("LOP3", 0) == 0) {
-        out = Op::Lop3;
-        return true;
-    }
-    if (mnemonic.rfind("SHF.L", 0) == 0) {
-        out = Op::ShfL;
-        return true;
-    }
-    // 浮点：这里只能定到「FADD/FMUL 大类」，Const/Imm/Reg 三形态由 find_source
-    // 按第二源的类型再改（与 encode 侧的 refine_fp_op 对称）。
-    if (mnemonic.rfind("FADD", 0) == 0) {
-        out = Op::FaddConst;
-        return true;
-    }
-    if (mnemonic.rfind("FMUL", 0) == 0) {
-        out = Op::FmulConst;
-        return true;
+    // 助记符 → Op。**加一条指令 = 加一行**（不加 if 分支 —— 这串 if 的 CCN 早就顶到 10）。
+    // 顺序即优先级：`IMAD.MOV` / `IMAD.WIDE` 必须排在裸 `IMAD` 之前。
+    struct Entry {
+        const char* prefix;
+        bool exact;  // true = 整体相等（`IMAD` / `MOV` 这种裸助记符）
+        Op op;
+    };
+    static constexpr Entry kTable[] = {
+        {"IMAD.MOV", false, Op::ImadMovImm},  // Const 形态由源类型再改
+        {"IMAD.WIDE", false, Op::ImadWide},
+        {"IMAD", true, Op::ImadImm},  // 通用 4 操作数；Rb 是寄存器时改成 ImadMovReg
+        {"MOV", true, Op::MovConst},
+        {"IADD3", false, Op::Iadd3},
+        {"LOP3", false, Op::Lop3},
+        {"SHF.L", false, Op::ShfL},
+        // 浮点只定到「大类」，Const/Imm/Reg 三形态由 find_source 按第二源类型再改
+        // （与 encode 侧的 refine_fp_op 对称）。
+        {"FADD", false, Op::FaddConst},
+        {"FMUL", false, Op::FmulConst},
+    };
+    for (const Entry& e : kTable) {
+        const bool hit = e.exact ? mnemonic == e.prefix : mnemonic.rfind(e.prefix, 0) == 0;
+        if (hit) {
+            out = e.op;
+            return true;
+        }
     }
     return false;
 }
@@ -464,9 +453,6 @@ ParseResult parse_imnmx(const std::string& mnemonic, const std::string& operands
 }
 
 ParseResult parse_reg_insn(const std::string& mnemonic, const std::string& operands) {
-    if (mnemonic.rfind("I2F", 0) == 0) {
-        return parse_i2f(mnemonic, operands);
-    }
     ParseResult result;
     Op op = Op::Exit;
     if (!op_from_mnemonic(mnemonic, op)) {
@@ -794,6 +780,25 @@ ParseResult parse_bar_sync(const std::string& operands) {
     return result;
 }
 
+// 助记符前缀 → 解析函数（**加一条指令 = 加一行**）。
+// 这些 op 的字段布局与寄存器型那条通用路径不同（源在 w1 / 源在 w2 低字节 / 合并谓词…），
+// 各自一个 parse 函数。放在这里而不是 parse_reg_insn：后者的 CCN 已经贴着 10 的上限。
+bool parse_by_table(const std::string& mnemonic, const std::string& operands, ParseResult& out) {
+    using Fn = ParseResult (*)(const std::string&, const std::string&);
+    static const std::pair<const char*, Fn> kTable[] = {
+        {"I2F", parse_i2f},
+        {"SHF.R", parse_shfr},
+        {"IMNMX", parse_imnmx},
+    };
+    for (const auto& [prefix, fn] : kTable) {
+        if (mnemonic.rfind(prefix, 0) == 0) {
+            out = fn(mnemonic, operands);
+            return true;
+        }
+    }
+    return false;
+}
+
 // 特殊助记符的分派（访存 / ULDC / S2R / 控制流）。
 // 抽出来压 parse_insn_body 的 CCN（加 BAR.SYNC 后它到了 12，上限 10）。
 // 返回 true = 已处理（`out` 是结果）；false = 交给寄存器型那条通用路径。
@@ -810,15 +815,8 @@ bool parse_special(const std::string& mnemonic, const std::string& operands, Par
         out = parse_s2r_ops(split_operands(operands));
         return true;
     }
-    if (mnemonic.rfind("IMNMX", 0) == 0) {
-        out = parse_imnmx(mnemonic, operands);
-        return true;
-    }
-    if (mnemonic.rfind("SHF.R", 0) == 0) {
-        // `SHF.R.*.HI`（shr 的 SASS 形态）放这里而不是 parse_reg_insn：
-        // 后者的 CCN 已经贴着 10 的上限（`op_from_mnemonic` 也是）。
-        out = parse_shfr(mnemonic, operands);
-        return true;
+    if (parse_by_table(mnemonic, operands, out)) {
+        return true;  // I2F / SHF.R / IMNMX —— 见 kTable
     }
     if (is_control_mnemonic(mnemonic)) {
         out = parse_control(mnemonic, operands);
