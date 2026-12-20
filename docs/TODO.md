@@ -261,12 +261,22 @@
       **覆盖率没变**（`e2e_round_fma` 还差 `abs.f32` 与 `FSETP`，见下）。与 F2I 同形
       （源在 w1、byte3 恒 0），`w2 = 0x00201000 | (舍入 << 14)`（比 F2I 少「有符号」位）。
       四件套齐；golden `frnd.txt`（4 行）+ `check_frnd`。
-- [ ] **🔴 未修的静默错值：`setp.{lt,le,gt,ge}.s32` 按无符号编**（2026-12-21 发现）——
-      `format_isetp` 与 ISETP 的 w2 都**写死** U32 形式（无 bit9）→ 有符号比较变成无符号
-      （`-1 < 0` 判成假）。语料里 47 个能 lower 的产物中 **10 个**含它（e2e_sgemm /
-      e2e_loop_control / e2e_ternary / byte_perm_funnel …）。ptxas：`setp.lt.s32` →
-      `ISETP.GE.AND`（signed → w2 bit9 = 0x200，且码取反 + 谓词取反）。
-      修法：Insn 加 `isetp_signed`；w2 `| 0x200`；文本去掉 `.U32`；parse 两种都认。
+- [x] **修掉静默错值：`setp.{lt,le,gt,ge}.s32` 以前按无符号编**（2026-12-21，
+      `spike/isetp64/`）—— `format_isetp` 与 w2 都写死 U32（无 bit9）→ `-1 < 0` 判成假。
+      语料里 47 个能 lower 的产物中 **10 个**受影响（e2e_sgemm / e2e_loop_control /
+      e2e_ternary / byte_perm_funnel …）。
+      修法：Insn 加 `isetp_signed` → w2 `| 0x200`（ptxas：`ISETP.GT.AND` w2=0x03f04270
+      vs 无符号 0x03f24070）、文本**不写** `.U32`、parse 按助记符反推。
+      判据：golden `isetp_signed.txt` + 真机 `u32_setp_s32_e2e`（n=0xFFFFFFFF → 1）；
+      反向验证：`isetp_signed=false` → 真机红（得 0）→ 回滚绿。
+- [ ] **`setp.*.s64`：`.EX` 的语义还没验对 → 仍报错**（2026-12-21，`spike/isetp64/`）——
+      字段摸清了（**bit8 = 0x100 = `.EX`**；`.EX` 时 w2 的 bit4..6 是「额外谓词」、平时
+      7=PT；低半 U32、高半 signed+EX），编码/解析/文本/golden 都做了；但**真机探针**说
+      「高字相等时不管额外谓词真假，结果都是假」—— 那个谓词没参与。ptxas 的 cubin 用同一串
+      指令是对的 → 说明还有没认出来的字段（或极性）。
+      下一步：拿 ptxas cubin 逐位差分（bit4..6 / bits23..25 全组合），或绕开 `.EX`
+      （`sub.s64` + 谓词布尔，未做）。**lowering 先退回明确报错**（宁可编不过）。
+      → 做完它就能收 `e2e_ptr_diff` / `ptr_diff` 两个产物（覆盖率 47 → 49）。
 - [x] **`shr.u64` + `neg.s64`**（2026-12-21，`spike/shr64/`）—— `shr.u64`：位移 1..31 →
       低半 `SHF.R.U64 Rd, Ra_lo, imm, Ra_hi`（**funnel**，byte3 是 Ra、w2 低字节是 Rc；
       w2 = 0x1200 | rc）+ 高半 `SHF.R.U32.HI Rd+1, RZ, imm, Ra_hi`；**位移 32 是搬字**

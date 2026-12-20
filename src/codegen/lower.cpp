@@ -1151,7 +1151,10 @@ void setp_float_fixup(Insn& insn) {
 bool Emitter::emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why) {
     if (has_64bit_type(t[begin].text)) {
-        why = "不支持的 64 位比较：" + t[begin].text + "（ISETP 只比 32 位，先不编）";
+        // `setp.*.s64/u64` 要两条 ISETP（低半 + `.EX` 高半）。`ISETP.EX` 的语义**还没验对**：
+        // 探针（spike/isetp64/）里高字相等时不管「额外谓词」是真是假结果都是假 ——
+        // 与 ptxas 的用法对不上。**宁可编不过，不要静默错值**。
+        why = "不支持的 64 位比较：" + t[begin].text + "（ISETP.EX 的语义还没验对，先不编）";
         return false;
     }
     if (end < begin + 6) {
@@ -1163,6 +1166,8 @@ bool Emitter::emit_setp(const std::vector<Token>& t, std::size_t begin, std::siz
         why = "不支持的比较：" + t[begin].text;
         return false;
     }
+    // `.s32` 是**有符号**（w2 bit9；文本不写 `.U32`）—— 以前一律当无符号编，是静默错值。
+    insn.isetp_signed = t[begin].text.find(".s32") != std::string::npos;
     const int pd = pred_of(t[begin + 1].text, why, true);
     if (pd < 0) {
         return false;

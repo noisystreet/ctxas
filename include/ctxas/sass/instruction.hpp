@@ -358,6 +358,14 @@ struct Insn {
     /// 用途：`mov.pred %pX, %pY` 用 `ISETP.T.AND Px, PT, RZ, RZ, Py` 编 —— cmp=T 恒真、
     /// 与合并谓词 AND ⇒ 结果就是 Py（SASS 没有谓词搬移指令）。
     std::uint8_t isetp_combine = 7;
+    // ISETP 的**有符号**档（w2 的 bit9 = 0x200）：`setp.*.s32` / 64 位比较的**高半**。
+    // 文本上 `.U32` 那个位不写（`ISETP.GT.AND …` 而不是 `ISETP.GT.U32.AND …`）。
+    // ⚠️ 以前这里一直当无符号编（10 个产物是错的），2026-12-21 修的。
+    bool isetp_signed = false;
+    // ISETP 的 **`.EX`** 档（64 位比较的高半）：w2 加 0x100，bit4..6 从 7(PT) 换成
+    // 「额外谓词」（= 低半那次比较的结果，见 spike/isetp64/）。
+    bool isetp_ex = false;
+    std::uint8_t isetp_ex_pred = 7;
     /// 仅 S2R：特殊寄存器编号（0x21 = SR_TID.X，0x25 = SR_CTAID.X …）。
     std::uint8_t sr = 0;
     /// 仅 ImadWide：`mul.wide.u32`（无符号）档。有符号/无符号只差 word2 的 bit 9。

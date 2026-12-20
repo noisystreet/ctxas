@@ -17,6 +17,15 @@
   ⚠️ 现成的受害产物：`hacc/build/tests/e2e_byte_perm_funnel.ptx`（`.u64,.u64,.u32,.u64,…`）
   —— 它还卡在 `prmt.b32`，所以这个错**还没在 e2e 上暴露**。
 
+### Fixed
+
+- **`setp.{lt,le,gt,ge}.s32` 以前按无符号（`.U32`）编**（2026-12-21，`spike/isetp64/`）——
+  静默错值：`-1 < 0` 判成假。语料里 47 个能 lower 的产物有 10 个含这种比较。
+  Insn 加 `isetp_signed` → w2 `| 0x200`、文本不写 `.U32`、parse 两种都认。
+  golden `isetp_signed.txt` + 真机 `u32_setp_s32_e2e`。ISETP 的 `.EX` 字段也一并摸清
+  （bit8 = 0x100、`.EX` 时 bit4..6 是额外谓词），但**语义没验对** →
+  `setp.*.s64` 的 lowering 仍报错（见 `docs/TODO.md`）。
+
 ### Added
 
 - **`shr.u64`**（2026-12-21，`spike/shr64/`）—— 低半 `SHF.R.U64 Rd, Ra_lo, imm, Ra_hi`

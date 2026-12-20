@@ -1,0 +1,10 @@
+# 生成：sh probe.sh
+## probe_signed
+        /*0060*/                   ISETP.GT.U32.AND P1, PT, R3.reuse, R0.reuse, PT ;
+        /*0070*/                   ISETP.GT.AND P0, PT, R3, R0, PT ;
+## probe_64
+        /*0050*/                   ISETP.GT.U32.AND P0, PT, R2.reuse, c[0x0][0x16c], PT ;
+--
+        /*0090*/                   ISETP.GT.AND P1, PT, R2, c[0x0][0x16c], PT ;
+--
+        /*00b0*/                   ISETP.GT.AND.EX P0, PT, R0, R3, PT, P0 ;

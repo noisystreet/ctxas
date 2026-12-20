@@ -1,0 +1,7 @@
+# ISETP 的**有符号**档与 **`.EX`** 档（64 位比较的两半）—— 2026-12-21，spike/isetp64/。
+#   bit9 (0x200) = 有符号（文本不写 `.U32`）
+#   bit8 (0x100) = `.EX`，此时 bit4..6 是**额外谓词**（平时 7 = PT）
+# 三行都来自 ptxas -arch=sm_80 真实产物（setp.gt.u32 / setp.gt.s32 / setp.gt.s64）。
+ISETP.GT.U32.AND P1, PT, R3, R0, PT	0c720003000000007040f20300e40f00
+ISETP.GT.AND P0, PT, R3, R0, PT	0c720003000000007042f00300e40f00
+ISETP.GT.AND.EX P0, PT, R0, R3, PT, P0	0c720000030000000043f00300e40f00

@@ -278,6 +278,13 @@ set_tests_properties(f32_e2e_mul PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 浮点乘加（`fma.rn.f32`）：out[0] = fma(y, 2.0f, fma(x, y, x)) = 10.25。
 # 两条 fma 各覆盖一个形态 —— Rb 是寄存器（opcode 0x7223）/ 是浮点立即数（0x7823）；
 # 任一条编错（或 Rc 没落在 w2 低字节）数值都会变。
+# `setp.*.s32` **有符号**：n = 0xFFFFFFFF（-1）→ `-1 < 0` 真 → out[0] = 1。
+# （按无符号编是假 = 0 —— 这就是 2026-12-21 修掉的那个静默错值。）
+add_test(NAME u32_setp_s32_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_setp_s32.ptx" 4294967295 1)
+set_tests_properties(u32_setp_s32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # `shr.u64`（低半 `SHF.R.U64` funnel + 高半 `.HI`；位移 32 是搬字）：out[0] = 5。
 add_test(NAME u32_shr64_e2e
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"

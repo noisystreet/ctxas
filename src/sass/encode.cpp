@@ -491,9 +491,22 @@ bool word2_special(const Insn& insn, std::uint32_t& out) {
     if (is_isetp(insn.op)) {
         // 骨架 0x03f00070；比较码在 bit 12..14（`code << 12`），目标谓词在 bit 17..19，
         // **合并谓词在 bit 23..25**（7 = PT，骨架里已经是 7 —— 见 spike/movpred/ 的改字节实测）。
-        out = (kIsetpWord2 & ~(7u << 23)) | (static_cast<std::uint32_t>(insn.isetp_combine) << 23) |
+        // 骨架 0x03f00070：低 7 位（bit4..6）是「额外谓词」（普通档 = PT = 7）。
+        //   bit9 (0x200) = **有符号**（`ISETP.GT.AND`）；无符号是 `.U32`（bit9 = 0）。
+        //   bit8 (0x100) = **`.EX`**（64 位比较的高半），此时 bit4..6 放低半那个谓词。
+        // 实测（spike/isetp64/）：signed GT P1 → 0x03f24270；EX P0(GT) → 0x03f04300、
+        //   EX P1(GE) → 0x03f26310。
+        out = (kIsetpWord2 & ~(7u << 23) & ~(7u << 4)) |
+              (static_cast<std::uint32_t>(insn.isetp_combine) << 23) |
               (static_cast<std::uint32_t>(insn.cmp) << 12) |
-              (static_cast<std::uint32_t>(insn.dst) << 17);
+              (static_cast<std::uint32_t>(insn.dst) << 17) |
+              (static_cast<std::uint32_t>(insn.isetp_ex_pred) << 4);
+        if (insn.isetp_signed) {
+            out |= 0x200u;
+        }
+        if (insn.isetp_ex) {
+            out |= 0x100u;
+        }
         return true;
     }
     if (is_fp_arith(insn.op)) {
@@ -801,20 +814,33 @@ const char* cmp_name(CmpCode cmp) {
     return "?";
 }
 
+// 谓词号 → 文本（7 = PT，其余 Pn）。ISETP 的三个谓词槽都用它。
+std::string pred_name(std::uint8_t pred) {
+    if (pred == 7) {
+        return "PT";
+    }
+    return "P" + std::to_string(static_cast<int>(pred));
+}
+
+// `ISETP.GT.U32.AND P0, PT, Ra, Rb, PT`（无符号）/
+// `ISETP.GT.AND P1, PT, Ra, Rb, PT`（**有符号**，没有 `.U32`）/
+// `ISETP.GT.AND.EX P0, PT, Ra, Rb, PT, P0`（`.EX`：末尾多一个「额外谓词」）。
 std::string format_isetp(const Insn& insn) {
     std::string out = "ISETP.";
     out += cmp_name(insn.cmp);
-    out += ".U32.AND P";
+    if (!insn.isetp_signed) {
+        out += ".U32";
+    }
+    out += insn.isetp_ex ? ".AND.EX P" : ".AND P";
     out += std::to_string(static_cast<int>(insn.dst));
     out += ", PT, ";
     out += reg_name(insn.src_tail);
     out += ", ";
     out += src_of(insn);
     out += ", ";
-    if (insn.isetp_combine == 7) {
-        out += "PT";
-    } else {
-        out += "P" + std::to_string(static_cast<int>(insn.isetp_combine));
+    out += pred_name(insn.isetp_combine);
+    if (insn.isetp_ex) {
+        out += ", " + pred_name(insn.isetp_ex_pred);
     }
     return out;
 }

@@ -716,6 +716,23 @@ ParseResult parse_control(const std::string& mnemonic, const std::string& operan
     return parse_isetp(mnemonic, operands);
 }
 
+// `.EX` 形态（64 位比较的高半）：`ISETP.GT.AND.EX P0, PT, Ra, Rb, PT, P0` —— 6 个操作数，
+// 最后一个 `Pn` 是**额外谓词**（= 低半那次比较的结果，见 spike/isetp64/）。
+// 前 5 个照普通形态解析。抽成独立函数是为了不把 parse_isetp_ops 的 CCN 顶穿。
+bool parse_isetp_ex_ops(const std::vector<std::string>& ops, Insn& insn) {
+    if (ops.size() != 6) {
+        return false;
+    }
+    if (!parse_isetp_ops(std::vector<std::string>(ops.begin(), ops.begin() + 5), insn)) {
+        return false;
+    }
+    if (!parse_combine_pred(ops[5], insn.isetp_ex_pred)) {
+        return false;
+    }
+    insn.isetp_ex = true;
+    return true;
+}
+
 ParseResult parse_isetp(const std::string& mnemonic, const std::string& operands) {
     ParseResult result;
     const std::size_t first = mnemonic.find('.');
@@ -729,9 +746,13 @@ ParseResult parse_isetp(const std::string& mnemonic, const std::string& operands
     if (!rel_to_cmp(rel, insn.cmp)) {
         return result;
     }
-    if (!parse_isetp_ops(split_operands(operands), insn)) {
+    const std::vector<std::string> ops = split_operands(operands);
+    if (mnemonic.find(".EX") != std::string::npos ? !parse_isetp_ex_ops(ops, insn)
+                                                  : !parse_isetp_ops(ops, insn)) {
         return result;
     }
+    // `.U32` 是**无符号**；文本里没有它 = **有符号**（w2 bit9，见 spike/isetp64/）。
+    insn.isetp_signed = mnemonic.find(".U32") == std::string::npos;
     // `FSETP.<rel>.AND …` 与 ISETP 走同一份 ops 解析，只有 opcode 不同（浮点比较）。
     if (mnemonic.rfind("FSETP", 0) == 0) {
         insn.op = insn.op == Op::IsetpReg ? Op::FsetpReg : Op::FsetpImm;
