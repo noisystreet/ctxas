@@ -128,7 +128,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 49)
+            $<TARGET_FILE:ctxas> --baseline 50)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
@@ -278,6 +278,13 @@ set_tests_properties(f32_e2e_mul PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 浮点乘加（`fma.rn.f32`）：out[0] = fma(y, 2.0f, fma(x, y, x)) = 10.25。
 # 两条 fma 各覆盖一个形态 —— Rb 是寄存器（opcode 0x7223）/ 是浮点立即数（0x7823）；
 # 任一条编错（或 Rc 没落在 w2 低字节）数值都会变。
+# 设备调用**内联**：`add2(a, b)` 抄进调用点 → out[0] = n + 7 = 42（n = 35）。
+# 判据：实参替对（st.param → ld.param 的 mov）＋ 返回值切到调用方的目的地。
+add_test(NAME u32_device_call_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_device_call.ptx" 35 42)
+set_tests_properties(u32_device_call_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # `setp.*.s64`（BoolOp 拼：EQ/AND + 低字无符号 + 高字 `.OR`）：x = 2、y = 5（高字都 0）
 # → `x < y` 真 → out[0] = 1。高字相等时全靠「低字比较 AND 高字相等」那一步。
 add_test(NAME u32_setp_s64_e2e

@@ -28,6 +28,10 @@ struct Lowered {
 inline constexpr std::uint32_t kParamBase = 0x160;
 
 // 把 PTX token 流降级成 SASS 序列。失败时 `ok = false` 且 `error` 指出行号与原因。
+// 设备调用内联（PTX 级预处理，`src/codegen/inline_calls.cpp`）：把 `call.uni` 的 callee 体
+// 抄进调用点（callseq 块整块换掉）。`error` 非空 = 内联不了（外部函数 / 递归 / 有分支的 callee）。
+std::vector<Token> inline_device_calls(const std::vector<Token>& tokens, std::string& error);
+
 Lowered lower_entry(const std::vector<Token>& tokens);
 
 }  // namespace ctxas::codegen

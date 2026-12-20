@@ -1,0 +1,53 @@
+//
+// 设备调用**内联**的真机 e2e（2026-12-21，`src/codegen/inline_calls.cpp`）。
+// callee `add2(a, b)` 是直线算术 → 把它的体抄进调用点（`st.param` → 实参、`ld.param`
+// → `mov`、`st.param [func_retval0]` → 切到调用方的 retval 目的地、`ret` 丢掉）。
+//   out[0] = n + 7 → n = 35 时 42
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .func  (.param .b32 func_retval0) add2(
+	.param .b32 add2_param_0,
+	.param .b32 add2_param_1
+)
+{
+	.reg .b32 %r<4>;
+
+	ld.param.u32 %r1, [add2_param_0];
+	ld.param.u32 %r2, [add2_param_1];
+	add.s32 %r3, %r1, %r2;
+	st.param.b32 [func_retval0+0], %r3;
+	ret;
+
+}
+
+.visible .entry k(
+	.param .u64 k_param_0,
+	.param .u32 k_param_1
+)
+{
+	.reg .b64 %rd<2>;
+	.reg .b32 %r<4>;
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	{ // callseq 0, 0
+	.param .b32 param0;
+	st.param.b32 [param0+0], %r1;
+	.param .b32 param1;
+	st.param.b32 [param1+0], 7;
+	.param .b32 retval0;
+	call.uni (retval0),
+	add2,
+	(
+	param0,
+	param1
+	);
+	ld.param.b32 %r2, [retval0+0];
+	} // callseq 0
+	st.global.u32 [%rd1], %r2;
+	ret;
+
+}

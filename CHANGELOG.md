@@ -7,6 +7,14 @@
 
 ### Added
 
+- **设备调用的 PTX 级内联**（2026-12-21，`spike/call/`）—— `src/codegen/inline_calls.cpp`：
+  entry 里每个 `call.uni` 的 callseq 块整块换成 callee 的体（寄存器加 `d<k>` 前缀；
+  `ld.param` → `mov`、`st.param [func_retval0]` → `mov` 到调用方 retval 目的地、`ret` 丢掉）。
+  外部函数 / 递归 / 有分支的 callee 明确报错。真机 `u32_device_call_e2e`；
+  **覆盖率 49 → 50 / 86**（`e2e_device_call` 通了）。
+
+### Added
+
 - **`setp.*.s64`（BoolOp 拼）**（2026-12-21，`spike/isetp64/`）—— ISETP 的 `.EX` 语义没验对，
   改用 PTX ISA §9.7.7.2 的 `setp.CmpOp.BoolOp`：ptxas 实测 **OR = w2 0x400、XOR = 0x800**。
   64 位比较 = `ISETP.EQ.AND`（高字相等）+ 低字无符号 `.AND` + 高字 `.OR`（2~3 条 ISETP，

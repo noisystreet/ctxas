@@ -55,3 +55,30 @@
    （要新 op、要 `.nv.info`/函数符号、要容器能跑多 `.text`）。
 
 结论：**先别从 `st.param` 下手**。等这两条里挑一条开工时，这份 README 就是起点。
+
+## 2026-12-21：走了第 ① 条（PTX 级内联）
+
+`src/codegen/inline_calls.cpp`：**token 流预处理**（lower 的两遍扫描都读它）。
+entry body 里每个 `call.uni` 所在的 callseq 块 `{ … }` **整块换掉**：
+
+```
+{  .param .b32 param0;  st.param.b32 [param0+0], %r1;   ← 记 param0 → %r1
+   .param .b32 retval0;
+   call.uni (retval0), add2, (param0, param1);           ← callee 的 .func 体抄进来
+   ld.param.b32 %r2, [retval0+0]; }                     ← 返回值的落地寄存器
+```
+→ callee 的 `.reg`（寄存器加前缀 `d<k>` 防撞）+ 每条语句：
+`ld.param.<t> %dst, [形参]` → `mov.b32 %dst', <实参>`；
+`st.param.b32 [func_retval0], %src` → `mov.b32 <调用方 retval 目的地>, %src'`；
+`ret` 丢掉；其余原样抄 + 改寄存器名。
+
+- 只看 **entry 的 body**（`.func` 的体里也有 callseq，如 `user` 调 `forward_use` —— 不动）。
+- 限制（都**明确报错**）：callee 要有 `.func` 定义（外部函数 `vprintf` 不行）、
+  callee 里不能有 `call.uni` / `bra` / 标签（递归 `e2e_recursion`、`shapes` 不行）。
+- 坑：`[param0+0]` 里 `+` 两边没空格 → lexer 把 `param0+0` 并成**一个 token**，
+  名字要 `base_name()` 取 `+` 之前那截；`call.uni (r), add2, ( a )` 名字后面**还有个逗号**。
+- 判据：真机 `u32_device_call_e2e`（`add2(a, b)` 抄进调用点 → out = n + 7 = 42）；
+  反向验证（所有形参都绑第 1 个实参）→ 真机 70 ≠ 42 红 → 回滚绿。
+- **覆盖率 49 → 50 / 86**：`e2e_device_call` 通了（17 条指令）。
+  同批另外 3 个（`vprintf_ok` / `vprintf_args` 外部、`e2e_recursion` 递归）仍报错。
+- 第 ② 条（真 device call ABI）**没做** —— 还是剩余项里最大的一件。

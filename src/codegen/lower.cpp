@@ -1854,8 +1854,16 @@ bool decl_regs(const std::vector<Token>& tokens, const EntryLoc& loc,
 // `lower_entry` 是公开入口（`ctxas::codegen` 里声明），内部实体都在 lower_detail。
 using namespace lower_detail;  // NOLINT(google-build-using-namespace)
 
-Lowered lower_entry(const std::vector<Token>& tokens) {
+Lowered lower_entry(const std::vector<Token>& in_tokens) {
     Lowered result;
+
+    // 设备调用先内联（改的是 token 流；没有 `call.uni` 时原样返回）。
+    std::string inline_error;
+    const std::vector<Token> tokens = inline_device_calls(in_tokens, inline_error);
+    if (!inline_error.empty()) {
+        result.error = inline_error;
+        return result;
+    }
 
     const EntryLoc loc = locate_entry(tokens);
     if (!loc.ok) {
