@@ -108,6 +108,14 @@ enum class Op : std::uint16_t {
     // word1 就是第二源的寄存器号（与 IADD3 的 src2_reg 同一位置）。
     FaddReg = 0x7221,  // FADD Rd, Rs, Rt
     FmulReg = 0x7220,  // FMUL Rd, Rs, Rt
+    // FFMA（`fma.rn.f32 d, a, b, c`，2026-12-20 实测 spike/ffma/）—— 三源乘加：
+    //   `FFMA R5, R0, R5, R7`      w0=0x00057223 w1=0x00000005 w2=0x00000007（寄存器源 Rb）
+    //   `FFMA R7, R0, 2, R7`       w0=0x00077823 w1=0x40000000 w2=0x00000007（立即数 2.0f）
+    // 字段与 IMAD **完全同构**：Rd=w0.byte2、Ra=w0.byte3、Rb=w1、Rc=w2 低字节。
+    // 立即数源多 0x600（0x7223 → 0x7823），与 IADD3 的 imm 档同一套。
+    // **没有** FADD/FMUL 那个 0x00400000 的 w2 位。
+    FfmaReg = 0x7223,  // FFMA Rd, Ra, Rb, Rc
+    FfmaImm = 0x7823,  // FFMA Rd, Ra, <float imm>, Rc
     // ISETP：opcode 本身不分比较关系，关系在 word2 的 bit 12..14。
     // 寄存器源 0x720c / 立即数源 0x780c（差 0x600），见 spike/sass-pred。
     IsetpReg = 0x720c,
@@ -203,6 +211,12 @@ inline constexpr std::uint32_t kBarSyncShift = 22;
 // FMUL 的 word2 多一个 0x00400000（FADD 是 0）。常量/寄存器形态都一样。
 [[nodiscard]] inline bool is_fmul(Op op) {
     return op == Op::FmulConst || op == Op::FmulReg;
+}
+
+// FFMA 的两个形态（Rb 是寄存器 / 浮点立即数）。**不能并进 is_fp_arith** ——
+// FADD/FMUL 的 w2 是「0 或 0x00400000」，FFMA 的 w2 是 Rc（低字节）。
+[[nodiscard]] inline bool is_ffma(Op op) {
+    return op == Op::FfmaReg || op == Op::FfmaImm;
 }
 
 // 第二源（第三个操作数）是寄存器的指令。解析时用它决定要不要读 ops[2] ——

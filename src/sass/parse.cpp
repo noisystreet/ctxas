@@ -780,6 +780,41 @@ ParseResult parse_bar_sync(const std::string& operands) {
     return result;
 }
 
+// `FFMA Rd, Ra, Rb|0x.., Rc`（`fma.rn.f32`，2026-12-20，spike/ffma/）：与 IMAD **同构** ——
+// dst = w0.byte2、Ra = w0.byte3、Rb = w1（寄存器号 / 浮点立即数的位模式）、**Rc = w2 低字节**。
+// Rb 是寄存器 → `FfmaReg`（0x7223）；是立即数 → `FfmaImm`（0x7823）。
+ParseResult parse_ffma(const std::string& mnemonic, const std::string& operands) {
+    (void)mnemonic;
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    if (ops.size() != 4) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::FfmaReg;
+    insn.dst = parse_reg(ops[0]);
+    insn.src_tail = parse_reg(ops[1]);
+    insn.rc_reg = parse_reg(ops[3]);
+    if (insn.dst < 0 || insn.src_tail < 0 || insn.rc_reg < 0) {
+        return result;
+    }
+    const int rb = parse_reg(ops[2]);
+    if (rb >= 0) {
+        insn.src2_reg = rb;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_hex(ops[2], imm)) {
+            return result;
+        }
+        insn.op = Op::FfmaImm;
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
 // 助记符前缀 → 解析函数（**加一条指令 = 加一行**）。
 // 这些 op 的字段布局与寄存器型那条通用路径不同（源在 w1 / 源在 w2 低字节 / 合并谓词…），
 // 各自一个 parse 函数。放在这里而不是 parse_reg_insn：后者的 CCN 已经贴着 10 的上限。
@@ -789,6 +824,7 @@ bool parse_by_table(const std::string& mnemonic, const std::string& operands, Pa
         {"I2F", parse_i2f},
         {"SHF.R", parse_shfr},
         {"IMNMX", parse_imnmx},
+        {"FFMA", parse_ffma},
     };
     for (const auto& [prefix, fn] : kTable) {
         if (mnemonic.rfind(prefix, 0) == 0) {

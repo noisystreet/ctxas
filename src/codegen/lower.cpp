@@ -1305,7 +1305,8 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
         {"sub.", &Emitter::emit_arith},         {"and.", &Emitter::emit_arith},
         {"or.", &Emitter::emit_arith},          {"xor.", &Emitter::emit_arith},
         {"shl.", &Emitter::emit_arith},         {"mul.", &Emitter::emit_arith},
-        {"cvt.", &Emitter::emit_cvt},           {"mov.pred", &Emitter::emit_mov_pred},
+        {"fma.", &Emitter::emit_fma},           {"cvt.", &Emitter::emit_cvt},
+        {"mov.pred", &Emitter::emit_mov_pred},
     };
     if (pred != 7 && head.rfind("mov.pred", 0) == 0) {
         why = "带谓词的 mov.pred 暂不支持：" + head;

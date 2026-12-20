@@ -80,6 +80,7 @@ std::string want_word3_hex(ctxas::sass::Op op) {
 
 void test_branch_parse();
 void test_fp_arith();
+void test_ffma();
 void test_isetp();
 void test_bra_cond_golden();
 
@@ -324,9 +325,9 @@ int main() {
 
     test_branch_parse();
     test_fp_arith();
+    test_ffma();
     test_isetp();
     test_bra_cond_golden();
-
     return ctxas::test::summary("sass_encode");
 }
 
@@ -434,6 +435,44 @@ void test_fp_arith() {
         }
         // 语义档：文本要能复现同一行 SASS。
         CHECK(ctxas::sass::to_string(i) == std::string(c.text));
+    }
+}
+
+// FFMA（`fma.rn.f32`）—— 字节全部来自 spike/ffma/ 的 ptxas 实测。
+//   `FFMA R5, R0, R5, R7`        w0=0x00057223 w1=0x00000005 w2=0x00000007
+//   `FFMA R7, R0, 2, R7`（0x40000000） w0=0x00077823 w1=0x40000000 w2=0x00000007
+// 字段与 IMAD 同构：Rd=w0.byte2、Ra=w0.byte3、Rb=w1、**Rc=w2 低字节**。
+void test_ffma() {
+    using ctxas::sass::Insn;
+    using ctxas::sass::Op;
+    {
+        Insn i;
+        i.op = Op::FfmaReg;
+        i.dst = 5;
+        i.src_tail = 0;
+        i.src2_reg = 5;  // Rb = R5
+        i.rc_reg = 7;    // Rc = R7
+        const auto r = ctxas::sass::encode(i);
+        CHECK(r.ok());
+        CHECK_EQ(word_of(r, 0), 0x00057223u);
+        CHECK_EQ(word_of(r, 1), 0x00000005u);
+        CHECK_EQ(word_of(r, 2), 0x00000007u);
+        CHECK(ctxas::sass::to_string(i) == "FFMA R5, R0, R5, R7");
+    }
+    {
+        Insn i;
+        i.op = Op::FfmaImm;
+        i.dst = 7;
+        i.src_tail = 0;
+        i.rc_reg = 7;
+        i.imm = 0x40000000u;  // 2.0f 的位模式
+        i.imm_is_const = false;
+        const auto r = ctxas::sass::encode(i);
+        CHECK(r.ok());
+        CHECK_EQ(word_of(r, 0), 0x00077823u);
+        CHECK_EQ(word_of(r, 1), 0x40000000u);
+        CHECK_EQ(word_of(r, 2), 0x00000007u);
+        CHECK(ctxas::sass::to_string(i) == "FFMA R7, R0, 0x40000000, R7");
     }
 }
 

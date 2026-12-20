@@ -990,6 +990,52 @@ void check_cvt() {
     CHECK(saw_unsigned);
 }
 
+// `fma.rn.f32` → `FFMA Rd, Ra, Rb, Rc`（2026-12-20，spike/ffma/）：四操作数，
+// 与 IMAD 同构（Rd=w0.byte2、Ra=w0.byte3、Rb=w1、Rc=w2 低字节）。
+// 判据（形态档）：寄存器源那行是 `FFMA Rd, Ra, Rb, Rc`（**四个操作数**），
+// 立即数源那行第三个操作数是 `0x40000000`（浮点位模式原样，没被换算成 2.0）。
+// 两行都要有 —— 只认一行会漏掉 Rb 走 w1 的那半条路径。
+void check_fma() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .f32 k_param_1, .param .f32 k_param_2)
+{
+    .reg .b64 %rd<2>;
+    .reg .f32 %f<6>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.f32 %f1, [k_param_1];
+    ld.param.f32 %f2, [k_param_2];
+    fma.rn.f32 %f3, %f1, %f2, %f1;
+    fma.rn.f32 %f4, %f2, 0f40000000, %f3;
+    st.global.f32 [%rd1], %f4;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    int n_ffma = 0;
+    bool saw_imm = false;
+    for (const std::string& line : got) {
+        if (line.rfind("FFMA ", 0) != 0) {
+            continue;
+        }
+        ++n_ffma;
+        if (line.find(", 0x40000000, ") != std::string::npos) {
+            saw_imm = true;
+            continue;
+        }
+        // 寄存器源那行：必须正好四个操作数（Rd, Ra, Rb, Rc）。
+        const std::size_t sp = line.find(' ');
+        CHECK_EQ(static_cast<long long>(split_by_comma(line.substr(sp + 1)).size()), 4LL);
+    }
+    CHECK_EQ(static_cast<long long>(n_ffma), 2LL);
+    CHECK(saw_imm);
+}
+
 // `shr.s32/u32` → `SHF.R.S32.HI` / `SHF.R.U32.HI`（2026-12-20）：
 //   dst = w0.byte2、byte3 恒 RZ、位移量在 w1、**被移位的源在 w2 低字节**（打印在最后一个操作数）。
 // 判据（形态档）：两条都要有，且**最后一个操作数 = 装参数的那个寄存器**、第三个操作数是位移量。
@@ -1614,6 +1660,7 @@ int main() {
     check_mad();
     check_cvt();
     check_shr();
+    check_fma();
     check_imnmx();
     check_mov_pred();
     check_param_offsets();

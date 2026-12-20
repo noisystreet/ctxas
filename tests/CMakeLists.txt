@@ -128,7 +128,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 37)
+            $<TARGET_FILE:ctxas> --baseline 38)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
@@ -267,3 +267,11 @@ add_test(NAME f32_e2e_mul
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/f32_e2e.py"
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_mul_f32.ptx" 3.75)
 set_tests_properties(f32_e2e_mul PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# 浮点乘加（`fma.rn.f32`）：out[0] = fma(y, 2.0f, fma(x, y, x)) = 10.25。
+# 两条 fma 各覆盖一个形态 —— Rb 是寄存器（opcode 0x7223）/ 是浮点立即数（0x7823）；
+# 任一条编错（或 Rc 没落在 w2 低字节）数值都会变。
+add_test(NAME f32_e2e_fma
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/f32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_fma_f32.ptx" 10.25)
+set_tests_properties(f32_e2e_fma PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)

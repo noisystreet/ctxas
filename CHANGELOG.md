@@ -17,6 +17,15 @@
   ⚠️ 现成的受害产物：`hacc/build/tests/e2e_byte_perm_funnel.ptx`（`.u64,.u64,.u32,.u64,…`）
   —— 它还卡在 `prmt.b32`，所以这个错**还没在 e2e 上暴露**。
 
+### Added
+
+- **`fma.rn.f32` → `FFMA`（2026-12-20，`spike/ffma/`）** —— 覆盖率 **37 → 38**
+  （`e2e_sgemm` 整条通了）。字段与 IMAD 同构：`Rd`=w0.byte2、`Ra`=w0.byte3、`Rb`=w1、
+  **`Rc`=w2 低字节**；opcode 寄存器源 `0x7223` / 立即数源 `0x7823`（`0fXXXXXXXX` 的位
+  模式原样进 w1）。四件套：`emit_fma`（4 操作数）+ `kHeadTable` 一行 + encode 两行 +
+  `parse_ffma` 一行；测试 `test_ffma` / `check_fma` / 真机 `f32_e2e_fma`（10.25）。
+  反向验证：`w2_ffma` 的 Rc 错一位 → `test_sass_encode` + `f32_e2e_fma` 红。
+
 ### Changed
 
 - **`lower.cpp` 按指令族拆三个 TU（P2，2026-12-20）** —— 2622 行 →

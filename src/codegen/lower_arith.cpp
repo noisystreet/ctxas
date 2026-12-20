@@ -74,6 +74,48 @@ bool Emitter::arith_regs(const std::vector<Token>& t, std::size_t begin, Insn& i
     return insn.src_tail >= 0;
 }
 
+// `fma.rn.f32 d, a, b, c;` → `FFMA Rd, Ra, Rb, Rc`（2026-12-20，spike/ffma/）。
+// 四个操作数（不是 emit_arith 的三操作数形态），所以单开一个发射函数：
+// dst = begin+1、Ra = begin+3、Rb = begin+5、Rc = begin+7。
+// Rb 是寄存器 → FfmaReg（0x7223）；是立即数 → FfmaImm（0x7823）。
+// 只实测过 `.rn` 一档 —— rm/rp/rz 明确报错，不猜（同 cvt 的口径）。
+bool Emitter::emit_fma(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why) {
+    if (t[begin].text != "fma.rn.f32") {
+        why = "不支持的 fma 形态：" + t[begin].text;
+        return false;
+    }
+    if (end < begin + 8) {
+        why = "fma 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::FfmaReg;
+    if (!arith_regs(t, begin, insn, why)) {  // dst = begin+1、Ra = begin+3
+        return false;
+    }
+    insn.rc_reg = reg_of(t[begin + 7].text, why);
+    if (insn.rc_reg < 0) {
+        return false;
+    }
+    std::string ignored;
+    const int rb = reg_of(t[begin + 5].text, ignored);
+    if (rb >= 0) {
+        insn.src2_reg = rb;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "fma 的第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.op = Op::FfmaImm;
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
 // `mul.wide.*` / `mad.*` 的专属路径（不是普通 32 位算术）。
 // 抽出来压 `emit_arith` 的 CCN（加 mad 后它到了 11）。
 // 返回 true = 已处理（`ok` 是结果）。

@@ -1,0 +1,29 @@
+//
+// 浮点乘加：out[0] = fma(y, 2.0f, fma(x, y, x))。
+// 两条 fma.rn.f32 各覆盖一个形态（第三种变量是 clang 常产的形状）：
+//   %f3 = fma(%f1, %f2, %f1)        → Rb 是寄存器（0x7223）
+//   %f4 = fma(%f2, 0f40000000, %f3) → Rb 是浮点立即数（0x7823）
+// 数值（a=1.5, b=2.5）：1.5*2.5+1.5 = 5.25 → 2.5*2.0+5.25 = 10.25。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+	.visible .entry k(
+		.param .u64 k_param_0,
+		.param .f32 k_param_1,
+		.param .f32 k_param_2
+	)
+{
+	.reg .b64 	%rd<2>;
+	.reg .f32 	%f<8>;
+
+	ld.param.u64 	%rd1, [k_param_0];
+	ld.param.f32 	%f1, [k_param_1];
+	ld.param.f32 	%f2, [k_param_2];
+	fma.rn.f32 	%f3, %f1, %f2, %f1;
+	fma.rn.f32 	%f4, %f2, 0f40000000, %f3;
+	st.global.f32 	[%rd1], %f4;
+	ret;
+
+}
