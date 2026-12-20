@@ -142,6 +142,8 @@ const char* const kGoldenFiles[] = {
     "fsetp",
     // 64 位减法的两半：`-Rb`（低半）/ `~Rb`（高半）—— 同一个 w1 bit31。
     "iadd3_sub",
+    // SHF.R.U64（64 位右移低半，funnel 型）：byte3 = Ra、w2 低字节 = Rc。
+    "shr64",
 };
 
 int main() {

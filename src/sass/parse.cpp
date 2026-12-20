@@ -425,8 +425,9 @@ ParseResult parse_shfr(const std::string& mnemonic, const std::string& operands)
         insn.imm = imm;
         insn.imm_is_const = false;
     }
-    insn.src_unsigned = mnemonic.find(".U32") != std::string::npos;
-    insn.shf_wrap = mnemonic.find(".W") != std::string::npos;  // `.W` = 环绕档
+    insn.src_unsigned = mnemonic.find(".U") != std::string::npos;  // `.U32` / **`.U64`**
+    insn.shf_u64 = mnemonic.find(".U64") != std::string::npos;     // funnel 型（64 位右移）
+    insn.shf_wrap = mnemonic.find(".W") != std::string::npos;      // `.W` = 环绕档
     insn.shf_left = mnemonic.find(".L.") != std::string::npos;
     result.insn = insn;
     result.ok = true;

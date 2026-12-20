@@ -1,0 +1,26 @@
+//
+// `shr.u64` 的真机 e2e（低半 funnel + 高半 `.HI`；位移 32 是搬字）。
+//   n = 0x40000001 → x = n * 16 = 0x4_00000010
+//   rd3 = x >> 2       = 0x1_00000004（低 4、高 1）
+//   rd4 = rd3 >> 32    = 1            （搬字那条）
+//   rd5 = rd3 + rd4    → 低 = 4 + 1 = 5 → out[0] = 5
+// 低半缺了高字（funnel 的 Rc 没进）→ 低 = 0x04000001>>2 = 0x1000000 → 不是 5。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+	.reg .b64 %rd<6>;
+	.reg .b32 %r<3>;
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	mul.wide.u32 %rd2, %r1, 16;
+	shr.u64 %rd3, %rd2, 2;
+	shr.u64 %rd4, %rd3, 32;
+	add.s64 %rd5, %rd3, %rd4;
+	st.global.u32 [%rd1], %rd5;
+	ret;
+}

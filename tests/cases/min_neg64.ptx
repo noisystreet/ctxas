@@ -1,0 +1,20 @@
+//
+// `neg.s64` 的真机 e2e：n = 5 → -5 的低字 = 0xFFFFFFFB（= 4294967291）。
+// 借位链错（低半不取反 / 高半不按位非）→ 低字不对。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+	.reg .b64 %rd<4>;
+	.reg .b32 %r<3>;
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	mul.wide.u32 %rd2, %r1, 1;
+	neg.s64 %rd3, %rd2;
+	st.global.u32 [%rd1], %rd3;
+	ret;
+}

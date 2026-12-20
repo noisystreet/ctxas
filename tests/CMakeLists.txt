@@ -278,6 +278,18 @@ set_tests_properties(f32_e2e_mul PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 浮点乘加（`fma.rn.f32`）：out[0] = fma(y, 2.0f, fma(x, y, x)) = 10.25。
 # 两条 fma 各覆盖一个形态 —— Rb 是寄存器（opcode 0x7223）/ 是浮点立即数（0x7823）；
 # 任一条编错（或 Rc 没落在 w2 低字节）数值都会变。
+# `shr.u64`（低半 `SHF.R.U64` funnel + 高半 `.HI`；位移 32 是搬字）：out[0] = 5。
+add_test(NAME u32_shr64_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_shr64.ptx" 1073741825 5)
+set_tests_properties(u32_shr64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# `neg.s64`（0 - a）：n = 5 → 低字 0xFFFFFFFB = 4294967291。
+add_test(NAME u32_neg64_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_neg64.ptx" 5 4294967291)
+set_tests_properties(u32_neg64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # `sub.s64`（低半 `-Rb` / 高半 `~Rb`）：(o + 8) - 8 == o → out[0] = 42。
 # 高半写错（用 `-Rb` 或丢进位）→ 地址差 4GB，飞出去。
 add_test(NAME u32_sub64_e2e

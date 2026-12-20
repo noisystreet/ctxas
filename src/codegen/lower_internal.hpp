@@ -280,6 +280,12 @@ class Emitter {
                        std::string& why);
     bool emit_sub_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                      std::string& why);
+    bool emit_add_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                     std::string& why);
+    bool emit_shr_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                     std::string& why);
+    bool emit_neg_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                     std::string& why);
     // 取 dst 与第一源两个寄存器（任一取不到就 false）。抽出来是为了压 emit_arith 的 CCN。
     bool arith_regs(const std::vector<Token>& t, std::size_t begin, Insn& insn, std::string& why);
     bool emit_bra(const std::vector<Token>& t, std::size_t begin, std::size_t end,

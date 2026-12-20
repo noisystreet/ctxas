@@ -19,6 +19,17 @@
 
 ### Added
 
+- **`shr.u64`**（2026-12-21，`spike/shr64/`）—— 低半 `SHF.R.U64 Rd, Ra_lo, imm, Ra_hi`
+  （funnel 型，w2 = 0x1200 | rc、byte3 是 Ra）+ 高半 `SHF.R.U32.HI`；位移 32 是搬字
+  （SHF 位移量只有 5 位）。golden `shr64.txt` + `check_shr64` + 真机 `u32_shr64_e2e`。
+- **`neg.s64`**（= 0 − a；与 `sub.s64` 同形，第一源 RZ）+ 真机 `u32_neg64_e2e`。
+- `emit_arith_64` 改**表驱动分派**（add / sub / neg / shr）。
+
+### 未修
+
+- ⚠️ **`setp.{lt,le,gt,ge}.s32` 仍按无符号（.U32）编** —— 10 个能 lower 的产物受影响
+  （静默错值）。见 `docs/TODO.md` 顶部。
+
 - **`sub.s64` / `sub.u64`**（2026-12-21，`spike/sub64/`）—— 低半 `IADD3 Rd, P6, Ra, -Rb, RZ`、
   高半 `IADD3.X Rd+1, Ra+1, ~Rb+1, RZ, P6, !PT`；`-` 与 `~` 是同一个 w1 bit31。
   立即数：低半 `0 - imm`、高半 `0xFFFFFFFF`。golden `iadd3_sub.txt` + `check_sub64` + 真机

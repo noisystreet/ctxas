@@ -160,17 +160,6 @@ bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::si
     return true;
 }
 
-// 64 位算术的减法那一档（表驱动：加一个形态 = 加一行）。
-bool is_sub_64(const std::string& head) {
-    static const char* const kTable[] = {"sub.s64", "sub.u64"};
-    for (const char* name : kTable) {
-        if (head == name) {
-            return true;
-        }
-    }
-    return false;
-}
-
 // 64 位减法 `sub.s64 / sub.u64 d, a, b` —— 与加法**同一套进位谓词**，只是第三源的修饰：
 //   IADD3   Rd,   P6, Ra,   -Rb,  RZ            低半（取反 → 进位就是「借位」）
 //   IADD3.X Rd+1,     Ra+1, ~Rb+1, RZ, P6, !PT  高半（**按位非**，不是取反）
@@ -225,21 +214,125 @@ bool Emitter::emit_sub_64(const std::vector<Token>& t, std::size_t begin, std::s
     return true;
 }
 
+// `neg.s64 d, a` = 0 - a —— 与 `sub.s64` 同形，只是第一源取 RZ（= 0）：
+//   IADD3   Rd,   P6, RZ, -Ra_lo, RZ
+//   IADD3.X Rd+1,     RZ, ~Ra_hi, RZ, P6, !PT
+// （语料里 `neg.s64` 只有 hacc 的两处；ptxas 有时会把它折成别的形状，语义相同。）
+bool Emitter::emit_neg_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                          std::string& why) {
+    if (end < begin + 4) {
+        why = "neg.s64 形态不认识";
+        return false;
+    }
+    Insn lo;
+    lo.op = Op::Iadd3;
+    lo.dst = reg_of(t[begin + 1].text, why, true);
+    if (lo.dst < 0) {
+        return false;
+    }
+    const int src = reg_of(t[begin + 3].text, why);
+    if (src < 0) {
+        return false;
+    }
+    lo.src_tail = sass::kRz;  // 0 - a
+    lo.src2_reg = src;
+    lo.negate = true;
+    lo.carry_out = static_cast<std::uint8_t>(kCarryPred);
+    Insn hi;
+    hi.op = Op::Iadd3;
+    hi.dst = lo.dst + 1;
+    hi.src_tail = sass::kRz;
+    hi.src2_reg = src + 1;
+    hi.not_b = true;
+    hi.carry_in = kCarryPred;
+    insns.push_back(lo);
+    insns.push_back(hi);
+    return true;
+}
+
+// 64 位右移 `shr.u64 d, a, imm`（语料里位移量只有立即数：1 / 2 / 32，见 spike/shr64/）。
+//   imm 1..31：低半 `SHF.R.U64 Rd, Ra_lo, imm, Ra_hi`（funnel：**两个源字都进**）
+//              高半 `SHF.R.U32.HI Rd+1, RZ, imm, Ra_hi`
+//   imm == 32：低半 = 高字（`IMAD.MOV.U32 Rd, RZ, RZ, Ra_hi`）、高半 = 0（`… Rd+1, RZ, RZ, RZ`）
+//   imm == 0 ：低半 = 低字、高半 = 高字（两条 MOV）
+// 注意 SHF 的位移量是 5 位（& 31）→ **imm 32 不能直接喂 SHF**（会变成不移位）。
+bool Emitter::emit_shr_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                          std::string& why) {
+    if (end < begin + 6) {
+        why = "shr.u64 形态不认识";
+        return false;
+    }
+    const int dst = reg_of(t[begin + 1].text, why, true);
+    if (dst < 0) {
+        return false;
+    }
+    const int src = reg_of(t[begin + 3].text, why);
+    if (src < 0) {
+        return false;
+    }
+    std::uint32_t imm = 0;
+    if (!parse_u32(t[begin + 5].text, imm)) {
+        why = "shr.u64 只认立即数位移量：" + t[begin + 5].text;
+        return false;
+    }
+    if (imm > 32) {
+        why = "shr.u64 的位移量只做了 0..32：" + t[begin + 5].text;
+        return false;
+    }
+    Insn lo;
+    lo.dst = dst;
+    Insn hi;
+    hi.dst = dst + 1;
+    if (imm == 0 || imm == 32) {
+        // 纯搬字：imm 0 → (lo, hi) = (低字, 高字)；imm 32 → (高字, 0)
+        lo.op = Op::ImadMovReg;
+        lo.rc_reg = imm == 0 ? src : src + 1;
+        hi.op = Op::ImadMovReg;
+        hi.rc_reg = imm == 0 ? src + 1 : sass::kRz;
+    } else {
+        lo.op = Op::ShfRImm;
+        lo.shf_u64 = true;
+        lo.src_tail = src;    // Az = 低字
+        lo.rc_reg = src + 1;  // Rc = 高字（funnel 的另一个源字）
+        lo.imm = imm;
+        lo.imm_is_const = false;
+        hi.op = Op::ShfRImm;
+        hi.src_tail = sass::kRz;  // `.HI` 档 byte3 恒 RZ
+        hi.rc_reg = src + 1;
+        hi.src_unsigned = true;
+        hi.imm = imm;
+        hi.imm_is_const = false;
+    }
+    insns.push_back(lo);
+    insns.push_back(hi);
+    return true;
+}
+
 // 64 位算术：`add.s64` / `add.u64` —— 一条拆成两条（进位写进保留谓词 P7）：
 //   IADD3   Rd,      P7, Ra,   Rb,   RZ         低半（进位输出）
 //   IADD3.X Rd + 1,      Ra+1, Rb+1, RZ, P7, !PT  高半（进位输入）
 // 形态与位域见 spike/add64/。减法走 emit_sub_64。其余 64 位算术（and/shl/setp/st…）仍**明确报错**
 // ——只发一条 32 位指令会把高半丢掉（静默错值）。
+// 64 位算术的分派表（**加一条形态 = 加一行**）。
 bool Emitter::emit_arith_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                             std::string& why) {
-    const std::string& head = t[begin].text;
-    if (is_sub_64(head)) {  // `sub.s64` / `sub.u64` 走减法那条（取反 + 按位非）
-        return emit_sub_64(t, begin, end, why);
+    using Fn = bool (Emitter::*)(const std::vector<Token>&, std::size_t, std::size_t, std::string&);
+    static const std::pair<const char* const, Fn> kTable[] = {
+        {"add.s64", &Emitter::emit_add_64}, {"add.u64", &Emitter::emit_add_64},
+        {"sub.s64", &Emitter::emit_sub_64}, {"sub.u64", &Emitter::emit_sub_64},
+        {"neg.s64", &Emitter::emit_neg_64}, {"shr.u64", &Emitter::emit_shr_64},
+    };
+    for (const auto& e : kTable) {
+        if (t[begin].text == e.first) {
+            return (this->*e.second)(t, begin, end, why);
+        }
     }
-    if (head != "add.s64" && head != "add.u64") {
-        why = "不支持的 64 位算术：" + head + "（只做了 add/sub 的 s64/u64）";
-        return false;
-    }
+    why = "不支持的 64 位算术：" + t[begin].text + "（做了 add/sub 的 s64/u64 与 shr.u64）";
+    return false;
+}
+
+bool Emitter::emit_add_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                          std::string& why) {
     if (end < begin + 6) {
         why = "64 位加形态不认识";
         return false;
@@ -533,6 +626,9 @@ bool Emitter::emit_mul_lo(const std::vector<Token>& t, std::size_t begin, std::s
 bool Emitter::emit_shr(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why) {
     const std::string& head = t[begin].text;
+    if (has_64bit_type(head)) {  // `shr.u64` → emit_arith_64 的表里那条
+        return emit_arith_64(t, begin, end, why);
+    }
     if (head != "shr.s32" && head != "shr.u32") {
         why = "不支持的 shr 形态：" + head;
         return false;

@@ -113,10 +113,11 @@ std::uint32_t w0_dst_only(const Insn& insn) {  // I2F：byte3 恒 0（源在 w1�
 }
 
 std::uint32_t w0_shfr(const Insn& insn) {
-    // `shr.*`（SHF.R…HI）byte3 恒 RZ；但 SHF 的 **`.W`（环绕）档 byte3 是低数据字** ——
-    // 一律写 RZ 会把那个数据字抹成 0（实测 GPU 上丢的正是这一半）。
-    const std::uint32_t tail =
-        insn.shf_wrap ? static_cast<std::uint32_t>(insn.src_tail) : static_cast<std::uint32_t>(kRz);
+    // `shr.*`（SHF.R…HI）byte3 恒 RZ；但 SHF 的 **`.W`（环绕）档 byte3 是低数据字**，
+    // **`SHF.R.U64`（funnel）档 byte3 也是 Ra**（低数据字）—— 一律写 RZ 会把那半抹成 0。
+    const std::uint32_t tail = (insn.shf_wrap || insn.shf_u64)
+                                   ? static_cast<std::uint32_t>(insn.src_tail)
+                                   : static_cast<std::uint32_t>(kRz);
     return static_cast<std::uint32_t>(insn.op) | (static_cast<std::uint32_t>(insn.dst) << 16) |
            (tail << 24);
 }
@@ -388,6 +389,11 @@ std::uint32_t w2_shfr(const Insn& insn) {
     //   SHF.R.S32.HI   → 0x00011400        SHF.R.U32.HI   → 0x00011600
     //   SHF.R.W.U32    → 0x00001e00        SHF.L.W.U32.HI → 0x00010e00
     // `.HI` 在 `.W` 档里**只跟左移走**（实测逐条见 spike/shfwrap/）。
+    // `SHF.R.U64`（64 位右移的低半，funnel 型）：w2 = 0x1200 | rc —— **没有** `.HI` 档的
+    // 0x10000，也**没有** 0x400 那个底（实测 `SHF.R.U64 R13, R13, 0x2, R0` → 0x00001200）。
+    if (insn.shf_u64) {
+        return 0x1000u | 0x200u | static_cast<std::uint32_t>(insn.rc_reg);
+    }
     std::uint32_t w = 0x400u | static_cast<std::uint32_t>(insn.rc_reg);
     if (insn.src_unsigned) {
         w |= 0x200u;
@@ -875,6 +881,11 @@ std::string format_i2f(const Insn& insn) {
 // byte3 恒 RZ、位移量在 w1（立即数打 `0x..`）、被移位的源在 w2 低字节（最后一个操作数）。
 std::string format_shfr(const Insn& insn) {
     const std::string dst = reg_name(insn.dst);
+    if (insn.shf_u64) {
+        // `SHF.R.U64 Rd, Ra, <imm|reg>, Rc` —— 与 `.HI` 档不同：**byte3 是 Ra**（不是 RZ）。
+        return "SHF.R.U64 " + dst + ", " + reg_name(insn.src_tail) + ", " + src_of(insn) + ", " +
+               reg_name(insn.rc_reg);
+    }
     if (insn.shf_wrap) {
         // `.W` 档：三源（a、位移量、b）都有，`.HI` 只跟左移走。
         return std::string(insn.shf_left ? "SHF.L.W.U32.HI " : "SHF.R.W.U32 ") + dst + ", " +

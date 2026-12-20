@@ -1229,6 +1229,93 @@ void check_sub64(const std::vector<std::string>& got) {
     CHECK(saw_hi);  // 高半：**按位非**（不是取反）
 }
 
+// `shr.u64`（2026-12-21，spike/shr64/）：位移量 1..31 用两条 SHF（低半 funnel、高半 `.HI`），
+// 位移量 32 是**搬字**（SHF 的位移量只有 5 位，32 会被当成 0）。
+const char* kShr64 = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+    .param .u64 k_param_0,
+    .param .u32 k_param_1
+)
+{
+    .reg .b64 %rd<6>;
+    .reg .b32 %r<3>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    mul.wide.u32 %rd2, %r1, 16;
+    shr.u64 %rd3, %rd2, 2;
+    shr.u64 %rd4, %rd3, 32;
+    add.s64 %rd5, %rd3, %rd4;
+    st.global.u32 [%rd1], %rd5;
+    ret;
+}
+)PTX";
+
+// shr.u64 的判据（形态档）：位移 2 → `SHF.R.U64`（byte3 是寄存器）+ `SHF.R.U32.HI`；
+// 位移 32 → 两条 `IMAD.MOV.U32`（搬字），**不能**出现位移量 32 的 SHF。
+void check_shr64(const std::vector<std::string>& got) {
+    bool saw_u64 = false;
+    bool saw_hi = false;
+    bool saw_mov = false;
+    for (const std::string& line : got) {
+        if (line.rfind("SHF.R.U64 ", 0) == 0) {
+            saw_u64 = true;
+            CHECK(line.find(", RZ, ") == std::string::npos);  // byte3 是 Ra，不是 RZ
+            CHECK(line.find("0x2,") != std::string::npos);
+        }
+        if (line.rfind("SHF.R.U32.HI ", 0) == 0) {
+            saw_hi = true;
+            CHECK(line.find("0x20,") == std::string::npos);  // 位移 32 不许喂给 SHF
+        }
+        if (line.rfind("IMAD.MOV.U32 ", 0) == 0) {
+            saw_mov = true;
+        }
+    }
+    CHECK(saw_u64);
+    CHECK(saw_hi);
+    CHECK(saw_mov);  // 位移 32 那条是搬字
+}
+
+// `neg.s64`（= 0 - a）：与 sub.s64 同形，第一源 RZ。
+const char* kNeg64 = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<4>;
+    .reg .b32 %r<3>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    mul.wide.u32 %rd2, %r1, 1;
+    neg.s64 %rd3, %rd2;
+    st.global.u32 [%rd1], %rd3;
+    ret;
+}
+)PTX";
+
+void check_neg64(const std::vector<std::string>& got) {
+    bool saw_lo = false;
+    bool saw_hi = false;
+    for (const std::string& line : got) {
+        if (line.rfind("IADD3 R", 0) == 0 && line.find(", P6, RZ, -R") != std::string::npos) {
+            saw_lo = true;
+        }
+        if (line.rfind("IADD3.X R", 0) == 0 && line.find(", RZ, ~R") != std::string::npos &&
+            line.find("P6, !PT") != std::string::npos) {
+            saw_hi = true;
+        }
+    }
+    CHECK(saw_lo);
+    CHECK(saw_hi);
+}
+
 // `cvt.*.f32.f32` → `FRND`（2026-12-21，spike/frnd/）；`setp.*.f32` **必须报错**
 // （它是 FSETP，不是 ISETP —— 早先按整数编是静默错值，2026-12-21 起改成明确拒绝）。
 // 判据（形态档）：FRND 四种舍入名都出现、源不是 RZ；setp.gt.f32 得报错且文案提 FSETP。
@@ -2013,6 +2100,17 @@ int main() {
     {
         const std::vector<std::string> got = lower_to_text(kCvtaLd);
         check_cvta_aliased(got);
+    }
+
+    // --- shr.u64：位移 2 → SHF.R.U64 + .HI；位移 32 → 搬字 ---
+    {
+        const std::vector<std::string> got = lower_to_text(kShr64);
+        check_shr64(got);
+    }
+    // --- neg.s64：0 - a，与 sub.s64 同形（第一源 RZ） ---
+    {
+        const std::vector<std::string> got = lower_to_text(kNeg64);
+        check_neg64(got);
     }
 
     // --- sub.s64：低半 `-R`、高半 `~R`，同一个进位谓词 ---

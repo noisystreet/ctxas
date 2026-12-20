@@ -261,6 +261,22 @@
       **覆盖率没变**（`e2e_round_fma` 还差 `abs.f32` 与 `FSETP`，见下）。与 F2I 同形
       （源在 w1、byte3 恒 0），`w2 = 0x00201000 | (舍入 << 14)`（比 F2I 少「有符号」位）。
       四件套齐；golden `frnd.txt`（4 行）+ `check_frnd`。
+- [ ] **🔴 未修的静默错值：`setp.{lt,le,gt,ge}.s32` 按无符号编**（2026-12-21 发现）——
+      `format_isetp` 与 ISETP 的 w2 都**写死** U32 形式（无 bit9）→ 有符号比较变成无符号
+      （`-1 < 0` 判成假）。语料里 47 个能 lower 的产物中 **10 个**含它（e2e_sgemm /
+      e2e_loop_control / e2e_ternary / byte_perm_funnel …）。ptxas：`setp.lt.s32` →
+      `ISETP.GE.AND`（signed → w2 bit9 = 0x200，且码取反 + 谓词取反）。
+      修法：Insn 加 `isetp_signed`；w2 `| 0x200`；文本去掉 `.U32`；parse 两种都认。
+- [x] **`shr.u64` + `neg.s64`**（2026-12-21，`spike/shr64/`）—— `shr.u64`：位移 1..31 →
+      低半 `SHF.R.U64 Rd, Ra_lo, imm, Ra_hi`（**funnel**，byte3 是 Ra、w2 低字节是 Rc；
+      w2 = 0x1200 | rc）+ 高半 `SHF.R.U32.HI Rd+1, RZ, imm, Ra_hi`；**位移 32 是搬字**
+      （SHF 位移量只有 5 位）。`neg.s64` = 0 − a（与 sub.s64 同形、第一源 RZ）。
+      顺带把 `emit_arith_64` 改成表驱动分派（add/sub/neg/shr），并且 `w0_shfr` 的 byte3
+      对 funnel 档也要写 Ra（写死 RZ 会把低字抹 0 —— golden 立刻红）。
+      **覆盖率 47 不变**：`e2e_ptr_diff` / `ptr_diff` 下一站是 `setp.gt.s64`（要 ISETP
+      的 `.EX` 形态：w2 加 0x100、bit4..6 换成「额外谓词」而不是 7=PT、高半用 signed）。
+      测试：golden `shr64.txt` + `check_shr64` / `check_neg64` + 真机 `u32_shr64_e2e` /
+      `u32_neg64_e2e`。make check 57 → **59**。
 - [x] **`sub.s64` / `sub.u64`**（2026-12-21，`spike/sub64/`）—— 与 `add.s64` 共用进位谓词
       P6：低半 `IADD3 Rd, P6, Ra, -Rb, RZ`、高半 `IADD3.X Rd+1, Ra+1, ~Rb+1, RZ, P6, !PT`。
       **`-` 与 `~` 是同一个 w1 bit31**（只差文本；实测字节一样）。立即数形态同 ptxas：

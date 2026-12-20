@@ -1618,6 +1618,7 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
         {"mad.", &Emitter::emit_mad},           {"shr.", &Emitter::emit_shr},
         {"max.", &Emitter::emit_imnmx},         {"min.", &Emitter::emit_imnmx},
         {"add.", &Emitter::emit_arith},         {"sub.", &Emitter::emit_arith},
+        {"neg.s64", &Emitter::emit_arith},  // 只认 64 位（neg.s32 仍落到「不支持的语句」）
         {"and.", &Emitter::emit_arith},         {"or.", &Emitter::emit_arith},
         {"xor.", &Emitter::emit_arith},         {"shl.", &Emitter::emit_arith},
         {"mul.", &Emitter::emit_arith},         {"fma.", &Emitter::emit_fma},
