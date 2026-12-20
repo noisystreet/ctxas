@@ -19,6 +19,13 @@
 
 ### Added
 
+- **`cvt.{rzi,rmi,rpi,rni}.f32.f32` → FRND**（2026-12-21，`spike/frnd/`）—— 覆盖率没变
+  （`e2e_round_fma` 还差 `abs.f32` 与 FSETP）。与 F2I 同形（源在 w1），
+  `w2 = 0x00201000 | (舍入 << 14)`。golden `frnd.txt` + `check_frnd`。
+- **`setp.*.f32` 从「静默错值」改成明确报错**（2026-12-21）—— 它原先按整数 ISETP 编
+  （`ISETP.GT.U32`，比位模式：`-1.0f > 0.0f` 会成真）。它是 FSETP（另一个 opcode +
+  16 档浮点比较码）。在 FSETP 实现前一律报「要 FSETP，还没做」。
+
 - **`cvt.{rzi,rmi,rpi,rni}.{s32,u32}.f32` → F2I**（2026-12-21，`spike/f2i/`）——
   覆盖率 **43 → 45**（`range_for` / `e2e_range_for`；这两个产物只差这一条）。
   与 I2F 同形（源在 w1、byte3 恒 0）；`w2 = 0x00203000 | (有符号 ? 0x100 : 0) |

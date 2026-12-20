@@ -135,8 +135,9 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-21 复测，F2I 后）**：把 hacc `build/` 下 **86 个带 `.entry` 的
-> kernel** 喂 `ctxas lower`，只看**第一条**错误 —— **45 个能 lower（52%）**。
+> **覆盖率的量法（2026-12-21 复测，F2I + FRND 后）**：把 hacc `build/` 下 **86 个带
+> `.entry` 的 kernel** 喂 `ctxas lower`，只看**第一条**错误 —— **45 个能 lower（52%）**
+> （FRND 没涨：`e2e_round_fma` 还差 `abs.f32` + FSETP）。
 > （分母已剔掉 13 个没有 `.entry` 的 spike 产物 —— 它们**永远过不了**，`lower_coverage.py`
 > 现在单独报数；老写法 `37/99` 里含 13 个不可能项。）
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
@@ -256,6 +257,17 @@
       ③ **`spike/README.md` 索引**（31 个目录）+ `lower_coverage.py` 分母剔掉 13 个没有
          `.entry` 的产物（`37/99` → **`37/86`**）。
       `make check` 48 → 49（新增 `test_param_layout`）；两次反向验证（不对齐 / 丢 `@%p`）。
+- [x] **`cvt.{rzi,rmi,rpi,rni}.f32.f32` → FRND**（2026-12-21，`spike/frnd/`）——
+      **覆盖率没变**（`e2e_round_fma` 还差 `abs.f32` 与 `FSETP`，见下）。与 F2I 同形
+      （源在 w1、byte3 恒 0），`w2 = 0x00201000 | (舍入 << 14)`（比 F2I 少「有符号」位）。
+      四件套齐；golden `frnd.txt`（4 行）+ `check_frnd`。
+- [x] **⚠️ 修掉一个静默错值：`setp.*.f32` 原先按整数 ISETP 编**（2026-12-21）——
+      `setp.gt.f32` 会变成 `ISETP.GT.U32`（比**位模式**，`-1.0f > 0.0f` 会成真）。它是
+      **FSETP**（另一个 opcode 0x7a0b/0x720b + 16 档浮点比较码，实测 GT → w2 0x03f04000，
+      `setp.lt.f32` 还被 ptxas 编成 `GEU`）。在 FSETP 做出来之前**明确报错**
+      （「要 FSETP，还没做」）—— 口径同 64 位算术「宁可编不过，不要静默错值」。
+      核过：45 个能 lower 的产物里**没有**一个用 setp.f32（所以没在偷偷出错值）。
+      测试：`check_frnd` 里断言 `setp.gt.f32` 必须 <ERROR> 且文案含 FSETP。
 - [x] **`cvt.{rzi,rmi,rpi,rni}.{s32,u32}.f32` → F2I**（2026-12-21，`spike/f2i/`）——
       **覆盖率 43 → 45**（`range_for` + `e2e_range_for`；这两个产物**只差这一条**）。
       与 I2F 同形：dst = w0.byte2、源在 w1、byte3 恒 0；`w2 = 0x00203000 |

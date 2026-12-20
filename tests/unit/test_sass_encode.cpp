@@ -136,6 +136,8 @@ const char* const kGoldenFiles[] = {
     "shf_wrap",
     // F2I（`cvt.*.f32`）：与 I2F 同形；w2 的 bit14..15 = 舍入、bit8 = 有符号。
     "f2i",
+    // FRND（`cvt.*.f32.f32`）：与 F2I 同形，w2 的 bit14..15 = 舍入。
+    "frnd",
 };
 
 int main() {

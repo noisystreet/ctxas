@@ -1102,6 +1102,83 @@ void check_selp() {
     CHECK(saw_mov);      // 「两个源都是立即数」→ 先搬进 Rd
 }
 
+// `cvt.*.f32.f32` → `FRND`（2026-12-21，spike/frnd/）；`setp.*.f32` **必须报错**
+// （它是 FSETP，不是 ISETP —— 早先按整数编是静默错值，2026-12-21 起改成明确拒绝）。
+// 判据（形态档）：FRND 四种舍入名都出现、源不是 RZ；setp.gt.f32 得报错且文案提 FSETP。
+void check_frnd() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .f32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .f32 %f<8>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.f32 %f1, [k_param_1];
+    cvt.rzi.f32.f32 %f2, %f1;
+    cvt.rni.f32.f32 %f3, %f1;
+    cvt.rmi.f32.f32 %f4, %f1;
+    cvt.rpi.f32.f32 %f5, %f1;
+    add.f32 %f6, %f2, %f3;
+    add.f32 %f6, %f6, %f4;
+    add.f32 %f6, %f6, %f5;
+    st.global.f32 [%rd1], %f6;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    int n = 0;
+    bool saw_trunc = false;
+    bool saw_floor = false;
+    bool saw_ceil = false;
+    bool saw_rni = false;
+    for (const std::string& line : got) {
+        if (line.rfind("FRND", 0) != 0) {
+            continue;
+        }
+        ++n;
+        CHECK(line.find(", RZ") == std::string::npos);  // 源在 w1，不能是 RZ
+        saw_trunc = saw_trunc || line.find(".TRUNC ") != std::string::npos;
+        saw_floor = saw_floor || line.find(".FLOOR ") != std::string::npos;
+        saw_ceil = saw_ceil || line.find(".CEIL ") != std::string::npos;
+        saw_rni = saw_rni || line.rfind("FRND ", 0) == 0;
+    }
+    CHECK_EQ(static_cast<long long>(n), 4LL);
+    CHECK(saw_trunc);
+    CHECK(saw_floor);
+    CHECK(saw_ceil);
+    CHECK(saw_rni);
+
+    // `setp.*.f32` 是 FSETP（另一个 opcode + 16 档浮点比较码）—— 必须**明确报错**，
+    // 不能按 ISETP 编（那是静默错值：-1.0f 的位模式当无符号比会更大）。
+    const std::string ptx_bad = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .f32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .f32 %f<4>;
+    .reg .pred %p<2>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.f32 %f1, [k_param_1];
+    setp.gt.f32 %p1, %f1, %f1;
+    selp.f32 %f2, %f1, %f1, %p1;
+    st.global.f32 [%rd1], %f2;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> bad = lower_to_text(ptx_bad);
+    CHECK(!bad.empty());
+    CHECK(bad[0].find("<ERROR>") == 0);
+    CHECK(bad[0].find("FSETP") != std::string::npos);
+}
+
 // `cvt.*.f32` → `F2I`（2026-12-21，spike/f2i/）与 `cvt.{u64.u32,s64.s32}`（spike/cvt64/）。
 // 判据（形态档）：
 //   ① F2I 四种舍入名都要出现（TRUNC / FLOOR / CEIL / 无后缀的 rni），且**源不是 RZ**
@@ -1914,6 +1991,7 @@ int main() {
     check_selp();
     check_prmt_shf();
     check_cvt_more();
+    check_frnd();
     check_imnmx();
     check_mov_pred();
     check_param_offsets();

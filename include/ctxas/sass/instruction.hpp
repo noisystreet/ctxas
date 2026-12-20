@@ -147,6 +147,11 @@ enum class Op : std::uint16_t {
     //   U32 把 bit8（0x100）清掉（有符号才置）。
     //   常量 bank 源：`F2I.TRUNC.NTZ R5, c[0x0][0x168]` → w0=0x00057b05 w1=0x00005a00
     // 与 I2F **同形**：dst = w0.byte2、**源在 w1**（src2_reg）、w0.byte3 恒 0。
+    // FRND：`cvt.{rzi|rmi|rpi|rni}.f32.f32`（2026-12-21 实测 spike/frnd/）——
+    //   `FRND.TRUNC R5, R0` → w0=0x00057307 w1=0x00000000 w2=0x0020d000
+    //   `FRND.FLOOR` 0x00205000 / `FRND.CEIL` 0x00209000 / `FRND`(rni) 0x00201000
+    // 与 F2I **同形**（dst = w0.byte2、源在 w1、byte3 恒 0），w2 = 0x00201000 | (舍入 << 14)。
+    FRND = 0x7307,
     F2I = 0x7305,
     I2F = 0x7306,
     // IABS：`abs.s32 d, a`（2026-12-21 实测 spike/abs/）—— 与 I2F 同形：

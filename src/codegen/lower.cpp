@@ -1127,6 +1127,13 @@ bool Emitter::emit_setp(const std::vector<Token>& t, std::size_t begin, std::siz
         why = "不支持的 64 位比较：" + t[begin].text + "（ISETP 只比 32 位，先不编）";
         return false;
     }
+    // ⚠️ `setp.*.f32` 是 **FSETP**（另一个 opcode + 16 档浮点比较码），**不是** ISETP。
+    // 先前这里把浮点比较按**整数**编（`ISETP.GT.U32`）—— **静默错值**（-1.0f > 0.0f 会成真）。
+    // 在 FSETP 做出来之前：明确报错，不猜（口径同 64 位算术）。
+    if (t[begin].text.find(".f32") != std::string::npos) {
+        why = "不支持的浮点比较：" + t[begin].text + "（要 FSETP，还没做）";
+        return false;
+    }
     if (end < begin + 6) {
         why = "setp 语句形态不认识";
         return false;
@@ -1186,9 +1193,10 @@ bool Emitter::emit_bra(const std::vector<Token>& t, std::size_t begin, std::size
 // dst = w0.byte2、**源在 w1**、w0.byte3 恒 0；w2 = 0x00201000 | (signed << 10)。
 // 只认这两种（hacc 只产 `.rn` + s32/u32 源）。别的 cvt 形态（`cvt.s64.s32` /
 // `cvt.rn.f32.f32`（f16）/ `cvt.rzi.s32.f32`（F2I）…）明确报错，不猜。
-// `cvt.{rzi,rmi,rpi,rni}.{s32,u32}.f32` 这一族 → F2I 的（舍入模式, 是否有符号）。
-// 舍入取值与 w2 的 bit14..15 对齐：0 = rni、1 = rmi、2 = rpi、3 = rzi。
-bool f2i_form(const std::string& head, std::uint8_t& round, bool& is_unsigned) {
+// `cvt.<round>.{s32,u32}.f32` → F2I、`cvt.<round>.f32.f32` → FRND。
+// 返回 0 = 不是这一族 / 1 = F2I / 2 = FRND；舍入取值与 w2 的 bit14..15 对齐
+// （0 = rni / 1 = rmi / 2 = rpi / 3 = rzi）。
+int cvt_f32_form(const std::string& head, std::uint8_t& round, bool& is_unsigned) {
     struct Entry {
         const char* prefix;
         std::uint8_t round;
@@ -1204,14 +1212,17 @@ bool f2i_form(const std::string& head, std::uint8_t& round, bool& is_unsigned) {
             continue;
         }
         const std::string tail = head.substr(std::string(e.prefix).size());
-        if (tail != "s32.f32" && tail != "u32.f32") {
-            return false;
-        }
         round = e.round;
+        if (tail == "f32.f32") {
+            return 2;  // FRND（`cvt.r*i.f32.f32`）
+        }
+        if (tail != "s32.f32" && tail != "u32.f32") {
+            return 0;
+        }
         is_unsigned = tail == "u32.f32";
-        return true;
+        return 1;  // F2I
     }
-    return false;
+    return 0;
 }
 
 // `cvt.rzi.s32.f32 %r1, %f1` → `F2I.TRUNC.NTZ R1, R_f`（2026-12-21，spike/f2i/）。
@@ -1238,6 +1249,46 @@ bool Emitter::emit_f2i(const std::vector<Token>& t, std::size_t begin, std::size
     insn.f2i_round = round;
     insns.push_back(insn);
     return true;
+}
+
+// `cvt.rzi.f32.f32 %f1, %f2` → `FRND.TRUNC R1, R2`（2026-12-21，spike/frnd/）。
+// 与 F2I 同形（只是没有 有符号/无符号 那位）：w2 = 0x00201000 | (舍入 << 14)。
+bool Emitter::emit_frnd(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                        std::uint8_t round, std::string& why) {
+    if (end - begin != 4) {
+        why = "cvt 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::FRND;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.src2_reg = reg_of(t[begin + 3].text, why);
+    if (insn.src2_reg < 0) {
+        return false;
+    }
+    insn.src_tail = 0;  // w0.byte3 恒 0（实测）
+    insn.f2i_round = round;
+    insns.push_back(insn);
+    return true;
+}
+
+// `cvt.*.f32` 这一族（F2I / FRND）。命中就发射（或写 why）并返回 true；不是这一族 → false。
+// 抽出来是为了压 emit_cvt 的 CCN（它已经 9）。
+bool Emitter::emit_cvt_f32_family(const std::string& head, const std::vector<Token>& t,
+                                  std::size_t begin, std::size_t end, std::string& why) {
+    std::uint8_t round = 0;
+    bool is_unsigned = false;
+    const int form = cvt_f32_form(head, round, is_unsigned);
+    if (form == 1) {
+        return emit_f2i(t, begin, end, round, is_unsigned, why);
+    }
+    if (form == 2) {
+        return emit_frnd(t, begin, end, round, why);
+    }
+    return false;
 }
 
 // `cvt.u64.u32` / `cvt.s64.s32` —— 32 位源 → **64 位目的**（2026-12-21，spike/cvt64/）。
@@ -1287,10 +1338,8 @@ bool Emitter::emit_cvt(const std::vector<Token>& t, std::size_t begin, std::size
     if (head == "cvt.u64.u32" || head == "cvt.s64.s32") {
         return emit_cvt_64(t, begin, end, head == "cvt.s64.s32", why);
     }
-    std::uint8_t round = 0;
-    bool is_unsigned = false;
-    if (f2i_form(head, round, is_unsigned)) {
-        return emit_f2i(t, begin, end, round, is_unsigned, why);
+    if (emit_cvt_f32_family(head, t, begin, end, why)) {
+        return true;
     }
     const bool unsigned_in = head == "cvt.rn.f32.u32";
     if (head != "cvt.rn.f32.s32" && !unsigned_in) {

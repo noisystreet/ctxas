@@ -234,6 +234,11 @@ class Emitter {
     // `shf.l|r.wrap.b32` → SHF.L.W.U32.HI / SHF.R.W.U32（三源，布局与 shr 不同）。
     bool emit_shf(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::string& why);
+    // `cvt.*.f32` 这一族：F2I（→ 整数）与 FRND（f32 → f32 舍入）。
+    bool emit_cvt_f32_family(const std::string& head, const std::vector<Token>& t,
+                             std::size_t begin, std::size_t end, std::string& why);
+    bool emit_frnd(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                   std::uint8_t round, std::string& why);
     // `cvt.{rzi,rmi,rpi,rni}.{s32,u32}.f32` → F2I（浮点 → 整数）。
     bool emit_f2i(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::uint8_t round, bool is_unsigned, std::string& why);

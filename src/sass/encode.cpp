@@ -389,6 +389,12 @@ std::uint32_t w2_shfr(const Insn& insn) {
     return w | 0x800u | (insn.shf_left ? 0x10000u : 0x1000u);
 }
 
+std::uint32_t w2_frnd(const Insn& insn) {
+    // 0x00201000 骨架 | 舍入 << 14（rn=0 / rm=1 / rp=2 / rz=3）。
+    // 实测：rni 0x00201000 / rmi 0x00205000 / rpi 0x00209000 / rzi 0x0020d000（spike/frnd/）。
+    return 0x00201000u | (static_cast<std::uint32_t>(insn.f2i_round) << 14);
+}
+
 std::uint32_t w2_f2i(const Insn& insn) {
     // 0x00203000 骨架 | 0x100（有符号）| 舍入 << 14（rn=0 / rm=1 / rp=2 / rz=3）。
     // 实测：rni 0x00203100 / rmi 0x00207100 / rpi 0x0020b100 / rzi 0x0020f100，
@@ -430,7 +436,7 @@ bool word2_unary(const Insn& insn, std::uint32_t& out) {
         {Op::Imnmx, w2_imnmx}, {Op::FfmaReg, w2_ffma}, {Op::FfmaImm, w2_ffma},
         {Op::SelReg, w2_sel},  {Op::SelImm, w2_sel},   {Op::FselReg, w2_sel},
         {Op::FselImm, w2_sel}, {Op::PrmtReg, w2_prmt}, {Op::PrmtImm, w2_prmt},
-        {Op::F2I, w2_f2i},
+        {Op::F2I, w2_f2i},     {Op::FRND, w2_frnd},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -554,6 +560,16 @@ std::string format_ffma(const Insn& insn) {
 }
 
 // `IABS Rd, Rs` —— 与 I2F 同形（源在 w1）。
+// `FRND[.{TRUNC|FLOOR|CEIL}] Rd, Rs` —— 与 nvdisasm 同形（rni 不写舍入名）。
+std::string format_frnd(const Insn& insn) {
+    static const char* const kSuffix[] = {"", ".TRUNC", ".FLOOR", ".CEIL"};
+    // 顺序对齐 f2i_round：0=rni(无后缀) / 1=rmi(FLOOR) / 2=rpi(CEIL) / 3=rzi(TRUNC)
+    const std::uint32_t r =
+        insn.f2i_round == 0 ? 0 : (insn.f2i_round == 1 ? 2 : (insn.f2i_round == 2 ? 3 : 1));
+    return "FRND" + std::string(kSuffix[r]) + " " + reg_name(insn.dst) + ", " +
+           reg_name(insn.src2_reg);
+}
+
 // `F2I[.U32][.{TRUNC|FLOOR|CEIL}].NTZ Rd, Rs` —— 与 nvdisasm 同形（rni 不写舍入名）。
 std::string format_f2i(const Insn& insn) {
     static const char* const kRound[] = {"", ".TRUNC", ".FLOOR", ".CEIL"};
@@ -863,6 +879,7 @@ bool to_string_special(const Insn& insn, std::string& out) {
         {Op::Bra, format_bra},
         {Op::Uldc64, format_uldc},
         {Op::F2I, format_f2i},
+        {Op::FRND, format_frnd},
         {Op::PrmtReg, format_prmt},
         {Op::PrmtImm, format_prmt},
         {Op::SelReg, format_sel},

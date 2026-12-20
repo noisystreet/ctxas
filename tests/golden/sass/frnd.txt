@@ -1,0 +1,9 @@
+# FRND（`cvt.{rzi,rmi,rpi,rni}.f32.f32`）—— 2026-12-21 实测，见 spike/frnd/。
+# 与 F2I 同形：dst = w0.byte2、**源在 w1**（src2_reg）、w0.byte3 恒 0。
+# w2 = 0x00201000 | (舍入 << 14)：rni 0x00201000 / rmi 0x00205000 /
+#   rpi 0x00209000 / rzi 0x0020d000。
+# 四行都来自 ptxas -arch=sm_80 真实产物（rni 打印成裸 `FRND`）。
+FRND.TRUNC R5, R0	077305000000000000d0200000ca0f00
+FRND R7, R0	07730700000000000010200000ca0f00
+FRND.FLOOR R9, R0	07730900000000000050200000ca0f00
+FRND.CEIL R11, R0	07730b00000000000090200000ca0f00
