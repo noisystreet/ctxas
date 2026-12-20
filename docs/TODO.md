@@ -269,14 +269,16 @@
       vs 无符号 0x03f24070）、文本**不写** `.U32`、parse 按助记符反推。
       判据：golden `isetp_signed.txt` + 真机 `u32_setp_s32_e2e`（n=0xFFFFFFFF → 1）；
       反向验证：`isetp_signed=false` → 真机红（得 0）→ 回滚绿。
-- [ ] **`setp.*.s64`：`.EX` 的语义还没验对 → 仍报错**（2026-12-21，`spike/isetp64/`）——
-      字段摸清了（**bit8 = 0x100 = `.EX`**；`.EX` 时 w2 的 bit4..6 是「额外谓词」、平时
-      7=PT；低半 U32、高半 signed+EX），编码/解析/文本/golden 都做了；但**真机探针**说
-      「高字相等时不管额外谓词真假，结果都是假」—— 那个谓词没参与。ptxas 的 cubin 用同一串
-      指令是对的 → 说明还有没认出来的字段（或极性）。
-      下一步：拿 ptxas cubin 逐位差分（bit4..6 / bits23..25 全组合），或绕开 `.EX`
-      （`sub.s64` + 谓词布尔，未做）。**lowering 先退回明确报错**（宁可编不过）。
-      → 做完它就能收 `e2e_ptr_diff` / `ptr_diff` 两个产物（覆盖率 47 → 49）。
+- [x] **`setp.*.s64`：绕开 `.EX`，用 PTX 的 BoolOp 拼**（2026-12-21，`spike/isetp64/`）——
+      `.EX` 的字段摸清了（bit8 = 0x100、`.EX` 时 bit4..6 = 额外谓词）但**语义没验对**
+      （真机：高字相等时不管那个谓词真假结果都是假）。**线索来自 `agent_space/ptx-isa-9.5.md`
+      §9.7.7.2**：`setp.CmpOp.BoolOp  p, a, b, c` → `p = BoolOp(t, c)`，BoolOp = and/or/xor；
+      ptxas 实测它们各占 w2 一个位：**OR = 0x400、XOR = 0x800**。
+      于是 64 位比较拼成 2~3 条 ISETP（`emit_setp_64`）：`EQ.AND`（高字相等）→
+      `低字 rel .AND 高字相等` → `高字 rel .OR 上面`；临时谓词借 `kCarryPred`（P6）。
+      真机 `u32_setp_s64_e2e`；反向验证（OR→AND）→ 红 → 回滚绿。
+      **覆盖率 47 → 49 / 86**（`e2e_ptr_diff` / `ptr_diff` 各 44 条指令通了）。
+      make check 60 → **61**；baseline 47 → **49**。
 - [x] **`shr.u64` + `neg.s64`**（2026-12-21，`spike/shr64/`）—— `shr.u64`：位移 1..31 →
       低半 `SHF.R.U64 Rd, Ra_lo, imm, Ra_hi`（**funnel**，byte3 是 Ra、w2 低字节是 Rc；
       w2 = 0x1200 | rc）+ 高半 `SHF.R.U32.HI Rd+1, RZ, imm, Ra_hi`；**位移 32 是搬字**

@@ -1148,14 +1148,74 @@ void setp_float_fixup(Insn& insn) {
     }
 }
 
+// 64 位比较 `setp.<rel>.{s64,u64} p, a, b` —— **不用 ISETP 的 `.EX`**（语义没验对，
+// 见 spike/isetp64/README.md），改用 `setp.CmpOp.BoolOp` 那三个 BoolOp 拼（PTX ISA 9.5
+// §9.7.7.2：`p = BoolOp(t, c)`）：
+//   eq :  ISETP.EQ.AND P6, PT, a_hi, b_hi, PT      （高字相等）
+//         ISETP.EQ.AND Pd, PT, a_lo, b_lo, P6      → (低字相等) AND (高字相等)
+//   其它: ISETP.EQ.AND P6, PT, a_hi, b_hi, PT      （高字相等）
+//         ISETP.<rel>.AND P6, PT, a_lo, b_lo, P6   → (低字 rel，**无符号**) AND 高字相等
+//         ISETP.<rel>.OR  Pd, PT, a_hi, b_hi, P6   → (高字 rel) OR 上面
+// 高字 rel 在 s64 是有符号、u64 无符号；低字一律**无符号**（符号位在高字）。
+// 临时谓词借 `kCarryPred`（P6）：它跟 add/sub 的进位只在各自那对指令里活，不撞。
+bool Emitter::emit_setp_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                           std::string& why) {
+    const std::string& head = t[begin].text;
+    if (end < begin + 6) {
+        why = "setp 语句形态不认识";
+        return false;
+    }
+    sass::CmpCode rel{};
+    if (!setp_cmp(head, rel)) {
+        why = "不支持的比较：" + head;
+        return false;
+    }
+    const int pd = pred_of(t[begin + 1].text, why, true);
+    if (pd < 0) {
+        return false;
+    }
+    const int a = reg_of(t[begin + 3].text, why);  // 64 位寄存器对：a / a+1
+    if (a < 0) {
+        return false;
+    }
+    const int b = reg_of(t[begin + 5].text, why);
+    if (b < 0) {
+        why = "64 位比较只做了寄存器形态：" + t[begin + 5].text;
+        return false;
+    }
+    Insn p6;  // p6 = (a_hi == b_hi)
+    p6.op = Op::IsetpReg;
+    p6.cmp = sass::CmpCode::EQ;
+    p6.dst = static_cast<std::uint8_t>(kCarryPred);
+    p6.src_tail = a + 1;
+    p6.src2_reg = b + 1;
+    insns.push_back(p6);
+    Insn lo = p6;
+    lo.cmp = rel;
+    lo.src_tail = a;
+    lo.src2_reg = b;
+    lo.isetp_combine = static_cast<std::uint8_t>(kCarryPred);  // `… , P6` —— AND 高字相等
+    lo.isetp_signed = false;                                   // 低字：无符号
+    if (rel == sass::CmpCode::EQ) {
+        lo.dst = static_cast<std::uint8_t>(pd);
+        insns.push_back(lo);
+        return true;
+    }
+    insns.push_back(lo);  // 低字 rel 的结果留在 P6
+    Insn hi = lo;
+    hi.dst = static_cast<std::uint8_t>(pd);
+    hi.src_tail = a + 1;
+    hi.src2_reg = b + 1;
+    hi.isetp_signed = head.find(".s64") != std::string::npos;  // 高字：s64 有符号
+    hi.isetp_boolop = 1;                                       // OR
+    insns.push_back(hi);
+    return true;
+}
+
 bool Emitter::emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why) {
-    if (has_64bit_type(t[begin].text)) {
-        // `setp.*.s64/u64` 要两条 ISETP（低半 + `.EX` 高半）。`ISETP.EX` 的语义**还没验对**：
-        // 探针（spike/isetp64/）里高字相等时不管「额外谓词」是真是假结果都是假 ——
-        // 与 ptxas 的用法对不上。**宁可编不过，不要静默错值**。
-        why = "不支持的 64 位比较：" + t[begin].text + "（ISETP.EX 的语义还没验对，先不编）";
-        return false;
+    if (has_64bit_type(t[begin].text)) {  // `setp.*.s64/u64` → 2~3 条 ISETP（BoolOp 拼）
+        return emit_setp_64(t, begin, end, why);
     }
     if (end < begin + 6) {
         why = "setp 语句形态不认识";

@@ -9,7 +9,7 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 
 echo "# 生成：sh probe.sh"
-for f in probe_signed probe_64; do
+for f in probe_signed probe_64 probe_boolop; do
     echo "## $f"
     ptxas -arch=sm_80 "$f.ptx" -o "$tmp/$f.cubin"
     nvdisasm -c -hex "$tmp/$f.cubin" | grep -E 'ISETP' -A1 |

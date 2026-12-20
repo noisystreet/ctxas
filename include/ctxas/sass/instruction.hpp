@@ -358,6 +358,11 @@ struct Insn {
     /// 用途：`mov.pred %pX, %pY` 用 `ISETP.T.AND Px, PT, RZ, RZ, Py` 编 —— cmp=T 恒真、
     /// 与合并谓词 AND ⇒ 结果就是 Py（SASS 没有谓词搬移指令）。
     std::uint8_t isetp_combine = 7;
+    // ISETP 的 **BoolOp**（PTX `setp.CmpOp.BoolOp` 的那三个）：0 = AND / 1 = OR / 2 = XOR。
+    // w2：OR → |0x400、XOR → |0x800（ptxas 实测 `UISETP.GT.OR` = 0x04744670、
+    // `.XOR` = 0x04704a70、`.AND` = 0x04724270 —— 差的就是这两个位）。
+    // 64 位比较就靠它拼（见 emit_setp_64）。
+    std::uint8_t isetp_boolop = 0;
     // ISETP 的**有符号**档（w2 的 bit9 = 0x200）：`setp.*.s32` / 64 位比较的**高半**。
     // 文本上 `.U32` 那个位不写（`ISETP.GT.AND …` 而不是 `ISETP.GT.U32.AND …`）。
     // ⚠️ 以前这里一直当无符号编（10 个产物是错的），2026-12-21 修的。

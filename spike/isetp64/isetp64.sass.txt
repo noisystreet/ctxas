@@ -8,3 +8,7 @@
         /*0090*/                   ISETP.GT.AND P1, PT, R2, c[0x0][0x16c], PT ;
 --
         /*00b0*/                   ISETP.GT.AND.EX P0, PT, R0, R3, PT, P0 ;
+## probe_boolop
+        /*0040*/                   ISETP.NE.AND P0, PT, R3, RZ, PT ;
+        /*0050*/                   ISETP.GT.XOR P1, PT, R3.reuse, R0.reuse, !P0 ;
+        /*0060*/                   ISETP.GT.OR P0, PT, R3, R0, !P0 ;

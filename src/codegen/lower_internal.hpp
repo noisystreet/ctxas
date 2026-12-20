@@ -290,6 +290,8 @@ class Emitter {
     bool arith_regs(const std::vector<Token>& t, std::size_t begin, Insn& insn, std::string& why);
     bool emit_bra(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::uint8_t pred, bool pred_not, std::string& why);
+    bool emit_setp_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                      std::string& why);
     bool emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                    std::string& why);
     // `cvt.rn.f32.s32/u32` → I2F（整数 → f32，2026-12-19）。

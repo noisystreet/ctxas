@@ -48,5 +48,40 @@ ISETP.GT.AND.EX  P0, PT, Ra_hi, Rb_hi, PT, P0    （高半：**有符号** + `.E
 bits 23..25 的所有组合扫一遍；或者干脆不用 `.EX`：64 位比较可以用
 `sub.s64`（有）＋「符号位/是否零」拼出来（要谓词布尔运算，未做）。
 
-因此 `setp.*.s64` 的 **lowering 暂时退回「明确报错」**（口径：宁可编不过，不要静默错值）。
-编码/解析/文本与 golden 行留着 —— 下次接上去只动用 `emit_setp_64`。
+~~因此 `setp.*.s64` 的 lowering 暂时退回「明确报错」~~ —— **已解**，见下。
+
+## 三、绕开 `.EX`：用 PTX 的 **BoolOp**（`setp.CmpOp.BoolOp`）拼
+
+线索来自 `agent_space/ptx-isa-9.5.md` §9.7.7.2：
+
+```
+setp.CmpOp.BoolOp{.ftz}.type  p[|q], a, b, {!}c;    .BoolOp = { and, or, xor }
+t = (a CmpOp b) ? 1 : 0;   p = BoolOp(t, c);
+```
+
+SASS 侧 ptxas 实测（`probe_boolop.ptx`）—— **Isa 里的三个 BoolOp 各占 w2 一个位**：
+
+```
+ISETP.GT.AND P0, …, P0   → 0x00704670 之前那一档没有 0x400/0x800
+ISETP.GT.OR  P0, …, !P0  → 0x04704670     （0x400 = OR）
+ISETP.GT.XOR P1, …, !P0  → 0x04724a70     （0x800 = XOR）
+```
+
+于是 64 位比较不用 `.EX` 也能拼（`emit_setp_64`）：
+
+```
+eq :   ISETP.EQ.AND P6, PT, a_hi, b_hi, PT        ; 高字相等？（临时用 P6 = kCarryPred）
+       ISETP.EQ.AND Pd, PT, a_lo, b_lo, P6        ; (低字 eq) AND 高字相等
+其它:  ISETP.EQ.AND P6, PT, a_hi, b_hi, PT
+       ISETP.<rel>.AND P6, PT, a_lo, b_lo, P6     ; 低字 rel（**无符号**）AND 高字相等
+       ISETP.<rel>.OR  Pd, PT, a_hi, b_hi, P6     ; 高字 rel（s64 有符号）OR 上面
+```
+
+- 临时谓词借 `kCarryPred`（P6）：它只在 add/sub 的**那一对**指令里活，不撞。
+- 语义和 `p = BoolOp(t, c)` 逐条对得上，**不依赖 `.EX` 那个没摸清的语义**。
+- 真机：`u32_setp_s64_e2e`（x=2, y=5 高字都 0 → `x<y` 真 → 1；`.EX` 版在这里是错的）。
+  反向验证：把高字那步的 `OR` 换成 `AND` → 真机红（0）→ 回滚绿。
+- **覆盖率 47 → 49 / 86**：`e2e_ptr_diff` / `ptr_diff` 通了（各 44 条指令）。
+
+BoolOp 的编码（`isetp_boolop` + `boolop_bits`）和 `.EX` 的字段都留在 encode/parse 里
+（golden `isetp_signed.txt` 5 行）。

@@ -404,6 +404,13 @@ std::uint32_t w2_shfr(const Insn& insn) {
     return w | 0x800u | (insn.shf_left ? 0x10000u : 0x1000u);
 }
 
+// ISETP 的 BoolOp 两个位（**表**，省一个 if 分支 —— word2_special 的 CCN 贴着上限）。
+//   AND=0 / OR=0x400 / XOR=0x800（ptxas：`ISETP.GT.OR …` → 0x04704670、`.XOR` → 0x04724a70）。
+std::uint32_t boolop_bits(std::uint8_t boolop) {
+    static constexpr std::uint32_t kBits[] = {0x0u, 0x400u, 0x800u};
+    return kBits[boolop % 3];
+}
+
 std::uint32_t w2_fsetp(const Insn& insn) {
     // 与 ISETP 同一个位域（骨架 0x03f00000、目标谓词 << 17、合并谓词 << 23），
     // 但比较码是 **4 位**（bit12..15）且**没有** ISETP 那个 0x70 的 U32/S32 尾。
@@ -507,6 +514,7 @@ bool word2_special(const Insn& insn, std::uint32_t& out) {
         if (insn.isetp_ex) {
             out |= 0x100u;
         }
+        out |= boolop_bits(insn.isetp_boolop);  // AND=0 / OR=0x400 / XOR=0x800
         return true;
     }
     if (is_fp_arith(insn.op)) {
@@ -831,7 +839,9 @@ std::string format_isetp(const Insn& insn) {
     if (!insn.isetp_signed) {
         out += ".U32";
     }
-    out += insn.isetp_ex ? ".AND.EX P" : ".AND P";
+    static const char* const kBoolOp[] = {".AND", ".OR", ".XOR"};
+    out += kBoolOp[insn.isetp_boolop % 3];
+    out += insn.isetp_ex ? ".EX P" : " P";
     out += std::to_string(static_cast<int>(insn.dst));
     out += ", PT, ";
     out += reg_name(insn.src_tail);

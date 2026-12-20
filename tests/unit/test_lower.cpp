@@ -2145,7 +2145,6 @@ int main() {
 
     // --- 64 位算术 / 比较 / 存储：宁可编不过（静默错值已修）---
     {
-        check_64bit_rejected("setp.gt.s64 %p1, %rd1, %rd1;");
         check_64bit_rejected("xor.b64 %rd2, %rd1, %rd1;");
         check_64bit_rejected("and.b64 %rd2, %rd1, %rd1;");
         check_64bit_rejected("shl.b64 %rd2, %rd1, 4;");

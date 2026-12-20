@@ -753,6 +753,12 @@ ParseResult parse_isetp(const std::string& mnemonic, const std::string& operands
     }
     // `.U32` 是**无符号**；文本里没有它 = **有符号**（w2 bit9，见 spike/isetp64/）。
     insn.isetp_signed = mnemonic.find(".U32") == std::string::npos;
+    // BoolOp：`.OR` / `.XOR`（默认 `.AND`）。
+    if (mnemonic.find(".OR") != std::string::npos) {
+        insn.isetp_boolop = 1;
+    } else if (mnemonic.find(".XOR") != std::string::npos) {
+        insn.isetp_boolop = 2;
+    }
     // `FSETP.<rel>.AND …` 与 ISETP 走同一份 ops 解析，只有 opcode 不同（浮点比较）。
     if (mnemonic.rfind("FSETP", 0) == 0) {
         insn.op = insn.op == Op::IsetpReg ? Op::FsetpReg : Op::FsetpImm;
