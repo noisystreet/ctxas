@@ -1036,6 +1036,55 @@ void check_fma() {
     CHECK(saw_imm);
 }
 
+// `mul.lo.s32` → `IMAD Rd, Ra, Rb|imm, RZ`（2026-12-21，spike/mullo/）—— 与 `mad.lo.s32`
+// 同一条 IMAD，第三源恒 RZ（w2 低字节 0xff）。判据：两行 IMAD 的**第四个操作数是 RZ**
+// （mad 那边第四个是寄存器；写成 mad 的形态就漏了「第三源 = RZ」这半条）。
+void check_mul_lo() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<6>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    mul.lo.s32 %r2, %r1, 7;
+    add.s32 %r3, %r1, 1;
+    mul.lo.s32 %r4, %r3, %r1;
+    add.s32 %r5, %r2, %r4;
+    st.global.u32 [%rd1], %r5;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    int n_imad = 0;
+    bool saw_imm = false;
+    bool saw_reg = false;
+    for (const std::string& line : got) {
+        if (line.rfind("IMAD ", 0) != 0) {
+            continue;
+        }
+        const std::size_t sp = line.find(' ');
+        const std::vector<std::string> ops = split_by_comma(line.substr(sp + 1));
+        CHECK_EQ(static_cast<long long>(ops.size()), 4LL);
+        CHECK(trim_spaces(ops[3]) == "RZ");  // 第三源恒 RZ
+        ++n_imad;
+        if (line.find("0x") != std::string::npos) {
+            saw_imm = true;
+        } else {
+            saw_reg = true;
+        }
+    }
+    CHECK_EQ(static_cast<long long>(n_imad), 2LL);
+    CHECK(saw_imm);
+    CHECK(saw_reg);
+}
+
 // `shr.s32/u32` → `SHF.R.S32.HI` / `SHF.R.U32.HI`（2026-12-20）：
 //   dst = w0.byte2、byte3 恒 RZ、位移量在 w1、**被移位的源在 w2 低字节**（打印在最后一个操作数）。
 // 判据（形态档）：两条都要有，且**最后一个操作数 = 装参数的那个寄存器**、第三个操作数是位移量。
@@ -1470,16 +1519,19 @@ int main() {
 .visible .entry k(.param .u64 k_param_0)
 {
     .reg .b32 %r<2>;
-    mul.lo.s32 %r1, %r1, 3;
+    .reg .b64 %rd<2>;
+    ld.param.u64 %rd1, [k_param_0];
+    atom.global.add.u32 %r1, [%rd1], 1;
     ret;
 }
 )PTX";
-        // 注意：`shl.b32` 现在**已支持**，所以这里改用仍未支持的 `mul.lo.s32`。
+        // 这条负向用例换过两次宿主：`shl.b32` → `mul.lo.s32` → **`atom.global.add.u32`**
+        // （前两个都实现掉了）。选 atom 是因为它要 global 变量区，短期不会做。
         const std::vector<std::string> got = lower_to_text(ptx);
         CHECK(!got.empty());
         CHECK(got[0].find("<ERROR>") == 0);
         CHECK(got[0].find("行") != std::string::npos);
-        CHECK(got[0].find("mul.lo.s32") != std::string::npos);
+        CHECK(got[0].find("atom.global.add.u32") != std::string::npos);
     }
 
     // --- 4) 没有 .entry（纯校验用的 .func）也要明确报错，而不是产出空代码 ---
@@ -1661,6 +1713,7 @@ int main() {
     check_cvt();
     check_shr();
     check_fma();
+    check_mul_lo();
     check_imnmx();
     check_mov_pred();
     check_param_offsets();

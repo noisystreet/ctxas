@@ -19,6 +19,12 @@
 
 ### Added
 
+- **`mul.lo.s32` → `IMAD Rd, Ra, Rb|imm, RZ`（2026-12-21，`spike/mullo/`）** ——
+  覆盖率 **38 → 39**（`e2e_make_vectors` 通）。与 `mad.lo.s32` 同一条 IMAD，第三源恒
+  RZ；`emit_mul_lo` + `kHeadTable` 一行就够。测试：`check_mul_lo` + golden 一行 +
+  真机 `u32_mullo_e2e`（84）。反向验证：`rc_reg` 写错 → 两处红。
+  负向用例的宿主从 `mul.lo.s32` 换成 `atom.global.add.u32`。
+
 - **`fma.rn.f32` → `FFMA`（2026-12-20，`spike/ffma/`）** —— 覆盖率 **37 → 38**
   （`e2e_sgemm` 整条通了）。字段与 IMAD 同构：`Rd`=w0.byte2、`Ra`=w0.byte3、`Rb`=w1、
   **`Rc`=w2 低字节**；opcode 寄存器源 `0x7223` / 立即数源 `0x7823`（`0fXXXXXXXX` 的位

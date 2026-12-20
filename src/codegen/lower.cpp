@@ -1299,14 +1299,14 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
     // 这就是 AGENTS.md 那半句「查表分派」。顺序即优先级：`mul.wide.` 必须在 `mul.` 之前。
     using Fn = bool (Emitter::*)(const std::vector<Token>&, std::size_t, std::size_t, std::string&);
     static const std::pair<const char*, Fn> kHeadTable[] = {
-        {"mul.wide.", &Emitter::emit_mul_wide}, {"mad.", &Emitter::emit_mad},
-        {"shr.", &Emitter::emit_shr},           {"max.", &Emitter::emit_imnmx},
-        {"min.", &Emitter::emit_imnmx},         {"add.", &Emitter::emit_arith},
-        {"sub.", &Emitter::emit_arith},         {"and.", &Emitter::emit_arith},
-        {"or.", &Emitter::emit_arith},          {"xor.", &Emitter::emit_arith},
-        {"shl.", &Emitter::emit_arith},         {"mul.", &Emitter::emit_arith},
-        {"fma.", &Emitter::emit_fma},           {"cvt.", &Emitter::emit_cvt},
-        {"mov.pred", &Emitter::emit_mov_pred},
+        {"mul.wide.", &Emitter::emit_mul_wide}, {"mul.lo.", &Emitter::emit_mul_lo},
+        {"mad.", &Emitter::emit_mad},           {"shr.", &Emitter::emit_shr},
+        {"max.", &Emitter::emit_imnmx},         {"min.", &Emitter::emit_imnmx},
+        {"add.", &Emitter::emit_arith},         {"sub.", &Emitter::emit_arith},
+        {"and.", &Emitter::emit_arith},         {"or.", &Emitter::emit_arith},
+        {"xor.", &Emitter::emit_arith},         {"shl.", &Emitter::emit_arith},
+        {"mul.", &Emitter::emit_arith},         {"fma.", &Emitter::emit_fma},
+        {"cvt.", &Emitter::emit_cvt},           {"mov.pred", &Emitter::emit_mov_pred},
     };
     if (pred != 7 && head.rfind("mov.pred", 0) == 0) {
         why = "带谓词的 mov.pred 暂不支持：" + head;

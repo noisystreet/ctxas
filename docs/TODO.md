@@ -12,7 +12,7 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **50/50**，零 SKIP |
+| `make check` | **51/51**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
 | 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e` / `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e`；无卡时记 SKIP（rc=77） |
@@ -135,8 +135,8 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-20 复测，`fma` 后）**：把 hacc `build/` 下 **86 个带 `.entry` 的
-> kernel** 喂 `ctxas lower`，只看**第一条**错误 —— **38 个能 lower（44%）**。
+> **覆盖率的量法（2026-12-21 复测，`mul.lo` 后）**：把 hacc `build/` 下 **86 个带 `.entry` 的
+> kernel** 喂 `ctxas lower`，只看**第一条**错误 —— **39 个能 lower（45%）**。
 > （分母已剔掉 13 个没有 `.entry` 的 spike 产物 —— 它们**永远过不了**，`lower_coverage.py`
 > 现在单独报数；老写法 `37/99` 里含 13 个不可能项。）
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
@@ -146,7 +146,7 @@
 > struct 参数 + 向量加载 **28 → 31** → 谓词复用 **31 → 31** → `%SPL` + local **31 → 31** →
 > `mov` reg-reg + ⑤ 去声明数门槛 **31 → 31** → `mad.lo.s32` **31 → 31** →
 > `cvt.rn.f32.s32/u32`（I2F）**31 → 34** → `shr.s32/u32`（SHF.R）**34 → 35** →
-> `max/min.s32/u32`（IMNMX）**35 → 36** → `mov.pred` **36 → 37** → `fma.rn.f32` **37 → 38**。
+> `max/min.s32/u32`（IMNMX）**35 → 36** → `mov.pred` **36 → 37** → `fma.rn.f32` **37 → 38** → `mul.lo.s32` **38 → 39**。
 > 后六步里前五步是**阻塞下移**（谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、
 > `mov` reg 4→0、mad 5→0），**最后一步是真解锁**：`tests/e2e_incrdecr` +
 > `spike_gaps/incrdecr_e2e`（`cvt.rn.f32.s32`）、`tests/template_device_naming`
@@ -255,6 +255,18 @@
       ③ **`spike/README.md` 索引**（31 个目录）+ `lower_coverage.py` 分母剔掉 13 个没有
          `.entry` 的产物（`37/99` → **`37/86`**）。
       `make check` 48 → 49（新增 `test_param_layout`）；两次反向验证（不对齐 / 丢 `@%p`）。
+- [x] **`mul.lo.s32` → `IMAD Rd, Ra, Rb|imm, RZ`**（2026-12-21，`spike/mullo/`）——
+      **覆盖率 38 → 39**（`e2e_make_vectors` 通，88 条指令）。与 `mad.lo.s32` **同一条
+      IMAD**，只是第三源恒 RZ（w2 低字节 0xff）→ 只要 `rc_reg = sass::kRz` +
+      `imad_signed = true`。`lower_arith.cpp: emit_mul_lo` + `kHeadTable` 一行 + 类声明；
+      不用动 encode/parse（ImadImm/ImadMovReg 已覆盖）。
+      测试：`test_lower` 的 `check_mul_lo`（判据 = **第四个操作数是 RZ**）、golden
+      `imad_signed.txt` 加一行 `IMAD R7, R5, 0x7, RZ`、真机 `u32_mullo_e2e`（84）。
+      反向验证：`rc_reg` 写成 `src_tail`（Rc = Ra）→ `check_mul_lo` 的 `ops[3]=="RZ"` 与
+      `u32_mullo_e2e` 双红。
+      ⚠️ **负向用例的宿主换人了**：`test_lower` 那条「不支持的语句必须带行号」原来拿
+      `mul.lo.s32` 当宿主（`shl.b32` → `mul.lo.s32` → 现在 → **`atom.global.add.u32`**）。
+      ⚠️ 探针坑：三条乘法取同一个操作数会被 ptxas CSE 成一条（第一版只拍到一条 IMAD）。
 - [x] **`fma.rn.f32` → FFMA**（2026-12-20，`spike/ffma/`）—— **覆盖率 37 → 38**（`e2e_sgemm`
       整条通了，58 条指令）。三源：`Rd`=w0.byte2、`Ra`=w0.byte3、`Rb`=w1、**`Rc`=w2 低字节**
       —— 与 IMAD 同构，所以 encode 侧直接复用 `rc_reg`（`w2_ffma` 一行）。

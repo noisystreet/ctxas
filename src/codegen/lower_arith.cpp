@@ -312,6 +312,45 @@ bool Emitter::emit_mad(const std::vector<Token>& t, std::size_t begin, std::size
     return true;
 }
 
+// `mul.lo.s32 d, a, b;` → `IMAD Rd, Ra, Rb|imm, RZ`（2026-12-21，spike/mullo/）。
+// 与 `mad.lo.s32` 是**同一条 IMAD**，只是第三源恒 RZ（w2 低字节 = 0xff）——
+// 实测 ptxas：`IMAD R7, R5, 0x7, RZ` → 0x05077824 0x00000007 0x078e02ff（w2 带 0x200）。
+// 只认 `.s32`（hacc 语料里只有它）；`.u32` 没实测 → 报错不猜。
+bool Emitter::emit_mul_lo(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                          std::string& why) {
+    if (t[begin].text != "mul.lo.s32") {
+        why = "不支持的 mul 形态：" + t[begin].text;
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "mul.lo 形态不认识";
+        return false;
+    }
+    Insn insn;
+    if (!arith_regs(t, begin, insn, why)) {  // dst = begin+1、Ra = begin+3
+        return false;
+    }
+    insn.imad_signed = true;  // w2 的 0x200 位（nvdisasm 显示 "IMAD"）
+    insn.rc_reg = sass::kRz;  // 第三源恒 RZ（→ w2 低字节 0xff）
+    std::string ignored;
+    const int rb = reg_of(t[begin + 5].text, ignored);
+    if (rb >= 0) {
+        insn.op = Op::ImadMovReg;
+        insn.src2_reg = rb;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "mul.lo 的第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.op = Op::ImadImm;
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
 // `shr.s32/shr.u32 %r5, %r4, 2;`（位移量也可以是寄存器）→
 //   `SHF.R.S32.HI Rd, RZ, 0x2, Rc` / `SHF.R.U32.HI …`（2026-12-20，spike/shr/）。
 // 字段与 SHF.L **不同**：dst = w0.byte2、byte3 恒 RZ（`.HI`）、**被移位的源在 w2 低字节**

@@ -231,6 +231,9 @@ class Emitter {
                         std::string& why);
     bool emit_bar_sync(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
+    // `mul.lo.s32` 的三操作数形态（IMAD + RZ，与 mad 同一条指令）。
+    bool emit_mul_lo(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                     std::string& why);
     // `fma.rn.f32` 的四操作数形态（emit_arith 只管三操作数）。
     bool emit_fma(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::string& why);
