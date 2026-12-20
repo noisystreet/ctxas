@@ -134,6 +134,8 @@ const char* const kGoldenFiles[] = {
     "prmt",
     // SHF 的 `.W` 档（`shf.l|r.wrap.b32`）：三源，w2 bit11 = `.W`、bit16 = `.HI`。
     "shf_wrap",
+    // F2I（`cvt.*.f32`）：与 I2F 同形；w2 的 bit14..15 = 舍入、bit8 = 有符号。
+    "f2i",
 };
 
 int main() {

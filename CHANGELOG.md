@@ -19,6 +19,16 @@
 
 ### Added
 
+- **`cvt.{rzi,rmi,rpi,rni}.{s32,u32}.f32` → F2I**（2026-12-21，`spike/f2i/`）——
+  覆盖率 **43 → 45**（`range_for` / `e2e_range_for`；这两个产物只差这一条）。
+  与 I2F 同形（源在 w1、byte3 恒 0）；`w2 = 0x00203000 | (有符号 ? 0x100 : 0) |
+  (舍入 << 14)`。四种舍入都做了；文本与 nvdisasm 同形（`F2I.TRUNC.NTZ`）。
+  测试：golden `f2i.txt` + `check_cvt_more` + 真机 `u32_f2i_e2e`（3.75f → 3+3+4+4=14）。
+  反向验证：舍入位写死 0 → golden 4 行 + e2e 红。
+- **`cvt.u64.u32` / `cvt.s64.s32`**（`spike/cvt64/`）—— 覆盖率**没变**（后面还卡
+  `sub.s64` / `mul.lo.s64`）。ptxas 走 UR，ctxas 用普通寄存器对（低半 MOV + 高半 0 /
+  符号位 `SHF.R.S32.HI 0x1f`）。
+
 - **`prmt.b32` → PRMT + `shf.l|r.wrap.b32` → SHF.L.W.U32.HI / SHF.R.W.U32**（2026-12-21，
   `spike/prmt/` + `spike/shfwrap/`）—— 覆盖率 **41 → 43**（`byte_perm_funnel` 两条通）。
   PRMT：w1 = 选择子（0x7216 reg / 0x7816 imm）、w2 低字节 = 第二个数据字。SHF 的 `.W` 档：

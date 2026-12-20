@@ -234,6 +234,12 @@ class Emitter {
     // `shf.l|r.wrap.b32` → SHF.L.W.U32.HI / SHF.R.W.U32（三源，布局与 shr 不同）。
     bool emit_shf(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::string& why);
+    // `cvt.{rzi,rmi,rpi,rni}.{s32,u32}.f32` → F2I（浮点 → 整数）。
+    bool emit_f2i(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                  std::uint8_t round, bool is_unsigned, std::string& why);
+    // `cvt.u64.u32` / `cvt.s64.s32` —— 32 → 64 位（两条指令：低半 + 高半）。
+    bool emit_cvt_64(const std::vector<Token>& t, std::size_t begin, std::size_t end, bool sign,
+                     std::string& why);
     // `prmt.b32` → PRMT（w1 = 选择子、w2 低字节 = 第二个数据字）。
     bool emit_prmt(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                    std::string& why);

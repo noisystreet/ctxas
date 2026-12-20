@@ -1186,9 +1186,112 @@ bool Emitter::emit_bra(const std::vector<Token>& t, std::size_t begin, std::size
 // dst = w0.byte2、**源在 w1**、w0.byte3 恒 0；w2 = 0x00201000 | (signed << 10)。
 // 只认这两种（hacc 只产 `.rn` + s32/u32 源）。别的 cvt 形态（`cvt.s64.s32` /
 // `cvt.rn.f32.f32`（f16）/ `cvt.rzi.s32.f32`（F2I）…）明确报错，不猜。
+// `cvt.{rzi,rmi,rpi,rni}.{s32,u32}.f32` 这一族 → F2I 的（舍入模式, 是否有符号）。
+// 舍入取值与 w2 的 bit14..15 对齐：0 = rni、1 = rmi、2 = rpi、3 = rzi。
+bool f2i_form(const std::string& head, std::uint8_t& round, bool& is_unsigned) {
+    struct Entry {
+        const char* prefix;
+        std::uint8_t round;
+    };
+    static constexpr Entry kTable[] = {
+        {"cvt.rni.", 0},
+        {"cvt.rmi.", 1},
+        {"cvt.rpi.", 2},
+        {"cvt.rzi.", 3},
+    };
+    for (const Entry& e : kTable) {
+        if (head.rfind(e.prefix, 0) != 0) {
+            continue;
+        }
+        const std::string tail = head.substr(std::string(e.prefix).size());
+        if (tail != "s32.f32" && tail != "u32.f32") {
+            return false;
+        }
+        round = e.round;
+        is_unsigned = tail == "u32.f32";
+        return true;
+    }
+    return false;
+}
+
+// `cvt.rzi.s32.f32 %r1, %f1` → `F2I.TRUNC.NTZ R1, R_f`（2026-12-21，spike/f2i/）。
+// 与 I2F 同形：dst = w0.byte2、**源在 w1**（src2_reg）、w0.byte3 恒 0；
+// w2 = 0x00203000 | (有符号 ? 0x100 : 0) | (舍入 << 14)。
+bool Emitter::emit_f2i(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::uint8_t round, bool is_unsigned, std::string& why) {
+    if (end - begin != 4) {
+        why = "cvt 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::F2I;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.src2_reg = reg_of(t[begin + 3].text, why);
+    if (insn.src2_reg < 0) {
+        return false;
+    }
+    insn.src_tail = 0;  // w0.byte3 恒 0（实测）
+    insn.src_unsigned = is_unsigned;
+    insn.f2i_round = round;
+    insns.push_back(insn);
+    return true;
+}
+
+// `cvt.u64.u32` / `cvt.s64.s32` —— 32 位源 → **64 位目的**（2026-12-21，spike/cvt64/）。
+// 目的是一对寄存器：低半 `IMAD.MOV.U32 Rd, RZ, RZ, Rs`，高半：
+//   `cvt.u64.u32` → 0（`IMAD.MOV.U32 Rd+1, RZ, RZ, RZ`）
+//   `cvt.s64.s32` → 源算术右移 31 位（`SHF.R.S32.HI Rd+1, RZ, 0x1f, Rs`）
+// ⚠️ ptxas 把高半放进 **UR**（`USHF.R.S32.HI UR4, …` + `HFMA2.MMA` 造 0）—— ctxas 没有
+//    uniform 数据通路，走普通寄存器对，语义一样（e2e 上验过）。
+bool Emitter::emit_cvt_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                          bool sign, std::string& why) {
+    if (end - begin != 4) {
+        why = "cvt 语句形态不认识";
+        return false;
+    }
+    const int dst = reg_of(t[begin + 1].text, why, true);
+    if (dst < 0) {
+        return false;
+    }
+    const int src = reg_of(t[begin + 3].text, why);
+    if (src < 0) {
+        return false;
+    }
+    Insn lo;
+    lo.op = Op::ImadMovReg;
+    lo.dst = dst;
+    lo.rc_reg = src;
+    insns.push_back(lo);
+    Insn hi;
+    if (sign) {
+        hi.op = Op::ShfRImm;
+        hi.dst = dst + 1;
+        hi.src_tail = sass::kRz;  // `.HI` 形态：byte3 恒 RZ
+        hi.imm = 31;
+        hi.rc_reg = src;
+    } else {
+        hi.op = Op::ImadMovReg;
+        hi.dst = dst + 1;
+        hi.rc_reg = sass::kRz;  // 高半 = 0
+    }
+    insns.push_back(hi);
+    return true;
+}
+
 bool Emitter::emit_cvt(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why) {
     const std::string& head = t[begin].text;
+    if (head == "cvt.u64.u32" || head == "cvt.s64.s32") {
+        return emit_cvt_64(t, begin, end, head == "cvt.s64.s32", why);
+    }
+    std::uint8_t round = 0;
+    bool is_unsigned = false;
+    if (f2i_form(head, round, is_unsigned)) {
+        return emit_f2i(t, begin, end, round, is_unsigned, why);
+    }
     const bool unsigned_in = head == "cvt.rn.f32.u32";
     if (head != "cvt.rn.f32.s32" && !unsigned_in) {
         why = "不支持的 cvt 形态：" + head;

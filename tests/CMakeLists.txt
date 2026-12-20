@@ -128,7 +128,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 43)
+            $<TARGET_FILE:ctxas> --baseline 45)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
@@ -271,6 +271,13 @@ set_tests_properties(f32_e2e_mul PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 浮点乘加（`fma.rn.f32`）：out[0] = fma(y, 2.0f, fma(x, y, x)) = 10.25。
 # 两条 fma 各覆盖一个形态 —— Rb 是寄存器（opcode 0x7223）/ 是浮点立即数（0x7823）；
 # 任一条编错（或 Rc 没落在 w2 低字节）数值都会变。
+# `cvt.*.f32` → F2I：out[0] = 3 + 3 + 4 + 4 = 14（n = 3.75f 的位模式 0x40700000）。
+# 四种舍入各一条 —— 舍入位（w2 的 bit14..15）写错数值就变。
+add_test(NAME u32_f2i_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_f2i.ptx" 1081344000 14)
+set_tests_properties(u32_f2i_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # `prmt.b32` + `shf.l|r.wrap.b32`：out[0] = 0x67895678 + 0xa2b3c489 + 0x122468ac = 476152749
 # （n = 0x12345678、m = n + 0x11111111 —— **两个数据字必须不同**，否则换位错误看不出来）。
 # 期望值 = ptxas 自己编同一段 PTX 跑出来的数。

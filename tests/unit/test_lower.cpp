@@ -1102,6 +1102,74 @@ void check_selp() {
     CHECK(saw_mov);      // 「两个源都是立即数」→ 先搬进 Rd
 }
 
+// `cvt.*.f32` → `F2I`（2026-12-21，spike/f2i/）与 `cvt.{u64.u32,s64.s32}`（spike/cvt64/）。
+// 判据（形态档）：
+//   ① F2I 四种舍入名都要出现（TRUNC / FLOOR / CEIL / 无后缀的 rni），且**源不是 RZ**
+//      （源在 w1 —— 写成 byte3 就成 RZ 了）；
+//   ② cvt.u64.u32 的第二条是 `IMAD.MOV.U32 …, RZ`（高半 = 0）；
+//      cvt.s64.s32 的第二条是 `SHF.R.S32.HI …, RZ, 0x1f, …`（高半 = 符号位）。
+void check_cvt_more() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<4>;
+    .reg .b32 %r<8>;
+    .reg .f32 %f<2>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    mov.b32 %f1, %r1;
+    cvt.rzi.s32.f32 %r2, %f1;
+    cvt.rmi.s32.f32 %r3, %f1;
+    cvt.rpi.s32.f32 %r4, %f1;
+    cvt.rni.s32.f32 %r5, %f1;
+    // 两个 64 位结果用 `add.s64` 合起来、再当**地址**用（ctxas 没有 st.global.u64）。
+    cvt.u64.u32 %rd2, %r5;
+    cvt.s64.s32 %rd3, %r5;
+    add.s64 %rd4, %rd2, %rd3;
+    st.global.u32 [%rd4], %r5;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    int n_f2i = 0;
+    bool saw_trunc = false;
+    bool saw_floor = false;
+    bool saw_ceil = false;
+    bool saw_rni = false;
+    bool saw_hi_zero = false;
+    bool saw_hi_sign = false;
+    for (const std::string& line : got) {
+        if (line.rfind("F2I", 0) == 0) {
+            ++n_f2i;
+            CHECK(line.find(", RZ") == std::string::npos);  // 源不能是 RZ
+            saw_trunc = saw_trunc || line.find(".TRUNC.") != std::string::npos;
+            saw_floor = saw_floor || line.find(".FLOOR.") != std::string::npos;
+            saw_ceil = saw_ceil || line.find(".CEIL.") != std::string::npos;
+            saw_rni = saw_rni || line.find("F2I.NTZ ") == 0;
+        }
+        if (line.rfind("SHF.R.S32.HI ", 0) == 0 && line.find(", RZ, 0x1f, ") != std::string::npos) {
+            saw_hi_sign = true;
+        }
+        if (line.rfind("IMAD.MOV.U32 ", 0) == 0 && line.size() >= 2 &&
+            line.compare(line.size() - 2, 2, "RZ") == 0) {
+            saw_hi_zero = true;
+        }
+    }
+    CHECK_EQ(static_cast<long long>(n_f2i), 4LL);
+    CHECK(saw_trunc);
+    CHECK(saw_floor);
+    CHECK(saw_ceil);
+    CHECK(saw_rni);
+    CHECK(saw_hi_zero);
+    CHECK(saw_hi_sign);
+}
+
 // `prmt.b32` → `PRMT Rd, Ra, <sel>, Rb` 与 `shf.l|r.wrap.b32` → `SHF.L.W.U32.HI` /
 // `SHF.R.W.U32`（2026-12-21，spike/prmt/ + spike/shfwrap/）。判据（形态档）：
 //   ① PRMT 行有**四个操作数**、第 3 个是选择子（立即数那行是 `0x5410`）；
@@ -1845,6 +1913,7 @@ int main() {
     check_mul_lo();
     check_selp();
     check_prmt_shf();
+    check_cvt_more();
     check_imnmx();
     check_mov_pred();
     check_param_offsets();

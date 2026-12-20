@@ -389,6 +389,14 @@ std::uint32_t w2_shfr(const Insn& insn) {
     return w | 0x800u | (insn.shf_left ? 0x10000u : 0x1000u);
 }
 
+std::uint32_t w2_f2i(const Insn& insn) {
+    // 0x00203000 骨架 | 0x100（有符号）| 舍入 << 14（rn=0 / rm=1 / rp=2 / rz=3）。
+    // 实测：rni 0x00203100 / rmi 0x00207100 / rpi 0x0020b100 / rzi 0x0020f100，
+    //       U32 各少 0x100（spike/f2i/）。
+    return 0x00203000u | (insn.src_unsigned ? 0u : 0x100u) |
+           (static_cast<std::uint32_t>(insn.f2i_round) << 14);
+}
+
 std::uint32_t w2_prmt(const Insn& insn) {
     // PRMT 的 w2 就是**第二个数据字 b（低字节）**；没有别的位（spike/prmt/ 三种形态都是 0）。
     return static_cast<std::uint32_t>(insn.rc_reg);
@@ -422,6 +430,7 @@ bool word2_unary(const Insn& insn, std::uint32_t& out) {
         {Op::Imnmx, w2_imnmx}, {Op::FfmaReg, w2_ffma}, {Op::FfmaImm, w2_ffma},
         {Op::SelReg, w2_sel},  {Op::SelImm, w2_sel},   {Op::FselReg, w2_sel},
         {Op::FselImm, w2_sel}, {Op::PrmtReg, w2_prmt}, {Op::PrmtImm, w2_prmt},
+        {Op::F2I, w2_f2i},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -545,6 +554,21 @@ std::string format_ffma(const Insn& insn) {
 }
 
 // `IABS Rd, Rs` —— 与 I2F 同形（源在 w1）。
+// `F2I[.U32][.{TRUNC|FLOOR|CEIL}].NTZ Rd, Rs` —— 与 nvdisasm 同形（rni 不写舍入名）。
+std::string format_f2i(const Insn& insn) {
+    static const char* const kRound[] = {"", ".TRUNC", ".FLOOR", ".CEIL"};
+    // 上表的顺序对齐 f2i_round 的取值：0=rni(无后缀) / 1=rmi(FLOOR) / 2=rpi(CEIL) / 3=rzi(TRUNC)
+    const std::uint32_t r = insn.f2i_round;
+    const char* suffix = kRound[r == 0 ? 0 : (r == 1 ? 2 : (r == 2 ? 3 : 1))];
+    std::string out = "F2I";
+    if (insn.src_unsigned) {
+        out += ".U32";
+    }
+    out += suffix;
+    out += ".NTZ " + reg_name(insn.dst) + ", " + reg_name(insn.src2_reg);
+    return out;
+}
+
 // `PRMT Rd, Ra, <选择子>, Rb` —— 与 nvdisasm 的打印顺序一致（选择子是第 3 个操作数）。
 std::string format_prmt(const Insn& insn) {
     return "PRMT " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + src_of(insn) +
@@ -838,6 +862,7 @@ bool to_string_special(const Insn& insn, std::string& out) {
         {Op::IsetpImm, format_isetp},
         {Op::Bra, format_bra},
         {Op::Uldc64, format_uldc},
+        {Op::F2I, format_f2i},
         {Op::PrmtReg, format_prmt},
         {Op::PrmtImm, format_prmt},
         {Op::SelReg, format_sel},

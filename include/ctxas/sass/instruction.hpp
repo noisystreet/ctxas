@@ -139,6 +139,15 @@ enum class Op : std::uint16_t {
     // **源在 w1**（不是 w0.byte3 —— 与 IADD3/SHF 那套相反），w0.byte3 恒 0；dst 在 w0.byte2。
     // w2 = 0x00201000 | (signed << 10) | (round << 14)：有符号多 0x400；
     // 舍入 rn=0 / rm=1 / rp=2 / rz=3（四种都实测过，见 spike/i2f/README.md）。
+    // F2I：`cvt.{rzi|rmi|rpi|rni}.{s32,u32}.f32`（2026-12-21 实测 spike/f2i/）：
+    //   `F2I.TRUNC.NTZ R5, R0`     → w0=0x00057305 w1=0x00000000 w2=0x0020f100
+    //   `F2I.U32.TRUNC.NTZ R7, R0` → w0=0x00077305 w1=0x00000000 w2=0x0020f000
+    //   舍入在 w2 的 bit14..15（rn=0 / rm=1 / rp=2 / rz=3）：
+    //     rni 0x00203100 / rmi 0x00207100 / rpi 0x0020b100 / rzi 0x0020f100
+    //   U32 把 bit8（0x100）清掉（有符号才置）。
+    //   常量 bank 源：`F2I.TRUNC.NTZ R5, c[0x0][0x168]` → w0=0x00057b05 w1=0x00005a00
+    // 与 I2F **同形**：dst = w0.byte2、**源在 w1**（src2_reg）、w0.byte3 恒 0。
+    F2I = 0x7305,
     I2F = 0x7306,
     // IABS：`abs.s32 d, a`（2026-12-21 实测 spike/abs/）—— 与 I2F 同形：
     //   `IABS R7, R2`  → w0=0x00077213 w1=0x00000002 w2=0x00000000（寄存器源）
@@ -324,6 +333,8 @@ struct Insn {
     /// = 0x400；`shr.u32` 的 `SHF.R.U32.HI` 用 w2 的 bit 9 = 0x200）——
     /// 字段名取「语义」不取「哪一位」，位域由各 op 的编码函数自己定。
     bool src_unsigned = false;
+    /// 仅 F2I：舍入模式（0 = rni、1 = rmi、2 = rpi、3 = rzi）→ w2 的 bit14..15。
+    std::uint8_t f2i_round = 3;
     /// 仅 SHF：`shf.l.wrap.b32` / `shf.r.wrap.b32`（环绕档，2026-12-21 spike/shfwrap/）。
     /// w2 的 bit11（0x800）= `.W`；走 `.L` 还是 `.R` 由 `shf_left` 定（bit16 = `.HI` 只跟
     /// `shf.l.wrap` 走 —— 实测 `SHF.L.W.U32.HI` 0x10e00 / `SHF.R.W.U32` 0x1e00）。

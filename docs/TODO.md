@@ -12,7 +12,7 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **53/53**，零 SKIP |
+| `make check` | **54/54**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
 | 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e` / `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e`；无卡时记 SKIP（rc=77） |
@@ -135,8 +135,8 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-21 复测，`prmt` + `shf.wrap` 后）**：把 hacc `build/` 下 **86 个带
-> `.entry` 的 kernel** 喂 `ctxas lower`，只看**第一条**错误 —— **43 个能 lower（50%）**。
+> **覆盖率的量法（2026-12-21 复测，F2I 后）**：把 hacc `build/` 下 **86 个带 `.entry` 的
+> kernel** 喂 `ctxas lower`，只看**第一条**错误 —— **45 个能 lower（52%）**。
 > （分母已剔掉 13 个没有 `.entry` 的 spike 产物 —— 它们**永远过不了**，`lower_coverage.py`
 > 现在单独报数；老写法 `37/99` 里含 13 个不可能项。）
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
@@ -147,7 +147,7 @@
 > `mov` reg-reg + ⑤ 去声明数门槛 **31 → 31** → `mad.lo.s32` **31 → 31** →
 > `cvt.rn.f32.s32/u32`（I2F）**31 → 34** → `shr.s32/u32`（SHF.R）**34 → 35** →
 > `max/min.s32/u32`（IMNMX）**35 → 36** → `mov.pred` **36 → 37** → `fma.rn.f32` **37 → 38** →
-> `mul.lo.s32` **38 → 39** → `abs`+`selp` **39 → 41** → `prmt`+`shf.wrap` **41 → 43**。
+> `mul.lo.s32` **38 → 39** → `abs`+`selp` **39 → 41** → `prmt`+`shf.wrap` **41 → 43** → F2I **43 → 45**。
 > 后六步里前五步是**阻塞下移**（谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、
 > `mov` reg 4→0、mad 5→0），**最后一步是真解锁**：`tests/e2e_incrdecr` +
 > `spike_gaps/incrdecr_e2e`（`cvt.rn.f32.s32`）、`tests/template_device_naming`
@@ -256,6 +256,23 @@
       ③ **`spike/README.md` 索引**（31 个目录）+ `lower_coverage.py` 分母剔掉 13 个没有
          `.entry` 的产物（`37/99` → **`37/86`**）。
       `make check` 48 → 49（新增 `test_param_layout`）；两次反向验证（不对齐 / 丢 `@%p`）。
+- [x] **`cvt.{rzi,rmi,rpi,rni}.{s32,u32}.f32` → F2I**（2026-12-21，`spike/f2i/`）——
+      **覆盖率 43 → 45**（`range_for` + `e2e_range_for`；这两个产物**只差这一条**）。
+      与 I2F 同形：dst = w0.byte2、源在 w1、byte3 恒 0；`w2 = 0x00203000 |
+      (有符号 ? 0x100 : 0) | (舍入 << 14)`（rn=0/rm=1/rp=2/rz=3）。四种舍入都做了（探针
+      全拍过）。`lower.cpp: f2i_form`（表驱动：前缀 → 舍入）+ `emit_f2i` + `parse_f2i`
+      + encode 的 `w2_f2i` / `format_f2i`（文本与 nvdisasm 同形：`F2I.TRUNC.NTZ`、rni 省略
+      舍入名）。
+      测试：golden `f2i.txt`（5 行）+ `check_cvt_more` + 真机 `u32_f2i_e2e`（3.75f 四种舍入
+      → 3+3+4+4 = **14**；舍入位写错就变 16）。反向验证：`w2_f2i` 的舍入位移位写死 0 →
+      golden 4 行 + e2e 红。
+      ⚠️ 探针：源直接读参数会被 ptxas 折成常量 bank（opcode 0x7b05）→ 看寄存器源要先算一步。
+- [x] **`cvt.u64.u32` / `cvt.s64.s32`**（2026-12-21，`spike/cvt64/`）—— **覆盖率没变**
+      （做完卡在 `sub.s64` / `mul.lo.s64`，见下）。ptxas 走 **UR**（`USHF.R.S32.HI UR4` +
+      `HFMA2.MMA` 造 0）；ctxas 没有 uniform 通路 → 普通寄存器对：低半 `IMAD.MOV.U32 Rd, RZ,
+      RZ, Rs`，高半 `0` / `SHF.R.S32.HI Rd+1, RZ, 0x1f, Rs`。测试：`check_cvt_more` 的形态断言
+      （高半必须是 `…, RZ` / `SHF.R.S32.HI …, 0x1f, …`）。
+      **下一步要做完这条链**：`sub.s64`（`ptr_diff` / `e2e_ptr_diff`）、`mul.lo.s64`（`rec_check`）。
 - [x] **`prmt.b32` → PRMT + `shf.l|r.wrap.b32` → SHF.L.W.U32.HI / SHF.R.W.U32**
       （2026-12-21，`spike/prmt/` + `spike/shfwrap/`）—— **覆盖率 41 → 43**（`byte_perm_funnel`
       与 `e2e_byte_perm_funnel` 两条都通了）。两条是**同一条链**：只做 prmt 停在 `shf.l.wrap`。

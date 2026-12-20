@@ -914,6 +914,37 @@ ParseResult parse_prmt(const std::string& mnemonic, const std::string& operands)
     return result;
 }
 
+// `F2I[.U32][.{TRUNC|FLOOR|CEIL}].NTZ Rd, Rs`（`cvt.*.f32`，2026-12-21，spike/f2i/）：
+// dst = w0.byte2、**源在 w1**（src2_reg）、byte3 恒 0；w2 的 bit14..15 = 舍入、bit8 = 有符号。
+ParseResult parse_f2i(const std::string& mnemonic, const std::string& operands) {
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    if (ops.size() != 2) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::F2I;
+    insn.dst = parse_reg(ops[0]);
+    insn.src2_reg = parse_reg(ops[1]);
+    insn.src_tail = 0;
+    if (insn.dst < 0 || insn.src2_reg < 0) {
+        return result;
+    }
+    insn.src_unsigned = mnemonic.find(".U32") != std::string::npos;
+    if (mnemonic.find(".TRUNC") != std::string::npos) {
+        insn.f2i_round = 3;
+    } else if (mnemonic.find(".FLOOR") != std::string::npos) {
+        insn.f2i_round = 1;
+    } else if (mnemonic.find(".CEIL") != std::string::npos) {
+        insn.f2i_round = 2;
+    } else {
+        insn.f2i_round = 0;  // rni（nvdisasm 不写舍入名）
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
 // 助记符前缀 → 解析函数（**加一条指令 = 加一行**）。
 // 这些 op 的字段布局与寄存器型那条通用路径不同（源在 w1 / 源在 w2 低字节 / 合并谓词…），
 // 各自一个 parse 函数。放在这里而不是 parse_reg_insn：后者的 CCN 已经贴着 10 的上限。
@@ -923,6 +954,7 @@ bool parse_by_table(const std::string& mnemonic, const std::string& operands, Pa
         {"I2F", parse_i2f},     {"SHF.R", parse_shfr}, {"SHF.L.W", parse_shfr},
         {"IMNMX", parse_imnmx}, {"FFMA", parse_ffma},  {"IABS", parse_iabs},
         {"SEL", parse_sel},     {"FSEL", parse_sel},   {"PRMT", parse_prmt},
+        {"F2I", parse_f2i},
     };
     for (const auto& [prefix, fn] : kTable) {
         if (mnemonic.rfind(prefix, 0) == 0) {
