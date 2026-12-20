@@ -1,0 +1,24 @@
+# 生成：sh probe.sh
+## probe_reg
+        /*0070*/                   FSETP.GT.AND P0, PT, R0.reuse, R3.reuse, PT ;  /* 0x000000030000720b */
+                                                                                  /* 0x0c0fe40003f04000 */
+        /*0080*/                   FSETP.NE.AND P1, PT, R0, R3, PT ;              /* 0x000000030000720b */
+                                                                                  /* 0x000fe20003f25000 */
+## probe_imm
+        /*0050*/                   FSETP.NEU.AND P3, PT, R0.reuse, c[0x0][0x16c], PT ;  /* 0x00005b0000007a0b */
+                                                                                        /* 0x040fe40003f6d000 */
+        /*0060*/                   FSETP.NE.AND P2, PT, R0, c[0x0][0x16c], PT ;         /* 0x00005b0000007a0b */
+                                                                                        /* 0x000fe40003f45000 */
+--
+        /*0090*/                   FSETP.GEU.AND P1, PT, R0.reuse, c[0x0][0x16c], PT ;  /* 0x00005b0000007a0b */
+                                                                                        /* 0x040fe20003f2e000 */
+--
+        /*00b0*/                   FSETP.GTU.AND P0, PT, R0.reuse, c[0x0][0x16c], PT ;  /* 0x00005b0000007a0b */
+                                                                                        /* 0x040fe40003f0c000 */
+        /*00c0*/                   FSETP.GT.AND P2, PT, R0.reuse, c[0x0][0x16c], PT ;   /* 0x00005b0000007a0b */
+                                                                                        /* 0x040fe20003f44000 */
+--
+        /*00e0*/                   FSETP.GE.AND P3, PT, R0.reuse, c[0x0][0x16c], PT ;   /* 0x00005b0000007a0b */
+                                                                                        /* 0x040fe40003f66000 */
+        /*00f0*/                   FSETP.GT.AND P4, PT, R0, 8388608, PT ;               /* 0x4b0000000000780b */
+                                                                                        /* 0x000fe40003f84000 */

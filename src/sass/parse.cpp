@@ -591,8 +591,9 @@ bool parse_pred(const std::string& tok, std::uint8_t& pred, bool& pred_not) {
 // `LT` / `GE` … -> CmpCode。八个值都能认（含 F/T，它们编码上存在但 ptxas 不用）。
 bool rel_to_cmp(const std::string& rel, CmpCode& out) {
     static const std::pair<const char*, CmpCode> kMap[] = {
-        {"F", CmpCode::F},   {"LT", CmpCode::LT}, {"EQ", CmpCode::EQ}, {"LE", CmpCode::LE},
-        {"GT", CmpCode::GT}, {"NE", CmpCode::NE}, {"GE", CmpCode::GE}, {"T", CmpCode::T},
+        {"F", CmpCode::F},   {"LT", CmpCode::LT}, {"EQ", CmpCode::EQ},
+        {"LE", CmpCode::LE}, {"GT", CmpCode::GT}, {"NE", CmpCode::NE},
+        {"GE", CmpCode::GE}, {"T", CmpCode::T},   {"NEU", CmpCode::NEU},
     };
     for (const auto& [name, code] : kMap) {
         if (rel == name) {
@@ -687,7 +688,7 @@ bool is_mem_mnemonic(const std::string& m) {
 }
 
 bool is_control_mnemonic(const std::string& m) {
-    return m == "BRA" || m.rfind("ISETP", 0) == 0;
+    return m == "BRA" || m.rfind("ISETP", 0) == 0 || m.rfind("FSETP", 0) == 0;
 }
 
 ParseResult parse_bra(const std::string& operands);
@@ -716,6 +717,10 @@ ParseResult parse_isetp(const std::string& mnemonic, const std::string& operands
     }
     if (!parse_isetp_ops(split_operands(operands), insn)) {
         return result;
+    }
+    // `FSETP.<rel>.AND …` 与 ISETP 走同一份 ops 解析，只有 opcode 不同（浮点比较）。
+    if (mnemonic.rfind("FSETP", 0) == 0) {
+        insn.op = insn.op == Op::IsetpReg ? Op::FsetpReg : Op::FsetpImm;
     }
     result.insn = insn;
     result.ok = true;

@@ -155,8 +155,9 @@ bool word0_special(const Insn& insn, std::uint32_t& out) {
         {Op::Uldc64, w0_dst_only}, {Op::S2R, w0_dst_only},   {Op::I2F, w0_dst_only},
         {Op::Iabs, w0_dst_only},   {Op::ShfRImm, w0_shfr},   {Op::ShfRReg, w0_shfr},
         {Op::BarSync, w0_barsync}, {Op::IsetpReg, w0_isetp}, {Op::IsetpImm, w0_isetp},
-        {Op::StgE, w0_mem},        {Op::LdgE, w0_mem},       {Op::StsE, w0_mem},
-        {Op::LdsE, w0_mem},        {Op::StlE, w0_mem},       {Op::LdlE, w0_mem},
+        {Op::FsetpReg, w0_isetp},  {Op::FsetpImm, w0_isetp}, {Op::StgE, w0_mem},
+        {Op::LdgE, w0_mem},        {Op::StsE, w0_mem},       {Op::LdsE, w0_mem},
+        {Op::StlE, w0_mem},        {Op::LdlE, w0_mem},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -358,7 +359,7 @@ std::uint32_t word2_of_mem(const Insn& insn) {
 // 控制字。ISETP 实测是 0x000fe400，与其余指令共用的 kControlWord 不同 ——
 // 这一点在 spike/sass-pred 的样本里直接可见，不需要额外推测。
 std::uint32_t word3_for(const Insn& insn) {
-    if (is_isetp(insn.op)) {
+    if (is_isetp(insn.op) || is_fsetp(insn.op)) {
         return kIsetpWord3;
     }
     return kControlWord;
@@ -387,6 +388,14 @@ std::uint32_t w2_shfr(const Insn& insn) {
         return w | 0x11000u;
     }
     return w | 0x800u | (insn.shf_left ? 0x10000u : 0x1000u);
+}
+
+std::uint32_t w2_fsetp(const Insn& insn) {
+    // 与 ISETP 同一个位域（骨架 0x03f00000、目标谓词 << 17、合并谓词 << 23），
+    // 但比较码是 **4 位**（bit12..15）且**没有** ISETP 那个 0x70 的 U32/S32 尾。
+    return (0x03f00000u & ~(7u << 23)) | (static_cast<std::uint32_t>(insn.isetp_combine) << 23) |
+           (static_cast<std::uint32_t>(insn.cmp) << 12) |
+           (static_cast<std::uint32_t>(insn.dst) << 17);
 }
 
 std::uint32_t w2_frnd(const Insn& insn) {
@@ -432,11 +441,12 @@ bool word2_unary(const Insn& insn, std::uint32_t& out) {
         Fn fn;
     };
     static constexpr Entry kTable[] = {
-        {Op::I2F, w2_i2f},     {Op::ShfRImm, w2_shfr}, {Op::ShfRReg, w2_shfr},
-        {Op::Imnmx, w2_imnmx}, {Op::FfmaReg, w2_ffma}, {Op::FfmaImm, w2_ffma},
-        {Op::SelReg, w2_sel},  {Op::SelImm, w2_sel},   {Op::FselReg, w2_sel},
-        {Op::FselImm, w2_sel}, {Op::PrmtReg, w2_prmt}, {Op::PrmtImm, w2_prmt},
-        {Op::F2I, w2_f2i},     {Op::FRND, w2_frnd},
+        {Op::I2F, w2_i2f},        {Op::ShfRImm, w2_shfr}, {Op::ShfRReg, w2_shfr},
+        {Op::Imnmx, w2_imnmx},    {Op::FfmaReg, w2_ffma}, {Op::FfmaImm, w2_ffma},
+        {Op::SelReg, w2_sel},     {Op::SelImm, w2_sel},   {Op::FselReg, w2_sel},
+        {Op::FselImm, w2_sel},    {Op::PrmtReg, w2_prmt}, {Op::PrmtImm, w2_prmt},
+        {Op::F2I, w2_f2i},        {Op::FRND, w2_frnd},    {Op::FsetpReg, w2_fsetp},
+        {Op::FsetpImm, w2_fsetp},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -767,6 +777,8 @@ const char* cmp_name(CmpCode cmp) {
             return "NE";
         case CmpCode::GE:
             return "GE";
+        case CmpCode::NEU:
+            return "NEU";
         case CmpCode::T:
             return "T";
     }
@@ -777,6 +789,26 @@ std::string format_isetp(const Insn& insn) {
     std::string out = "ISETP.";
     out += cmp_name(insn.cmp);
     out += ".U32.AND P";
+    out += std::to_string(static_cast<int>(insn.dst));
+    out += ", PT, ";
+    out += reg_name(insn.src_tail);
+    out += ", ";
+    out += src_of(insn);
+    out += ", ";
+    if (insn.isetp_combine == 7) {
+        out += "PT";
+    } else {
+        out += "P" + std::to_string(static_cast<int>(insn.isetp_combine));
+    }
+    return out;
+}
+
+// `FSETP.<rel>.AND P0, PT, R0, R3, PT` —— 与 ISETP 的差别：没有 `.U32`（浮点没有
+// 有符号/无符号那一档），比较码可以是 4 位码（NEU 等）。
+std::string format_fsetp(const Insn& insn) {
+    std::string out = "FSETP.";
+    out += cmp_name(insn.cmp);
+    out += ".AND P";
     out += std::to_string(static_cast<int>(insn.dst));
     out += ", PT, ";
     out += reg_name(insn.src_tail);
@@ -876,6 +908,8 @@ bool to_string_special(const Insn& insn, std::string& out) {
         {Op::S2R, format_s2r},
         {Op::IsetpReg, format_isetp},
         {Op::IsetpImm, format_isetp},
+        {Op::FsetpReg, format_fsetp},
+        {Op::FsetpImm, format_fsetp},
         {Op::Bra, format_bra},
         {Op::Uldc64, format_uldc},
         {Op::F2I, format_f2i},

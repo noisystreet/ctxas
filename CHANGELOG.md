@@ -19,6 +19,14 @@
 
 ### Added
 
+- **`setp.{eq,ne,lt,le,gt,ge}.f32` → FSETP**（2026-12-21，`spike/fsetp/`）—— 修掉一个
+  **静默错值**：它原先按整数 ISETP 编（比位模式，`-1.0f > 0.0f` 会成真）。opcode
+  reg 0x720b / imm 0x780b；与 ISETP 同一位域，但比较码 4 位、无 0x70 的 U32/S32 尾。
+  golden `fsetp.txt` + 真机 e2e `min_fsetp`。
+- **`abs.f32` → `LOP3.LUT Rd, Ra, 0x7fffffff, RZ, 0xc0`**（2026-12-21）—— 走已有的
+  LOP3 立即数路清符号位（ptxas 用 `FADD |Ra|, -RZ`，语义等价）。
+- **覆盖率 45 → 46 / 86（53%）**：`e2e_round_fma` 整条通了。baseline 46，make check 55。
+
 - **`cvt.{rzi,rmi,rpi,rni}.f32.f32` → FRND**（2026-12-21，`spike/frnd/`）—— 覆盖率没变
   （`e2e_round_fma` 还差 `abs.f32` 与 FSETP）。与 F2I 同形（源在 w1），
   `w2 = 0x00201000 | (舍入 << 14)`。golden `frnd.txt` + `check_frnd`。

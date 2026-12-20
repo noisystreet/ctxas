@@ -369,6 +369,32 @@ bool Emitter::emit_shf(const std::vector<Token>& t, std::size_t begin, std::size
 // 只认 `.s32`（hacc 语料里只有它）；`abs.f32` 是另一套（没有 IABS 形态）→ 报错不猜。
 bool Emitter::emit_abs(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why) {
+    if (t[begin].text == "abs.f32") {
+        // 浮点没有 IABS。ptxas 走 `FADD Rd, |Ra|, -RZ`（w2 的 0x200 = |Ra|、w1 bit31 = -RZ）；
+        // ctxas 走**已有的 LOP3 立即数路**：清符号位
+        //   `LOP3.LUT Rd, Ra, 0x7fffffff, RZ, 0xc0, !PT`（= `and.b32 d, a, 0x7fffffff`）
+        // —— 那条路的编码早就有 golden 验过，不用新造修饰位。
+        // 语义等价：fabs 就是清符号位（-0.0 → +0.0，NaN 的符号位也一并清掉）。
+        if (end - begin != 4) {
+            why = "abs 语句形态不认识";
+            return false;
+        }
+        Insn insn;
+        insn.op = Op::Lop3;
+        insn.lut = 0xc0;  // AND
+        insn.dst = reg_of(t[begin + 1].text, why, true);
+        if (insn.dst < 0) {
+            return false;
+        }
+        insn.src_tail = reg_of(t[begin + 3].text, why);
+        if (insn.src_tail < 0) {
+            return false;
+        }
+        insn.imm = 0x7fffffffu;
+        insn.imm_is_const = false;
+        insns.push_back(insn);
+        return true;
+    }
     if (t[begin].text != "abs.s32") {
         why = "不支持的 abs 形态：" + t[begin].text;
         return false;

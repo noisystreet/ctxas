@@ -1121,17 +1121,23 @@ bool Emitter::emit_cvta_global(const std::vector<Token>& t, std::size_t begin, s
 
 // `setp.<rel>.u32 %p1, %r1, %r2;` → ISETP.<rel>.U32.AND P1, PT, R1, R2, PT
 // 第二源可以是立即数（此时换成 IsetpImm 的 opcode）。
+// 把 ISETP 形态的 insn 改成 FSETP 形态（2026-12-21，spike/fsetp/）：只换 opcode。
+// **比较码不动** —— PTX 的 `setp.{eq,ne,lt,le,gt,ge}.f32` 是**有序**比较（NaN → 假），
+// 正好对上 FSETP 的 F/LT/EQ/LE/GT/NE/GE（同一套 0..7）；8..15 那半是 unordered 档
+// （`setp.neu.f32` 之类，语料里没有 → 不认）。
+// 抽成自由函数是为了压 emit_setp 的 CCN。
+void setp_float_fixup(Insn& insn) {
+    if (insn.op == Op::IsetpReg) {
+        insn.op = Op::FsetpReg;
+    } else if (insn.op == Op::IsetpImm) {
+        insn.op = Op::FsetpImm;
+    }
+}
+
 bool Emitter::emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why) {
     if (has_64bit_type(t[begin].text)) {
         why = "不支持的 64 位比较：" + t[begin].text + "（ISETP 只比 32 位，先不编）";
-        return false;
-    }
-    // ⚠️ `setp.*.f32` 是 **FSETP**（另一个 opcode + 16 档浮点比较码），**不是** ISETP。
-    // 先前这里把浮点比较按**整数**编（`ISETP.GT.U32`）—— **静默错值**（-1.0f > 0.0f 会成真）。
-    // 在 FSETP 做出来之前：明确报错，不猜（口径同 64 位算术）。
-    if (t[begin].text.find(".f32") != std::string::npos) {
-        why = "不支持的浮点比较：" + t[begin].text + "（要 FSETP，还没做）";
         return false;
     }
     if (end < begin + 6) {
@@ -1165,6 +1171,11 @@ bool Emitter::emit_setp(const std::vector<Token>& t, std::size_t begin, std::siz
         }
         insn.op = Op::IsetpImm;
         insn.imm = imm;
+    }
+    // `setp.*.f32` 是 **FSETP**（另一个 opcode + 4 位浮点比较码）—— 不能按 ISETP 编
+    // （那是比位模式：-1.0f > 0.0f 会成真）。形态差异收在 setp_float_fixup 里。
+    if (t[begin].text.find(".f32") != std::string::npos) {
+        setp_float_fixup(insn);
     }
     insns.push_back(insn);
     return true;

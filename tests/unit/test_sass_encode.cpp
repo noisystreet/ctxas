@@ -69,7 +69,7 @@ std::uint32_t word_of(const ctxas::sass::EncodeResult& r, int k) {
 // 这一层不做调度，所以 word3 是简化值 —— 不对照 ptxas，但也不许悄悄漂。
 std::string want_word3_hex(ctxas::sass::Op op) {
     std::uint32_t w = ctxas::sass::kControlWord;
-    if (ctxas::sass::is_isetp(op)) {
+    if (ctxas::sass::is_isetp(op) || ctxas::sass::is_fsetp(op)) {
         w = 0x000fe400u;
     }
     char buf[9];
@@ -138,6 +138,8 @@ const char* const kGoldenFiles[] = {
     "f2i",
     // FRND（`cvt.*.f32.f32`）：与 F2I 同形，w2 的 bit14..15 = 舍入。
     "frnd",
+    // FSETP（`setp.*.f32`）：与 ISETP 同一位域，但比较码 4 位、无 0x70 尾。
+    "fsetp",
 };
 
 int main() {

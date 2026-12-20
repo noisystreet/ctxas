@@ -1,0 +1,8 @@
+# FSETP（`setp.{eq,ne,lt,le,gt,ge}.f32`）—— 2026-12-21 实测，见 spike/fsetp/。
+# 与 ISETP **同一个位域**（目标谓词 bit17..19、合并谓词 bit23..25），差别：
+#   ① 比较码是 **4 位**（bit12..15，0..7 与 ISETP 同一套、8..15 是无序档）；
+#   ② **没有** ISETP 那个 0x70 的 U32/S32 尾（骨架 0x03f00000）。
+# 三行都来自 ptxas -arch=sm_80 真实产物（`setp.gt.f32` / `setp.ne.f32`）。
+FSETP.GT.AND P0, PT, R0, R3, PT	0b720000030000000040f00300e40f00
+FSETP.NE.AND P1, PT, R0, R3, PT	0b720000030000000050f20300e40f00
+FSETP.GT.AND P4, PT, R0, 0x4b000000, PT	0b7800000000004b0040f80300e40f00

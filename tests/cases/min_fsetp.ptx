@@ -1,0 +1,29 @@
+//
+// `setp.*.f32` → FSETP 与 `abs.f32` → LOP3（清符号位）的真机 e2e（2026-12-21）。
+// n = 0xBF800000（= -1.0f 的位模式，3212836864）：
+//   setp.gt.f32 %p1, x, 0.0f → 假（**整数比较会说真**：0xBF800000 > 0）
+//   abs.f32(x)               → 0x3F800000 = 1065353216
+// out[0] = 0 + 1065353216 = 1065353216（容器只装得下 16 条，`lt` 那半留给 golden）
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+	.reg .b64 %rd<2>;
+	.reg .b32 %r<8>;
+	.reg .f32 %f<4>;
+	.reg .pred %p<2>;
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	mov.b32 %f1, %r1;
+	setp.gt.f32 %p1, %f1, 0f00000000;
+	selp.b32 %r2, 1, 0, %p1;
+	abs.f32 %f2, %f1;
+	mov.b32 %r5, %f2;
+	add.s32 %r6, %r2, %r5;
+	st.global.u32 [%rd1], %r6;
+	ret;
+}

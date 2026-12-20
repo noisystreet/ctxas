@@ -118,6 +118,17 @@ enum class Op : std::uint16_t {
     FfmaImm = 0x7823,  // FFMA Rd, Ra, <float imm>, Rc
     // ISETP：opcode 本身不分比较关系，关系在 word2 的 bit 12..14。
     // 寄存器源 0x720c / 立即数源 0x780c（差 0x600），见 spike/sass-pred。
+    // FSETP：`setp.{eq,ne,lt,le,gt,ge}.f32`（2026-12-21 实测 spike/fsetp/）——
+    //   `FSETP.GT.AND P0, PT, R0, c[0x0][0x16c], PT` → w0=0x00007a0b w1=0x00005b00
+    //                                                  w2=0x03f04000（GT=4）
+    //   `FSETP.GE.AND P3 …`   → w2=0x03f66000（GE=6、P3 → 3<<17）
+    //   `FSETP.GEU.AND P1 …`  → w2=0x03f2e000（GEU=14）
+    //   `FSETP.GT.AND P4, PT, R0, 0f4B000000, PT` → w0=0x0000780b w1=0x4b000000（浮点位模式）
+    // **与 ISETP 同一个位域**（目标谓词 bit17..19、合并谓词 bit23..25），只是：
+    //   ① 比较码是 **4 位**（bit12..15）；② 没有 ISETP 那个 0x70 的 U32/S32 尾。
+    // opcode：reg 0x720b / imm 0x780b / 常量 bank 0x7a0b。
+    FsetpReg = 0x720b,
+    FsetpImm = 0x780b,
     IsetpReg = 0x720c,
     IsetpImm = 0x780c,
     // S2R：读特殊寄存器（threadIdx / blockIdx …）。dst 在 byte2，SR 编号在 word2 的 byte1。
@@ -219,6 +230,10 @@ enum class CmpCode : std::uint8_t {
     NE = 5,
     GE = 6,
     T = 7,
+    // 8..15 是 FSETP 的**无序**那半（4 位码，`setp.neu/ltu/...` 用）。
+    // 语料里只有有序的 `setp.{gt,lt}.f32`，所以 ctxas 现在只用到 0..7；
+    // NEU 先摆在这（实测 ptxas 对 `setp.eq.f32` 会发 NEU + 取反谓词）。
+    NEU = 13,
 };
 
 // 访存宽度。目前只测了 u32 / u8 两档；未测的宽度不猜，调用方要自己扩。
@@ -270,6 +285,11 @@ inline constexpr std::uint32_t kBarSyncShift = 22;
 [[nodiscard]] inline bool has_second_reg_src(Op op) {
     return op == Op::Iadd3 || op == Op::Lop3 || op == Op::ShfL || op == Op::ImadWide ||
            is_fp_arith(op);
+}
+
+// FSETP 的两个形态（浮点比较）。与 ISETP 共用 w2 的位域，但 opcode 与比较码宽度不同。
+[[nodiscard]] inline bool is_fsetp(Op op) {
+    return op == Op::FsetpReg || op == Op::FsetpImm;
 }
 
 [[nodiscard]] inline bool is_isetp(Op op) {

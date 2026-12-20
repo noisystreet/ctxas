@@ -135,9 +135,9 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-21 复测，F2I + FRND 后）**：把 hacc `build/` 下 **86 个带
-> `.entry` 的 kernel** 喂 `ctxas lower`，只看**第一条**错误 —— **45 个能 lower（52%）**
-> （FRND 没涨：`e2e_round_fma` 还差 `abs.f32` + FSETP）。
+> **覆盖率的量法（2026-12-21 复测，FRND + FSETP + abs.f32 后）**：把 hacc `build/` 下
+> **86 个带 `.entry` 的 kernel** 喂 `ctxas lower`，只看**第一条**错误 ——
+> **46 个能 lower（53%）**（`e2e_round_fma` 通了）。全部自带 `--baseline`。
 > （分母已剔掉 13 个没有 `.entry` 的 spike 产物 —— 它们**永远过不了**，`lower_coverage.py`
 > 现在单独报数；老写法 `37/99` 里含 13 个不可能项。）
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
@@ -261,13 +261,26 @@
       **覆盖率没变**（`e2e_round_fma` 还差 `abs.f32` 与 `FSETP`，见下）。与 F2I 同形
       （源在 w1、byte3 恒 0），`w2 = 0x00201000 | (舍入 << 14)`（比 F2I 少「有符号」位）。
       四件套齐；golden `frnd.txt`（4 行）+ `check_frnd`。
-- [x] **⚠️ 修掉一个静默错值：`setp.*.f32` 原先按整数 ISETP 编**（2026-12-21）——
-      `setp.gt.f32` 会变成 `ISETP.GT.U32`（比**位模式**，`-1.0f > 0.0f` 会成真）。它是
-      **FSETP**（另一个 opcode 0x7a0b/0x720b + 16 档浮点比较码，实测 GT → w2 0x03f04000，
-      `setp.lt.f32` 还被 ptxas 编成 `GEU`）。在 FSETP 做出来之前**明确报错**
-      （「要 FSETP，还没做」）—— 口径同 64 位算术「宁可编不过，不要静默错值」。
-      核过：45 个能 lower 的产物里**没有**一个用 setp.f32（所以没在偷偷出错值）。
-      测试：`check_frnd` 里断言 `setp.gt.f32` 必须 <ERROR> 且文案含 FSETP。
+- [x] **`setp.{eq,ne,lt,le,gt,ge}.f32` → FSETP**（2026-12-21，`spike/fsetp/`）——
+      ⚠️ 原先按**整数** ISETP 编（比位模式：`-1.0f > 0.0f` 会成真）= **静默错值**。
+      opcode reg 0x720b / imm 0x780b（常量 bank 0x7a0b）；**与 ISETP 同一个位域**
+      （dst<<17、combine<<23、Ra 在 w0.byte3），差别是**比较码 4 位**（bit12..15）且
+      **没有** 0x70 的 U32/S32 尾（骨架 0x03f00000）。码 0..7 与 ISETP 同一套，PTX 的
+      有序比较直接对上（**不**取反谓词）；8..15 是无序档，`setp.*u.f32` 语料里没有 → 不认。
+      四件套：Op::FsetpReg/FsetpImm / w2_fsetp + format_fsetp / parse（与 ISETP 共用
+      parse_isetp_ops，只换 opcode）/ lower 的 `setp_float_fixup`。
+      测试：golden `fsetp.txt`（3 行 ptxas 实测）+ 真机 e2e `min_fsetp`（-1.0f 与 0.0f：
+      整数比较会得 1065353217、浮点得 1065353216 —— 差 1 立刻红）+ 反向验证做过。
+- [x] **`abs.f32` → `LOP3.LUT Rd, Ra, 0x7fffffff, RZ, 0xc0`**（2026-12-21）——
+      ptxas 用的是 `FADD Rd, |Ra|, -RZ`（w2 的 0x200 = |Ra|、w1 bit31 = -RZ）；
+      ctxas 走**已有的 LOP3 立即数路**清符号位（那条路的编码早验过），语义等价
+      （fabs 就是清符号位：-0.0 → +0.0）。`neg.f32` 的位（w2 的 0x100）探到了但没实现
+      （语料里没有）。
+- [x] **覆盖率 45 → 46 / 86（53%）**：`e2e_round_fma` 整条通了（49 条指令）。
+      baseline 45 → **46**；make check 54 → **55**（新增 `u32_fsetp_e2e`）。
+- [x] **`cvt.{rzi,rmi,rpi,rni}.f32.f32` → FRND**（2026-12-21，`spike/frnd/`）——
+      与 F2I 同形（源在 w1、byte3 恒 0），`w2 = 0x00201000 | (舍入 << 14)`（比 F2I 少
+      「有符号」位）。golden `frnd.txt`（4 行）+ `check_frnd`。
 - [x] **`cvt.{rzi,rmi,rpi,rni}.{s32,u32}.f32` → F2I**（2026-12-21，`spike/f2i/`）——
       **覆盖率 43 → 45**（`range_for` + `e2e_range_for`；这两个产物**只差这一条**）。
       与 I2F 同形：dst = w0.byte2、源在 w1、byte3 恒 0；`w2 = 0x00203000 |

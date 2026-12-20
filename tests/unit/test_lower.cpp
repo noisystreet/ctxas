@@ -1153,8 +1153,8 @@ void check_frnd() {
     CHECK(saw_ceil);
     CHECK(saw_rni);
 
-    // `setp.*.f32` 是 FSETP（另一个 opcode + 16 档浮点比较码）—— 必须**明确报错**，
-    // 不能按 ISETP 编（那是静默错值：-1.0f 的位模式当无符号比会更大）。
+    // `setp.*.f32` 是 **FSETP**（不是 ISETP —— 按整数编是静默错值：
+    // -1.0f 的位模式 0xBF800000 当无符号比会「大于 0」）。
     const std::string ptx_bad = R"PTX(
 .version 7.0
 .target sm_89
@@ -1175,8 +1175,19 @@ void check_frnd() {
 )PTX";
     const std::vector<std::string> bad = lower_to_text(ptx_bad);
     CHECK(!bad.empty());
-    CHECK(bad[0].find("<ERROR>") == 0);
-    CHECK(bad[0].find("FSETP") != std::string::npos);
+    CHECK(bad[0].find("<ERROR>") != 0);
+    bool saw_fsetp = false;
+    bool saw_isetp = false;
+    for (const std::string& line : bad) {
+        if (line.rfind("FSETP.GT.AND ", 0) == 0) {
+            saw_fsetp = true;
+        }
+        if (line.rfind("ISETP", 0) == 0) {
+            saw_isetp = true;  // 浮点比较**不能**落成整数 ISETP
+        }
+    }
+    CHECK(saw_fsetp);
+    CHECK(!saw_isetp);
 }
 
 // `cvt.*.f32` → `F2I`（2026-12-21，spike/f2i/）与 `cvt.{u64.u32,s64.s32}`（spike/cvt64/）。
