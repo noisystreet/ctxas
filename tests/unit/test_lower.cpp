@@ -1148,6 +1148,78 @@ L3:
     CHECK(saw_copy);
 }
 
+// 参数布局：`(.u32, .u64, .u32)` → 0x160 / **0x168** / 0x170（ptxas 实测）。
+// ⚠️ 这条是 2026-12-20 修的**静默错值**：统一之前 lower 只在写了 `.align` 才对齐，
+//    于是 u64 落到 0x164。hacc 的 `e2e_byte_perm_funnel.ptx` 就是这种次序。
+void check_param_offsets() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u32 k_param_0, .param .u64 k_param_1, .param .u32 k_param_2)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<4>;
+    ld.param.u32 %r1, [k_param_0];
+    ld.param.u64 %rd1, [k_param_1];
+    ld.param.u32 %r2, [k_param_2];
+    st.global.u32 [%rd1], %r1;
+    st.global.u32 [%rd1+4], %r2;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_u64 = false;
+    bool saw_c = false;
+    bool saw_bad = false;
+    for (const std::string& line : got) {
+        if (line.find("c[0x0][0x168]") != std::string::npos) {
+            saw_u64 = true;  // 第 2 个参数（u64）按 8 对齐
+        }
+        if (line.find("c[0x0][0x170]") != std::string::npos) {
+            saw_c = true;  // 8 字节之后是 0x170
+        }
+        if (line.find("c[0x0][0x164]") != std::string::npos) {
+            saw_bad = true;  // 老错法：u64 落在 0x164
+        }
+    }
+    CHECK(saw_u64);
+    CHECK(saw_c);
+    CHECK(!saw_bad);
+}
+
+// 块语句 `{ … }`：语句切分复用 `ptx/statement` 之后，报错应该指向**块里的第一条指令**
+// （`st.param`），而不是 `不支持的语句：{`。
+// ⚠️ 那条假报错让 3 个 device-call 产物看起来「卡在块语法上」—— 实际卡的是块里的
+//    `st.param` / `call.uni`。这里把这件事钉住。
+void check_block_statement() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<2>;
+    ld.param.u64 %rd1, [k_param_0];
+    {
+    .param .b32 param0;
+    st.param.b32 [param0+0], %r1;
+    }
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") == 0);
+    CHECK(got[0].find("st.param") != std::string::npos);  // 指向块里的指令
+    CHECK(got[0].find("：{") == std::string::npos);       // 不是「语句头是 `{`」
+}
+
 // 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
 void check_global_symbol_rejected() {
     const std::string ptx = R"PTX(
@@ -1544,6 +1616,8 @@ int main() {
     check_shr();
     check_imnmx();
     check_mov_pred();
+    check_param_offsets();
+    check_block_statement();
 
     return ctxas::test::summary("lower");
 }

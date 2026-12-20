@@ -1,5 +1,7 @@
 #include "ctxas/cubin/nv_info.hpp"
 
+#include "ctxas/ptx/param_layout.hpp"
+
 namespace ctxas::cubin {
 namespace {
 
@@ -50,17 +52,17 @@ std::vector<std::uint8_t> u32_blob(std::uint32_t v) {
     return b;
 }
 
-// 每个参数的 offset：按声明顺序累加，各自按自身大小对齐。
-std::vector<std::uint32_t> param_offsets(const std::vector<KernelParam>& params) {
-    std::vector<std::uint32_t> offs(params.size(), 0);
-    std::uint32_t cur = 0;
-    for (std::size_t i = 0; i < params.size(); ++i) {
-        const std::uint32_t size = params[i].size == 0 ? 4 : params[i].size;
-        cur = (cur + size - 1) / size * size;  // 对齐到自身大小
-        offs[i] = cur;
-        cur += size;
+// 每个参数的 offset —— **别在这里再写一份算法**：唯一实现在
+// `ctxas/ptx/param_layout.cpp`（`lower` 的 `ld.param` 与这里的 `.nv.info` 共用）。
+// 这里只把 `KernelParam{size}` 转成 `ParamSlot`：`align = 0` → 默认按 size 对齐
+// （与老行为一致；`--params=8,4,4` 这种 CLI 给的尺寸本来就没有 `.align`）。
+std::vector<ptx::ParamSlot> to_slots(const std::vector<KernelParam>& params) {
+    std::vector<ptx::ParamSlot> slots;
+    slots.reserve(params.size());
+    for (const KernelParam& p : params) {
+        slots.push_back(ptx::ParamSlot{p.size, 0});
     }
-    return offs;
+    return slots;
 }
 
 // `EIATTR_KPARAM_INFO` 的 12 字节（用 p3 的三条对照出来的实际布局）：
@@ -84,18 +86,13 @@ std::vector<std::uint8_t> kparam_blob(std::uint16_t index, std::uint16_t offset,
 }  // namespace
 
 std::uint32_t param_total_size(const std::vector<KernelParam>& params) {
-    const auto offs = param_offsets(params);
-    std::uint32_t total = 0;
-    for (std::size_t i = 0; i < params.size(); ++i) {
-        const std::uint32_t size = params[i].size == 0 ? 4 : params[i].size;
-        total = offs[i] + size;
-    }
-    return total;
+    return ptx::param_total_size(to_slots(params));
 }
 
 std::vector<std::uint8_t> build_nv_info(const std::vector<KernelParam>& params) {
-    const auto offs = param_offsets(params);
-    const std::uint32_t total = param_total_size(params);
+    const std::vector<ptx::ParamSlot> slots = to_slots(params);
+    const auto offs = ptx::param_offsets(slots);
+    const std::uint32_t total = ptx::param_total_size(slots);
 
     std::vector<std::uint8_t> out;
     out.reserve(64 + params.size() * 16);

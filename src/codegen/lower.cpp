@@ -1,5 +1,8 @@
 #include "ctxas/codegen/lower.hpp"
 
+#include "ctxas/ptx/param_layout.hpp"
+#include "ctxas/ptx/statement.hpp"
+
 #include <algorithm>
 #include <cstdio>
 #include <cstdlib>
@@ -42,6 +45,9 @@ struct Param {
     // struct 参数 `.param .align 16 .b8 name[16]` 后面那个参数的偏移要按 16 对齐
     // （实测 ptxas：`c[0x0][0x160]` 的 struct 之后是 `c[0x0][0x170]`，不是 0x16c）。
     int align = 1;
+    // `.b8 NAME[SIZE]` 形态（struct 参数）。默认对齐只到 4 —— 实测 `.b8[3/5/8/12/16]`
+    // 在 u32 之后都落在 0x164（不按 size 对齐）。
+    bool is_array = false;
 };
 
 struct RegInfo {
@@ -387,6 +393,7 @@ bool parse_param_decl(const std::vector<Token>& tokens, std::size_t i, std::size
         }
         p.name = tokens[j + 1].text;
         p.bytes = static_cast<int>(std::strtoul(tokens[j + 3].text.c_str(), nullptr, 0));
+        p.is_array = true;
         return p.bytes > 0;
     }
     // 标量：`.u64` `NAME`（后面可能还有 `,` 或 `)`）
@@ -402,10 +409,23 @@ bool parse_param_decl(const std::vector<Token>& tokens, std::size_t i, std::size
     return p.bytes > 0;
 }
 
+// 参数槽位的**有效对齐**（0 = 用默认 = size）：
+//   显式 `.align N`（N>1）优先；`.b8[N]` 数组默认只到 4；标量走默认（= size）。
+std::uint32_t param_slot_align(const Param& p) {
+    if (p.align > 1) {
+        return static_cast<std::uint32_t>(p.align);
+    }
+    return p.is_array ? 4u : 0u;
+}
+
+// 参数偏移由**唯一实现** `ctxas/ptx/param_layout.cpp` 算 —— 与 cubin 的
+// `.nv_info` 共用同一套规则。
+// ⚠️ 以前这里「只在写了 `.align N` 才对齐」：于是 `(.u32, .u64)` 这种次序里 u64 落到
+//    0x164，而 ptxas 放 **0x168**（实测）—— 静默错值（hacc 的
+//    `e2e_byte_perm_funnel.ptx` 就是 `.u64, .u64, .u32, .u64, …`）。
 std::vector<Param> collect_params(const std::vector<Token>& tokens, std::size_t begin,
                                   std::size_t end) {
     std::vector<Param> params;
-    std::uint32_t offset = kParamBase;
     for (std::size_t i = begin; i + 2 < end; ++i) {
         if (tokens[i].text != ".param") {
             continue;
@@ -416,16 +436,16 @@ std::vector<Param> collect_params(const std::vector<Token>& tokens, std::size_t 
             p.name = tokens[i + 1].text;
             p.bytes = 0;
         }
-        p.offset = offset;
-        if (p.bytes > 0) {
-            offset += static_cast<std::uint32_t>(p.bytes);
-            // 下一个参数按 align 对齐（实测 ptxas：`.align 16` 的 struct 之后是 0x170）
-            if (p.align > 1 && (offset % static_cast<std::uint32_t>(p.align)) != 0) {
-                offset += static_cast<std::uint32_t>(p.align) -
-                          (offset % static_cast<std::uint32_t>(p.align));
-            }
-        }
         params.push_back(p);
+    }
+    std::vector<ptx::ParamSlot> slots;
+    slots.reserve(params.size());
+    for (const Param& p : params) {
+        slots.push_back(ptx::ParamSlot{static_cast<std::uint32_t>(p.bytes), param_slot_align(p)});
+    }
+    const std::vector<std::uint32_t> offs = ptx::param_offsets(slots);
+    for (std::size_t i = 0; i < params.size(); ++i) {
+        params[i].offset = kParamBase + offs[i];
     }
     return params;
 }
@@ -2473,36 +2493,52 @@ bool needs_global_desc(const std::vector<Token>& tokens, const EntryLoc& loc) {
     return false;
 }
 
-bool is_decl(const std::vector<Token>& tokens, std::size_t begin, std::size_t end) {
-    return begin >= end || tokens[begin].text.rfind(".", 0) == 0;
+// 指令头 → 语句的 token 区间 `[span_begin, span_end)`：
+//   * `span_begin` 把谓词前缀 `@%p1` 算进去（它属于语句，由 `emit_stmt` 里剥）；
+//   * `span_end` 是 `;`（或块花括号）那个 token 的下标 —— `instruction_operands` 的
+//     最后一个区间末尾正好是它；无操作数时就是 head+1。
+// 抽出来压 translate_body 的 CCN（它加了 12）。
+void statement_span(const std::vector<Token>& tokens, std::size_t head, std::size_t begin_hint,
+                    std::size_t& span_begin, std::size_t& span_end) {
+    span_begin = (head > begin_hint && tokens[head - 1].text[0] == '@') ? head - 1 : head;
+    const std::vector<std::pair<std::size_t, std::size_t>> ops = instruction_operands(tokens, head);
+    span_end = ops.empty() ? head + 1 : ops.back().second;
 }
 
-// 以 `;` 分隔逐条翻译；声明与伪指令（`.` 开头）跳过。
+// 逐条语句翻译。
+//
+// **语句切分复用 `ptx/statement`**（`instruction_positions` + `instruction_operands`）——
+// 那一份处理了块花括号 / 标签 / 向量操作数里的逗号，而且 `check/*`（R3/R4/R6）用的就是它。
+// 以前这里自己按 `;` 切，代价已经显出来了：
+//   * 声明（`.` 开头）要另外判一次 `is_decl` 才能跳过；
+//   * **`{` 被当成语句头** → 设备调用块（`// callseq N, 0` 那种）报「不支持的语句：{」，
+//     而块里其实是 `st.param` / `call.uni`（3 个产物卡在这个假的报错上）。
 bool translate_body(const std::vector<Token>& tokens, std::size_t begin, std::size_t end,
                     Emitter& emitter, std::string& why) {
-    std::size_t stmt_begin = begin;
+    const std::vector<std::size_t> heads = instruction_positions(tokens);
+    std::size_t k = 0;
+    while (k < heads.size() && heads[k] < begin) {
+        ++k;
+    }
     for (std::size_t i = begin; i < end; ++i) {
-        if (tokens[i].text != ";") {
+        const std::string& text = tokens[i].text;
+        // 标签：tokenizer 把 `L1:` 整个切成一个 token（不单切冒号），所以按「以 `:` 结尾」认。
+        if (text.size() >= 2 && text.back() == ':') {
+            emitter.note_label(text.substr(0, text.size() - 1));
             continue;
         }
-        // 剥开头的标签。tokenizer 把 `L1:` 整个切成一个 token（不单切冒号），
-        // 所以按「以 `:` 结尾」认，不受 `L1: mov ...;` 是否分行影响。
-        while (stmt_begin < i) {
-            const std::string& head = tokens[stmt_begin].text;
-            if (head.size() < 2 || head.back() != ':') {
-                break;
-            }
-            emitter.note_label(head.substr(0, head.size() - 1));
-            ++stmt_begin;
+        if (k >= heads.size() || heads[k] != i) {
+            continue;  // 不是指令头（操作数 / 声明 / 标点）
         }
-        if (!is_decl(tokens, stmt_begin, i)) {
-            emitter.next_stmt();
-        }
-        if (!is_decl(tokens, stmt_begin, i) && !emitter.emit_stmt(tokens, stmt_begin, i, why)) {
+        ++k;
+        std::size_t stmt_begin = 0;
+        std::size_t stmt_end = 0;
+        statement_span(tokens, i, begin, stmt_begin, stmt_end);
+        emitter.next_stmt();
+        if (!emitter.emit_stmt(tokens, stmt_begin, stmt_end, why)) {
             why = "第 " + std::to_string(tokens[stmt_begin].line) + " 行：" + why;
             return false;
         }
-        stmt_begin = i + 1;
     }
     return true;
 }

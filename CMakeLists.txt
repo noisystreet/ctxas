@@ -29,6 +29,7 @@ add_library(ctxas_core STATIC
     src/ptx/source.cpp
     src/ptx/token.cpp
     src/ptx/statement.cpp
+    src/ptx/param_layout.cpp
     src/check/extern_func.cpp
     src/check/arch.cpp
     src/check/mnemonic.cpp

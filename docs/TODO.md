@@ -12,7 +12,7 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **48/48**，零 SKIP |
+| `make check` | **49/49**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
 | 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e` / `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e`；无卡时记 SKIP（rc=77） |
@@ -135,8 +135,10 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-20 复测，`mov.pred` 后）**：把 hacc `build/` 下 99 个产物喂
-> `ctxas lower`，只看**第一条**错误 —— **37 个能 lower**。
+> **覆盖率的量法（2026-12-20 复测，`mov.pred` 后）**：把 hacc `build/` 下 **86 个带 `.entry` 的
+> kernel** 喂 `ctxas lower`，只看**第一条**错误 —— **37 个能 lower（43%）**。
+> （分母已剔掉 13 个没有 `.entry` 的 spike 产物 —— 它们**永远过不了**，`lower_coverage.py`
+> 现在单独报数；老写法 `37/99` 里含 13 个不可能项。）
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
 > 真做了 `add.s64/u64` 又回 **13** → `mov.b32` **13 → 20** → `%ntid` **20 → 22** →
 > shared 访存 + shared 符号 **22 → 22** → `bar.sync` **22 → 25** →
@@ -149,10 +151,10 @@
 > `mov` reg 4→0、mad 5→0），**最后一步是真解锁**：`tests/e2e_incrdecr` +
 > `spike_gaps/incrdecr_e2e`（`cvt.rn.f32.s32`）、`tests/template_device_naming`
 > （`cvt.rn.f32.u32`）。）
-> 其中 86 个是真 kernel，13 个是没有 `.entry` 的 spike 产物。
 > 当前头号阻塞（**按「基础功能」归类，见上面那一节**）：
-> **`cvta.shared.u64` 4**、**内联汇编块 `{` 3**（→ ④ device call）、
-> **全局符号 3**（→ ⑥）；
+> **`cvta.shared.u64` 4**、**`st.param` 3**（device call 块里 —— 以前假报成「不支持的语句：{」，
+> 2026-12-20 复用 `ptx/statement` 的语句切分后**报错指向块里的真指令**）、
+> **`fma.rn.f32` 3**、**全局符号 3**（→ ⑥）；
 > 以及指令类：`cvt.*` 剩 5（`sN.sN` 2 + `rn.fN.fN` 2 + `uN.uN` 1）、`prmt.b32` 2、
 > `cp.async` 2、`abs.s32` 2、`ld.global.u64` 2、`sqrt.rn.f32` 2、
 > `wmma` 1、`trap` 1、`not.b32` 1。
@@ -218,6 +220,15 @@
 > 且 `%SPL` 不是合法虚拟寄存器名（`split_vreg` 要求以数字结尾）。
 > 5 个产物卡在这里，**链很长**（st.local + atom.global + 内联汇编块 `{`）。
 
+- [x] **架构整理（P0）**（2026-12-20）—— 三条都不是「加指令」，是把**同一件事的重复实现**收掉：
+      ① **参数偏移**：`ptx/param_layout` 当唯一实现（原来 lower 只在写了 `.align` 才对，
+         `.u32,.u64` 里 u64 落到 0x164 而 ptxas 是 **0x168** —— 静默错值，见上面
+         `spike/param-layout/`）；`cubin/nv_info` 也改成调它。
+      ② **语句切分**：`lower` 复用 `ptx/statement`（`instruction_positions` +
+         `instruction_operands`）→ `{ … }` 不再被当成语句头（首错 `{` → `st.param`）。
+      ③ **`spike/README.md` 索引**（31 个目录）+ `lower_coverage.py` 分母剔掉 13 个没有
+         `.entry` 的产物（`37/99` → **`37/86`**）。
+      `make check` 48 → 49（新增 `test_param_layout`）；两次反向验证（不对齐 / 丢 `@%p`）。
 - [x] **`mov.pred %pX, 0|-1|%pY` → ISETP**（2026-12-20）—— **覆盖率 36 → 37**
       （+1，`spike/logic_ptr.ptx`）。**SASS 没有谓词搬移指令** → 三种形态都编成 ISETP：
       0 → `ISETP.NE.U32.AND Px, PT, RZ, RZ, PT`（RZ≠RZ ⇒ 假）、-1 → `.EQ`（真）、

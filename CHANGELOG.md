@@ -5,7 +5,28 @@
 
 ## [Unreleased]
 
+### Fixed
+
+- **参数偏移算错（`(.u32, .u64)` 里 u64 落到 0x164 而不是 0x168）—— 静默错值（2026-12-20）**。
+  根因是**同一件事有两份实现、两套规则**：`codegen/lower.cpp: collect_params`（只在写了
+  `.align` 才对）与 `cubin/nv_info.cpp: param_offsets`（按 size 对齐）。ptxas 实测
+  （`spike/param-layout/`）的规则是：显式 `.align` 优先；`.b8[N]` 数组默认只到 **4**；
+  标量按自身大小（u64 → 8）。现在**唯一实现**在 `include/ctxas/ptx/param_layout.hpp`
+  + `src/ptx/param_layout.cpp`，两处都调它。判据：`tests/unit/test_param_layout.cpp`（5 组）
+  + `test_lower` 的 `check_param_offsets`（必须见 `0x168`、不得见 `0x164`）+ 反向验证。
+  ⚠️ 现成的受害产物：`hacc/build/tests/e2e_byte_perm_funnel.ptx`（`.u64,.u64,.u32,.u64,…`）
+  —— 它还卡在 `prmt.b32`，所以这个错**还没在 e2e 上暴露**。
+
 ### Changed
+
+- **`lower` 的语句切分复用 `ptx/statement`（2026-12-20）** —— 删掉自己那套按 `;` 切
+  （`is_decl` 一起删了）。收益：`{ … }` 的 device-call 块以前被当成**语句头**，报
+  「不支持的语句：{」；现在报错指向块里的真指令（3 个产物的首错从 `{` 变成 `st.param`）。
+  复用还顺带接上了它处理过的向量操作数逗号 / 标签 / 块花括号。判据：`test_lower` 的
+  `check_block_statement` + 反向验证（丢掉 `@%p` 前缀 → 3 条 e2e 红）。
+- **`lower_coverage.py` 的分母**：剔掉 13 个没有 `.entry` 的 spike 产物（它们**永远过不了**）
+  —— `37/99` → **`37/86（43%）`**；`--baseline` 语义不变（数的是能 lower 的个数）。
+- **新增 [`spike/README.md`](spike/README.md)**：31 个探针目录的索引（结论一句话 + 重跑命令）。
 
 - **64 位算术 / 比较 / 存储改成「明确报错」（2026-12-13）** —— 修的是**静默错值**。
   `emit_arith` / `emit_setp` / `emit_st_global` 对 64 位源都只发**一条** 32 位指令

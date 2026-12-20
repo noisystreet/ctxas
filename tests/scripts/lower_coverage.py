@@ -63,10 +63,16 @@ def main() -> int:
         print(f"SKIP: {root} 下没有 .ptx 产物")
         return SKIP
 
+    # 有 13 个产物是 **spike 产物**（没有 `.entry`）—— `ctxas lower` 只做带 kernel 的 PTX，
+    # 它们**永远过不了**。混在分母里会把覆盖率压得没意义（37/99 里有 13 个不可能项），
+    # 所以剔出去单独报数。判据只看文本里有没有 `.entry`（与 `grep -l` 同款）。
+    kernels = [p for p in ptxs if ".entry" in p.read_text(encoding="utf-8", errors="ignore")]
+    non_kernel = len(ptxs) - len(kernels)
+
     ok = 0
     blockers: collections.Counter[str] = collections.Counter()
     failed: list[tuple[Path, str]] = []
-    for ptx in ptxs:
+    for ptx in kernels:
         r = subprocess.run([str(ctxas), "lower", str(ptx)],
                            capture_output=True, text=True)
         if r.returncode == 0:
@@ -76,9 +82,11 @@ def main() -> int:
         blockers[why] += 1
         failed.append((ptx, why))
 
-    total = len(ptxs)
+    total = len(kernels)
     print(f"能 lower：{ok} / {total}（{ok * 100 // total}%）")
     print(f"卡住：{total - ok}")
+    if non_kernel:
+        print(f"（另有 {non_kernel} 个产物没有 .entry —— spike 产物，不计入分母）")
     if blockers:
         print(f"\n头号阻塞（前 {args.top} 条，按第一条错误归类）：")
         for why, n in blockers.most_common(args.top):
