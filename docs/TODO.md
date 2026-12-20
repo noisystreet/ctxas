@@ -261,6 +261,18 @@
       **覆盖率没变**（`e2e_round_fma` 还差 `abs.f32` 与 `FSETP`，见下）。与 F2I 同形
       （源在 w1、byte3 恒 0），`w2 = 0x00201000 | (舍入 << 14)`（比 F2I 少「有符号」位）。
       四件套齐；golden `frnd.txt`（4 行）+ `check_frnd`。
+- [ ] **⬛ `st.param` 不是独立一步：它属于 device call ABI**（2026-12-21 探过，
+      `spike/call/`）—— 头号阻塞 4 个，但 `st.param` **没有自己的指令**：参数落
+      param bank（callee 的 `ld.param` 读同一格），`call.uni` → `CALL.REL.NOINC`、
+      `.func` 的 `ret` → `RET.REL.NODEC R2 (k)`（返回地址在 R2）。所以「只做 st.param」
+      做不了也涨不了覆盖率。
+      被堵的 4 个出路不同：`e2e_device_call`（三个直线算术 callee）**能靠 PTX 级内联**
+      救（+1）；`vprintf_ok`（外部，无 body）、`e2e_recursion`、`shapes`（递归）内联
+      救不了 → 要真 ABI。
+      两条路：① 内联（+1，中等工作量）；② device call ABI（+4，剩余项里最大的一件：
+      新 op + param bank 槽位 + 返回地址 + cubin 多函数 + 容器）。**先别从这下手**。
+      → 趁手的小件：**`sub.s64` 3** / **`mov` 符号立即数 3** / `ld.global.u64` 2 /
+      `cvt.rn.f16.f32` 2 / `sqrt.rn.f32` 2 / `cp.async` 2。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址
