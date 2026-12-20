@@ -429,6 +429,40 @@ ParseResult parse_shfr(const std::string& mnemonic, const std::string& operands)
     return result;
 }
 
+// `IMNMX Rd, Ra, Rb|0x.., !PT|PT`（`max.s32/u32` / `min.s32/u32`，2026-12-20）：
+// dst = w0.byte2、Ra = w0.byte3、Rb = w1（立即数 / 寄存器）；`!PT` = max、`PT` = min。
+// `.U32` 那档是无符号（w2 少一个 0x200）。
+ParseResult parse_imnmx(const std::string& mnemonic, const std::string& operands) {
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    if (ops.size() != 4 || (ops[3] != "!PT" && ops[3] != "PT")) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::Imnmx;
+    insn.dst = parse_reg(ops[0]);
+    insn.src_tail = parse_reg(ops[1]);
+    if (insn.dst < 0 || insn.src_tail < 0) {
+        return result;
+    }
+    insn.imnmx_max = ops[3] == "!PT";
+    insn.src_unsigned = mnemonic.find(".U32") != std::string::npos;
+    const int rb = parse_reg(ops[2]);
+    if (rb >= 0) {
+        insn.src2_reg = rb;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_hex(ops[2], imm)) {
+            return result;
+        }
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
 ParseResult parse_reg_insn(const std::string& mnemonic, const std::string& operands) {
     if (mnemonic.rfind("I2F", 0) == 0) {
         return parse_i2f(mnemonic, operands);
@@ -757,6 +791,10 @@ bool parse_special(const std::string& mnemonic, const std::string& operands, Par
     }
     if (mnemonic == "S2R") {
         out = parse_s2r_ops(split_operands(operands));
+        return true;
+    }
+    if (mnemonic.rfind("IMNMX", 0) == 0) {
+        out = parse_imnmx(mnemonic, operands);
         return true;
     }
     if (mnemonic.rfind("SHF.R", 0) == 0) {

@@ -19,6 +19,16 @@
 
 ### Added
 
+- **`max/min.s32/u32` → `IMNMX[.U32] Rd, Ra, Rb, !PT|PT`（2026-12-20）** ——
+  `make check` **44 → 46**；**`lower` 覆盖率 35 → 36**（+1，`tests/e2e_scalar_kernel`）。
+  字段（`spike/imnmx/` 实测）：w0 opcode `0x7817`（立即数）/ `0x7217`（寄存器）—— 就是
+  `0x7a17` 按源类型清 bit9/bit11（与 IADD3 同一套）；w2 = `0x03800000`
+  | **`0x04000000` = max**（`!PT`）| **`0x200` = 有符号**（四种组合都实测）。
+  新增 `Op::Imnmx` + `Insn::imnmx_max`；`emit_imnmx`（`max.f32` 等明确报错）+ `parse_imnmx`
+  + `format_imnmx`；`word2_special` 的 I2F/SHF.R 两分支抽成 `word2_unary`（压 CCN）。
+  golden `imnmx.txt` 五行；e2e `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e`。
+  三次反向验证（w2 的 max 位 / lower 忽略 max 标志 / lower 忽略 unsigned）都先红后绿。
+
 - **`shr.s32/u32` → `SHF.R.{S32,U32}.HI Rd, RZ, <位移量>, Rs`（2026-12-20）** ——
   `make check` **42 → 44**；**`lower` 覆盖率 34 → 35**（+1，`tests/e2e_bitwise`）。
   字段（`spike/shr/` 实测）：opcode **`0x7819`**（立即数位移）/ **`0x7219`**（寄存器位移）、

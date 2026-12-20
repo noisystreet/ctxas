@@ -35,6 +35,8 @@
 | `min_cvt_u32.ptx` | **无符号整数 → f32**（`cvt.rn.f32.u32` → `I2F.U32 Rd, Rs`）：n = 3000000000（> 2^31）→ `0x4F32D05E`；少了 w2 的 0x400 就变负 |
 | `min_shr_u32.ptx` | **逻辑右移**（`shr.u32` → `SHF.R.U32.HI Rd, RZ, 0x2, Rs`）：n = 0xFFFFFFF0 → `0x3FFFFFFC` = 1073741820；按算术右移编就变成 0xFFFFFFFC |
 | `min_shr_s32.ptx` | **算术右移**（`shr.s32` → `SHF.R.S32.HI`）：n = 0xFFFFFFF0（= -16）→ -4 → 4294967292 |
+| `min_imnmx_max_s32.ptx` | **有符号 max**（`max.s32 %r, %r, 7` → `IMNMX …, 0x7, !PT`）：n = -4 → 7；按无符号编会得 4294967292、按 min 编会得 -4 |
+| `min_imnmx_max_u32.ptx` | **无符号 max**（`max.u32` → `IMNMX.U32`）：n = 4294967292 → 4294967292；按有符号编会得 7 |
 
 ## 刷新正例的方法
 

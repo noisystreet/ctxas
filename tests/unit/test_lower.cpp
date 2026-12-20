@@ -1042,6 +1042,48 @@ void check_shr() {
     CHECK(saw_s32);
 }
 
+// `max.s32/u32` / `min.s32/u32` → `IMNMX[.U32] Rd, Ra, Rb, !PT|PT`（2026-12-20）：
+//   字段与 IADD3 同一套（dst = byte2、Ra = byte3、Rb = w1）；`!PT` = max、`PT` = min。
+// 判据（形态档）：max.s32 的寄存器源那条要打 `!PT`；min.u32 的立即数那条要打
+// `IMNMX.U32 … 0x7, PT`（**符号位 / max-min 都藏在 w2**，所以两条都要断到）。
+void check_imnmx() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<5>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    add.s32 %r2, %r1, 1;
+    max.s32 %r3, %r1, %r2;
+    min.u32 %r4, %r3, 7;
+    st.global.u32 [%rd1], %r4;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_max = false;
+    bool saw_min_u32 = false;
+    for (const std::string& line : got) {
+        if (line.rfind("IMNMX ", 0) == 0 && line.find("!PT") != std::string::npos) {
+            saw_max = true;
+        }
+        if (line.rfind("IMNMX.U32 ", 0) == 0 && line.find("0x7") != std::string::npos &&
+            line.size() >= 2 && line.compare(line.size() - 2, 2, "PT") == 0 &&
+            line.find("!PT") == std::string::npos) {
+            saw_min_u32 = true;
+        }
+    }
+    CHECK(saw_max);
+    CHECK(saw_min_u32);
+}
+
 // 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
 void check_global_symbol_rejected() {
     const std::string ptx = R"PTX(
@@ -1436,6 +1478,7 @@ int main() {
     check_mad();
     check_cvt();
     check_shr();
+    check_imnmx();
 
     return ctxas::test::summary("lower");
 }

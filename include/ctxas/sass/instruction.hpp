@@ -132,6 +132,15 @@ enum class Op : std::uint16_t {
     // w2 = 0x00201000 | (signed << 10) | (round << 14)：有符号多 0x400；
     // 舍入 rn=0 / rm=1 / rp=2 / rz=3（四种都实测过，见 spike/i2f/README.md）。
     I2F = 0x7306,
+    // IMNMX：`max.s32/u32` / `min.s32/u32`（2026-12-20 实测 spike/imnmx/）：
+    //   `IMNMX     R7, R0, R5, !PT` → w0=0x00077217 w1=0x00000005 w2=0x07800200  （max.s32）
+    //   `IMNMX     R9, R0, R5, PT`  → w2=0x03800200                              （min.s32）
+    //   `IMNMX.U32 R7, R0, R5, !PT` → w2=0x07800000                              （max.u32）
+    //   `IMNMX     R11, R0, 0x7, !PT` → w0=0x000b7817 w1=0x00000007              （立即数源）
+    // 字段与 IADD3 **同一套**：dst = w0.byte2、Ra = w0.byte3、Rb = w1（立即数 / 寄存器，
+    // opcode 的 bit9 / bit11 按源类型清）；w2 = 0x03800000 | (max ? 0x04000000 : 0)
+    // | (有符号 ? 0x200 : 0)。
+    Imnmx = 0x7a17,
     // SHF.R（`shr.s32` / `shr.u32`，2026-12-20 实测 spike/shr/）：
     //   `SHF.R.U32.HI R7, RZ, 0x2, R0`  → w0=0xff077819 w1=0x00000002 w2=0x00011600
     //   `SHF.R.U32.HI R15, RZ, R5, R0`  → w0=0xff0f7219 w1=0x00000005 w2=0x00011600
@@ -263,6 +272,8 @@ struct Insn {
     /// = 0x400；`shr.u32` 的 `SHF.R.U32.HI` 用 w2 的 bit 9 = 0x200）——
     /// 字段名取「语义」不取「哪一位」，位域由各 op 的编码函数自己定。
     bool src_unsigned = false;
+    /// 仅 Imnmx：`max.*`（w2 的 bit 26 = 0x04000000）—— `false` = `min.*`（SASS 的 `PT` 那一档）。
+    bool imnmx_max = false;
     /// 仅 Iadd3：**进位输出谓词**（64 位加法的低半）。0..7，**7 = 不写进位** —— 那一档
     /// 的 word2 正好回到普通 IADD3 的 0x07ffe0ff（见 encode.cpp 的 iadd3_word2）。
     std::uint8_t carry_out = 7;

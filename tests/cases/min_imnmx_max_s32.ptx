@@ -1,0 +1,23 @@
+//
+// `max.s32`（→ `IMNMX Rd, Ra, 0x7, !PT`）的真机 e2e：out[0] = max(n, 7)（**有符号**比较）。
+//
+// 取 n = 4294967292（= -4 的补码）：
+//   有符号 max(-4, 7) = 7
+//   若误按无符号编（少了 w2 的 0x200）→ max(4294967292, 7) = 4294967292 → 立刻红
+//   若误按 min 编（w2 的 0x04000000 没了）→ -4 → 4294967292 → 也红
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+	.reg .b64 %rd<2>;
+	.reg .b32 %r<4>;
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	max.s32 %r2, %r1, 7;
+	st.global.u32 [%rd1], %r2;
+	ret;
+}

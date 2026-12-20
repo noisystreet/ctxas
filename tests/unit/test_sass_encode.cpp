@@ -123,6 +123,8 @@ const char* const kGoldenFiles[] = {
     "i2f",
     // SHF.R（`shr.s32/u32`）：源在 w2 低字节、位移量在 w1、byte3 恒 RZ。
     "shf_r",
+    // IMNMX（`max/min.s32/u32`）：w2 的 bit26 = max、bit9 = 有符号。
+    "imnmx",
 };
 
 int main() {

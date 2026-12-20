@@ -127,7 +127,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 35)
+            $<TARGET_FILE:ctxas> --baseline 36)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
@@ -219,6 +219,19 @@ add_test(NAME u32_shr_s32_e2e
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_shr_s32.ptx" 4294967280 4294967292)
 set_tests_properties(u32_shr_s32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# max.s32 → IMNMX Rd, Ra, 0x7, !PT：n = 4294967292（= -4）→ 有符号 max(-4, 7) = 7。
+# 无符号编法会得 4294967292、min 会得 -4 → 都能被这一条抓到。
+add_test(NAME u32_imnmx_max_s32_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_imnmx_max_s32.ptx" 4294967292 7)
+set_tests_properties(u32_imnmx_max_s32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# max.u32 → IMNMX.U32：同一个 n，无符号 max = 4294967292（有符号编法会得 7）。
+add_test(NAME u32_imnmx_max_u32_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_imnmx_max_u32.ptx" 4294967292 4294967292)
+set_tests_properties(u32_imnmx_max_u32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # rebuild-cubin 的三种组合回归（自己组装的 cubin 必须能被 driver 接受）。
 # 缺 nvcc / 无卡时脚本返回 77，ctest 记 SKIP。

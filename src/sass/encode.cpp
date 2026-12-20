@@ -91,7 +91,7 @@ EncodeError validate(const Insn& insn) {
 // 一律清位会把它们改坏（0x7424 & ~0x200 = 0x7224）。
 std::uint32_t apply_src_type_bits(std::uint32_t opcode, const Insn& insn) {
     const bool typed_src = insn.op == Op::Iadd3 || insn.op == Op::Lop3 || insn.op == Op::ShfL ||
-                           insn.op == Op::ImadWide;
+                           insn.op == Op::ImadWide || insn.op == Op::Imnmx;
     if (!typed_src) {
         return opcode;
     }
@@ -331,6 +331,34 @@ std::uint32_t word3_for(const Insn& insn) {
     return kControlWord;
 }
 
+// 「单源 / 比较选择」类的 w2（I2F / SHF.R / IMNMX）—— 抽出来压 `word2_special` 的 CCN
+// （它已经顶到 10 的上限）。三个 op 的 w2 都是「固定骨架 + 有符号位 + 自己的小字段」。
+bool word2_unary(const Insn& insn, std::uint32_t& out) {
+    if (insn.op == Op::I2F) {
+        // w2 骨架 0x00201000（无符号）/ 0x00201400（有符号，bit 10 = 0x400）；
+        // 舍入 rn=0 / rm=1 / rp=2 / rz=3 落在 bit 14..15（spike/i2f/ 四种都实测）。
+        // ctxas 只发 `.rn`（hacc 只产这一种）—— 别的舍入模式在 lower 层就明确报错。
+        out = insn.src_unsigned ? 0x00201000u : 0x00201400u;
+        return true;
+    }
+    if (is_shfr(insn.op)) {
+        // w2 = 0x00011400（S32）/ 0x00011600（U32，bit 9 = 0x200）| **源寄存器（低字节）**。
+        // 实测 spike/shr/：`SHF.R.S32.HI R9, RZ, 0x2, R0` → 0x00011400；
+        //                   `SHF.R.U32.HI R7, RZ, 0x2, R0` → 0x00011600。
+        out = 0x00011400u | (insn.src_unsigned ? 0x200u : 0u) |
+              static_cast<std::uint32_t>(insn.rc_reg);
+        return true;
+    }
+    if (insn.op == Op::Imnmx) {
+        // w2 = 0x03800000（min）| 0x04000000（max）| 0x200（有符号）—— 四种组合都实测
+        // （spike/imnmx/）：max.s32 0x07800200 / min.s32 0x03800200 /
+        //                   max.u32 0x07800000 / min.u32 0x03800000。
+        out = 0x03800000u | (insn.imnmx_max ? 0x04000000u : 0u) | (insn.src_unsigned ? 0u : 0x200u);
+        return true;
+    }
+    return false;
+}
+
 // word2 的「特殊 op」分支（S2R / BarSync / ISETP / 浮点）。
 // 抽出来压 word2_for 的 CCN（加 BarSync 后它到了 12，上限 10）。
 // 返回 true = 已处理（`out` 是结果）；false = 交给访存/寄存器型路径。
@@ -345,19 +373,7 @@ bool word2_special(const Insn& insn, std::uint32_t& out) {
         out = kBarSyncWord2;
         return true;
     }
-    if (insn.op == Op::I2F) {
-        // w2 骨架 0x00201000（无符号）/ 0x00201400（有符号，bit 10 = 0x400）；
-        // 舍入 rn=0 / rm=1 / rp=2 / rz=3 落在 bit 14..15（spike/i2f/ 四种都实测）。
-        // ctxas 只发 `.rn`（hacc 只产这一种）—— 别的舍入模式在 lower 层就明确报错。
-        out = insn.src_unsigned ? 0x00201000u : 0x00201400u;
-        return true;
-    }
-    if (is_shfr(insn.op)) {
-        // w2 = 0x00011400（S32）/ 0x00011600（U32，bit 9 = 0x200）| **源寄存器（低字节）**。
-        // 实测 spike/shr/：`SHF.R.S32.HI R9, RZ, 0x2, R0` → 0x00011400；
-        //                   `SHF.R.U32.HI R7, RZ, 0x2, R0` → 0x00011600。
-        out = 0x00011400u | (insn.src_unsigned ? 0x200u : 0u) |
-              static_cast<std::uint32_t>(insn.rc_reg);
+    if (word2_unary(insn, out)) {
         return true;
     }
     if (is_isetp(insn.op)) {
@@ -664,6 +680,14 @@ std::string format_shfr(const Insn& insn) {
     return out;
 }
 
+// `IMNMX Rd, Ra, Rb, !PT`（max）/ `… , PT`（min）；无符号那档写成 `IMNMX.U32`。
+std::string format_imnmx(const Insn& insn) {
+    std::string out = std::string("IMNMX") + (insn.src_unsigned ? ".U32" : "");
+    out += " " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + src_of(insn) + ", ";
+    out += insn.imnmx_max ? "!PT" : "PT";
+    return out;
+}
+
 // to_string 的「特殊 op」分支（BarSync / S2R / ISETP / Bra / ULDC / I2F / 浮点）。
 // 抽出来压 `to_string` 的 CCN（加 I2F 后它就要越 10 的上限了）。
 bool to_string_special(const Insn& insn, std::string& out) {
@@ -693,6 +717,10 @@ bool to_string_special(const Insn& insn, std::string& out) {
     }
     if (is_shfr(insn.op)) {
         out = format_shfr(insn);
+        return true;
+    }
+    if (insn.op == Op::Imnmx) {
+        out = format_imnmx(insn);
         return true;
     }
     if (is_fp_arith(insn.op)) {

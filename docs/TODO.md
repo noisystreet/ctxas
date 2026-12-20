@@ -12,10 +12,10 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **44/44**，零 SKIP |
+| `make check` | **46/46**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
-| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e`；无卡时记 SKIP（rc=77） |
+| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
 
 ## M0 · PTX 校验（✅ 规则面完成 2026-12-13）
@@ -135,15 +135,15 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-20 复测，`shr` → SHF.R 后）**：把 hacc `build/` 下 99 个产物喂
-> `ctxas lower`，只看**第一条**错误 —— **35 个能 lower**。
+> **覆盖率的量法（2026-12-20 复测，`max` → IMNMX 后）**：把 hacc `build/` 下 99 个产物喂
+> `ctxas lower`，只看**第一条**错误 —— **36 个能 lower**。
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
 > 真做了 `add.s64/u64` 又回 **13** → `mov.b32` **13 → 20** → `%ntid` **20 → 22** →
 > shared 访存 + shared 符号 **22 → 22** → `bar.sync` **22 → 25** →
 > 谓词按使用分配 + 访存偏移 **25 → 25** → `.u32` shared 标量 + 符号名做地址 **25 → 28** →
 > struct 参数 + 向量加载 **28 → 31** → 谓词复用 **31 → 31** → `%SPL` + local **31 → 31** →
 > `mov` reg-reg + ⑤ 去声明数门槛 **31 → 31** → `mad.lo.s32` **31 → 31** →
-> `cvt.rn.f32.s32/u32`（I2F）**31 → 34** → `shr.s32/u32`（SHF.R）**34 → 35**。
+> `cvt.rn.f32.s32/u32`（I2F）**31 → 34** → `shr.s32/u32`（SHF.R）**34 → 35** → `max/min.s32/u32`（IMNMX）**35 → 36**。
 > 后六步里前五步是**阻塞下移**（谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、
 > `mov` reg 4→0、mad 5→0），**最后一步是真解锁**：`tests/e2e_incrdecr` +
 > `spike_gaps/incrdecr_e2e`（`cvt.rn.f32.s32`）、`tests/template_device_naming`
@@ -153,7 +153,7 @@
 > **`mov.pred` 4**、**`cvta.shared.u64` 4**、**内联汇编块 `{` 3**（→ ④ device call）、
 > **全局符号 3**（→ ⑥）；
 > 以及指令类：`cvt.*` 剩 5（`sN.sN` 2 + `rn.fN.fN` 2 + `uN.uN` 1）、`prmt.b32` 2、
-> `cp.async` 2、`abs.s32` 2、`max.s32` 2、`ld.global.u64` 2、`sqrt.rn.f32` 2、
+> `cp.async` 2、`abs.s32` 2、`ld.global.u64` 2、`sqrt.rn.f32` 2、
 > `wmma` 1、`trap` 1、`not.b32` 1。
 >
 > **下一步**：**`mov.pred`**（4 —— ⚠️ 实测只有 `spike/logic_ptr` 是「mov.pred 之后就能过」，
@@ -218,6 +218,20 @@
 > 且 `%SPL` 不是合法虚拟寄存器名（`split_vreg` 要求以数字结尾）。
 > 5 个产物卡在这里，**链很长**（st.local + atom.global + 内联汇编块 `{`）。
 
+- [x] **`max/min.s32/u32` → `IMNMX[.U32] Rd, Ra, Rb, !PT|PT`**（2026-12-20）——
+      **覆盖率 35 → 36**（+1，`tests/e2e_scalar_kernel`）。
+      字段（`spike/imnmx/` 实测）：w0 opcode `0x7817`（立即数）/ `0x7217`（寄存器）——
+      就是 `0x7a17` 按源类型清 bit9/bit11（**与 IADD3 同一套**，所以 `apply_src_type_bits`
+      的 typed_src 列表加 `Imnmx` 就行）；w2 = `0x03800000`
+      | **`0x04000000` = max**（`!PT`）| **`0x200` = 有符号**（四种组合都实测）。
+      新增 `Op::Imnmx` + `Insn::imnmx_max`；`emit_imnmx`（`max.f32` 等明确报错）+
+      `parse_imnmx` + `format_imnmx`。
+      ⚠️ 顺带把 `word2_special` 的 I2F / SHF.R 两分支抽成 `word2_unary`（它已顶到 CCN 10）。
+      ⚠️ ptxas 会**交换 max 的操作数**（`max.s32 %r, %r, 0` → `IMNMX R5, RZ, R0, !PT`）；
+      ctxas 不学它，发 `IMNMX Rd, Ra, 0x0, !PT` —— 语义等价。
+      判据：golden `imnmx.txt` 五行 + `test_lower` 的 `check_imnmx` + 真机
+      `u32_imnmx_max_s32_e2e`（-4 → 7）+ `u32_imnmx_max_u32_e2e`（4294967292 → 4294967292）
+      + 反向验证三次（w2 的 max 位 / lower 忽略 max 标志 / lower 忽略 unsigned）。
 - [x] **`shr.s32/u32` → `SHF.R.{S32,U32}.HI Rd, RZ, <位移量>, Rs`**（2026-12-20）——
       **覆盖率 34 → 35**（+1，`tests/e2e_bitwise`）。
       字段（`spike/shr/` 实测）：opcode **`0x7819`**（位移量是立即数）/ **`0x7219`**（寄存器）、

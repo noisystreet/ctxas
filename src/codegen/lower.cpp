@@ -925,6 +925,9 @@ class Emitter {
     // `shr.s32/u32` → `SHF.R.*.HI`（2026-12-20）。
     bool emit_shr(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::string& why);
+    // `max/min.s32/u32` → `IMNMX[.U32]`（2026-12-20）。
+    bool emit_imnmx(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                    std::string& why);
     // `mul.wide.*` / `mad.*` 的专属路径（true = 已处理）。
     bool emit_arith_special(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                             bool& ok, std::string& why);
@@ -1660,8 +1663,8 @@ bool Emitter::emit_bar_sync(const std::vector<Token>& t, std::size_t begin, std:
 // PTX 算术助记符 → (SASS op, LUT)。`sub` 不换 opcode，靠 negate 位。
 // 算术助记符判定。抽出来是为了让 `emit_stmt` 的分派链不至于把 CCN 顶穿。
 bool is_arith(const std::string& head) {
-    static const char* kPrefixes[] = {"add.", "sub.", "and.", "or.", "xor.",
-                                      "shl.", "shr.", "mul.", "mad."};
+    static const char* kPrefixes[] = {"add.", "sub.", "and.", "or.",  "xor.", "shl.",
+                                      "shr.", "mul.", "mad.", "max.", "min."};
     for (const char* prefix : kPrefixes) {
         if (head.rfind(prefix, 0) == 0) {
             return true;
@@ -1768,6 +1771,10 @@ bool Emitter::emit_arith_special(const std::vector<Token>& t, std::size_t begin,
     }
     if (t[begin].text.rfind("shr.", 0) == 0) {
         ok = emit_shr(t, begin, end, why);
+        return true;
+    }
+    if (t[begin].text.rfind("max.", 0) == 0 || t[begin].text.rfind("min.", 0) == 0) {
+        ok = emit_imnmx(t, begin, end, why);
         return true;
     }
     return false;
@@ -2012,6 +2019,51 @@ bool Emitter::emit_shr(const std::vector<Token>& t, std::size_t begin, std::size
         insn.imm_is_const = false;
     }
     insn.src_unsigned = head == "shr.u32";
+    insns.push_back(insn);
+    return true;
+}
+
+// `max.s32 %r4, %r3, 0;` / `min.u32 %r5, %r4, %r3;` → `IMNMX[.U32] Rd, Ra, Rb, !PT|PT`
+// （2026-12-20，spike/imnmx/）。字段与 IADD3 **同一套**：dst = w0.byte2、Ra = w0.byte3、
+// Rb = w1（立即数 / 寄存器，opcode 的 bit9 / bit11 按源类型清）；
+// w2 = 0x03800000 | (max ? 0x04000000 : 0) | (有符号 ? 0x200 : 0)。
+// 只认 s32 / u32 四种（hacc 就产这四种）；`max.f32` 等明确报错。
+bool Emitter::emit_imnmx(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                         std::string& why) {
+    const std::string& head = t[begin].text;
+    if (head != "max.s32" && head != "max.u32" && head != "min.s32" && head != "min.u32") {
+        why = "不支持的 max/min 形态：" + head;
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "max/min 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::Imnmx;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.src_tail = reg_of(t[begin + 3].text, why);
+    if (insn.src_tail < 0) {
+        return false;
+    }
+    insn.imnmx_max = head.rfind("max.", 0) == 0;
+    insn.src_unsigned = head.find(".u32") != std::string::npos;
+    std::string ignored;
+    const int rb = reg_of(t[begin + 5].text, ignored);
+    if (rb >= 0) {
+        insn.src2_reg = rb;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "max/min 的第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
     insns.push_back(insn);
     return true;
 }
