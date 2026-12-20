@@ -125,6 +125,8 @@ const char* const kGoldenFiles[] = {
     "shf_r",
     // IMNMX（`max/min.s32/u32`）：w2 的 bit26 = max、bit9 = 有符号。
     "imnmx",
+    // ISETP 的合并谓词（`mov.pred` 落地的副产物）：w2 的 bit23..25，7 = PT。
+    "isetp_combine",
 };
 
 int main() {

@@ -377,9 +377,10 @@ bool word2_special(const Insn& insn, std::uint32_t& out) {
         return true;
     }
     if (is_isetp(insn.op)) {
-        // 骨架 0x03f00070；比较码在 bit 12..14（`code << 12`），目标谓词在 bit 17..19。
-        // 依据 spike/sass-pred/probe_cmpcode.py 的改字节实测。
-        out = kIsetpWord2 | (static_cast<std::uint32_t>(insn.cmp) << 12) |
+        // 骨架 0x03f00070；比较码在 bit 12..14（`code << 12`），目标谓词在 bit 17..19，
+        // **合并谓词在 bit 23..25**（7 = PT，骨架里已经是 7 —— 见 spike/movpred/ 的改字节实测）。
+        out = (kIsetpWord2 & ~(7u << 23)) | (static_cast<std::uint32_t>(insn.isetp_combine) << 23) |
+              (static_cast<std::uint32_t>(insn.cmp) << 12) |
               (static_cast<std::uint32_t>(insn.dst) << 17);
         return true;
     }
@@ -628,7 +629,12 @@ std::string format_isetp(const Insn& insn) {
     out += reg_name(insn.src_tail);
     out += ", ";
     out += src_of(insn);
-    out += ", PT";
+    out += ", ";
+    if (insn.isetp_combine == 7) {
+        out += "PT";
+    } else {
+        out += "P" + std::to_string(static_cast<int>(insn.isetp_combine));
+    }
     return out;
 }
 

@@ -12,6 +12,7 @@
 namespace ctxas::codegen {
 namespace {
 
+using sass::CmpCode;
 using sass::Insn;
 using sass::MemWidth;
 using sass::Op;
@@ -942,6 +943,9 @@ class Emitter {
     // `cvt.rn.f32.s32/u32` → I2F（整数 → f32，2026-12-19）。
     bool emit_cvt(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                   std::size_t end, std::string& why);
+    // `mov.pred %pX, 0|-1|%pY` → ISETP（SASS 没有谓词搬移，2026-12-20）。
+    bool emit_mov_pred(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why);
     bool emit_load(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                    std::size_t end, std::string& why);
     bool emit_ld_global(const std::string& head, const std::vector<Token>& t, std::size_t begin,
@@ -2337,6 +2341,51 @@ bool Emitter::emit_cvt(const std::string& head, const std::vector<Token>& t, std
     return true;
 }
 
+// `mov.pred %pX, 0;` / `mov.pred %pX, -1;` / `mov.pred %pX, %pY;`（2026-12-20）。
+//
+// SASS **没有谓词搬移指令** → 三种都编成 ISETP（实测见 spike/movpred/）：
+//   常量 0   → `ISETP.NE.AND Px, PT, RZ, RZ, PT`  （RZ ≠ RZ ⇒ 假）
+//   常量 -1  → `ISETP.EQ.AND Px, PT, RZ, RZ, PT`  （RZ == RZ ⇒ 真）
+//   复制 %pY → `ISETP.T.AND  Px, PT, RZ, RZ, Py`  （**cmp=T 恒真 AND 合并谓词=Py** ⇒ 结果 = Py）
+// 合并谓词在 w2 的 bit23..25（7 = PT）；ctxas 原来的 ISETP 骨架里那位就是 7（PT），
+// 所以老 golden 一字不改。
+bool Emitter::emit_mov_pred(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    if (t[begin].text != "mov.pred") {
+        why = "不支持的 mov.pred 形态：" + t[begin].text;
+        return false;
+    }
+    if (end - begin != 4) {
+        why = "mov.pred 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::IsetpReg;
+    const int pd = pred_of(t[begin + 1].text, why, true);
+    if (pd < 0) {
+        return false;
+    }
+    insn.dst = pd;              // ISETP 的 dst 是目标谓词号
+    insn.src_tail = sass::kRz;  // 第一源 RZ
+    insn.src2_reg = sass::kRz;  // 第二源 RZ（两个都 RZ —— 结果只由 cmp 码 / 合并谓词定）
+    std::string ignored;
+    const int src_pred = pred_of(t[begin + 3].text, ignored);
+    if (src_pred >= 0) {
+        insn.cmp = CmpCode::T;  // 恒真 AND 合并谓词 → 结果就是源谓词
+        insn.isetp_combine = static_cast<std::uint8_t>(src_pred);
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 3].text, imm)) {
+            why = "mov.pred 的源既不是谓词也不是常量：" + t[begin + 3].text;
+            return false;
+        }
+        // 0 = 假（`RZ ≠ RZ`）；非 0（PTX 写 `-1`，strtoul 得 0xffffffff）= 真（`RZ == RZ`）。
+        insn.cmp = imm == 0 ? CmpCode::NE : CmpCode::EQ;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
 bool Emitter::emit_stmt(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why) {
     if (begin >= end) {
@@ -2376,6 +2425,13 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
     }
     if (head.rfind("cvt.", 0) == 0) {
         return emit_cvt(head, t, b, end, why);
+    }
+    if (head.rfind("mov.pred", 0) == 0) {
+        if (pred != 7) {
+            why = "带谓词的 mov.pred 暂不支持：" + head;
+            return false;
+        }
+        return emit_mov_pred(t, b, end, why);
     }
     if (head == "bra" || head.rfind("bra.", 0) == 0) {
         return emit_bra(t, b, end, pred, pred_not, why);

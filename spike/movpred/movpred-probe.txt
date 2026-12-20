@@ -1,0 +1,27 @@
+## 基准（ptxas 产物）
+w2 = 0x03f03270  →  ISETP.LE.AND P0, PT, RZ, c[0x0][0x168], PT ;
+
+## 逐位翻转 w2（只列 nvdisasm 读法变了的位）
+bit  8 → ISETP.LE.AND.EX P0, PT, RZ, c[0x0][0x168], PT, PT ;
+bit  9 → ISETP.LE.U32.AND P0, PT, RZ, c[0x0][0x168], PT ;
+bit 10 → ISETP.LE.OR P0, PT, RZ, c[0x0][0x168], PT ;
+bit 11 → ISETP.LE.XOR P0, PT, RZ, c[0x0][0x168], PT ;
+bit 12 → ISETP.EQ.AND P0, PT, RZ, c[0x0][0x168], PT ;
+bit 13 → ISETP.LT.AND P0, PT, RZ, c[0x0][0x168], PT ;
+bit 14 → ISETP.T.AND P0, PT, RZ, c[0x0][0x168], PT ;
+bit 17 → ISETP.LE.AND P1, PT, RZ, c[0x0][0x168], PT ;
+bit 18 → ISETP.LE.AND P2, PT, RZ, c[0x0][0x168], PT ;
+bit 19 → ISETP.LE.AND P4, PT, RZ, c[0x0][0x168], PT ;
+bit 20 → ISETP.LE.AND P0, P6, RZ, c[0x0][0x168], PT ;
+bit 21 → ISETP.LE.AND P0, P5, RZ, c[0x0][0x168], PT ;
+bit 22 → ISETP.LE.AND P0, P3, RZ, c[0x0][0x168], PT ;
+bit 23 → ISETP.LE.AND P0, PT, RZ, c[0x0][0x168], P6 ;
+bit 24 → ISETP.LE.AND P0, PT, RZ, c[0x0][0x168], P5 ;
+bit 25 → ISETP.LE.AND P0, PT, RZ, c[0x0][0x168], P3 ;
+bit 26 → ISETP.LE.AND P0, PT, RZ, c[0x0][0x168], !PT ;
+bit 27 → ISETP.LE.AND P0, PT, RZ, cx[UR0][0x168], PT ;
+
+## round-trip：我们要发的三条（w0=0xff00720c w1=0xff w3=0x000fe400）
+常量假 ISETP.NE: w2=0x03f05070 → ISETP.NE.U32.AND P0, PT, RZ, RZ, PT ;
+常量真 ISETP.EQ: w2=0x03f02070 → ISETP.EQ.U32.AND P0, PT, RZ, RZ, PT ;
+复制   ISETP.T : w2=0x00f07070 → ISETP.T.U32.AND P0, PT, RZ, RZ, P1 ;

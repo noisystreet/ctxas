@@ -264,6 +264,12 @@ struct Insn {
     bool pred_not = false;
     // 仅 ISETP：比较码；`dst` 此时是**目标谓词**编号（0..7），不是寄存器。
     CmpCode cmp = CmpCode::EQ;
+    /// 仅 ISETP：**合并谓词**（文本里最后一个操作数）。7 = `PT`（默认 —— 老的 golden 全是它），
+    /// 0..6 = `Pn`。位域：w2 的 bit23..25（7 = PT），bit26 = 取反。
+    /// 实测见 spike/movpred/（改字节让 nvdisasm 判定）。
+    /// 用途：`mov.pred %pX, %pY` 用 `ISETP.T.AND Px, PT, RZ, RZ, Py` 编 —— cmp=T 恒真、
+    /// 与合并谓词 AND ⇒ 结果就是 Py（SASS 没有谓词搬移指令）。
+    std::uint8_t isetp_combine = 7;
     /// 仅 S2R：特殊寄存器编号（0x21 = SR_TID.X，0x25 = SR_CTAID.X …）。
     std::uint8_t sr = 0;
     /// 仅 ImadWide：`mul.wide.u32`（无符号）档。有符号/无符号只差 word2 的 bit 9。

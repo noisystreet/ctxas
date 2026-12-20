@@ -1084,6 +1084,70 @@ void check_imnmx() {
     CHECK(saw_min_u32);
 }
 
+// `mov.pred %pX, 0|-1|%pY` → 三条 ISETP（2026-12-20；SASS 没有谓词搬移指令）：
+//   0   → `ISETP.NE.U32.AND Px, PT, RZ, RZ, PT`（RZ≠RZ ⇒ 假）
+//   -1  → `ISETP.EQ.U32.AND Px, PT, RZ, RZ, PT`（RZ==RZ ⇒ 真）
+//   复制 → `ISETP.T.U32.AND  Px, PT, RZ, RZ, Py`（cmp=T 恒真 AND 合并谓词 ⇒ 结果 = Py）
+// 判据（形态档）：三条都必须出现（**合并谓词在 w2 的 bit23..25**，文本里就是最后一个操作数）。
+void check_mov_pred() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<4>;
+    .reg .pred %p<5>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    setp.ne.s32 %p1, %r1, 0;
+    mov.pred %p2, 0;
+    mov.pred %p3, -1;
+    mov.pred %p4, %p1;
+    mov.u32 %r2, 1;
+    @%p2 bra L1;
+    add.u32 %r2, %r2, 10;
+L1:
+    @%p3 bra L2;
+    add.u32 %r2, %r2, 100;
+L2:
+    @%p4 bra L3;
+    add.u32 %r2, %r2, 1000;
+L3:
+    st.global.u32 [%rd1], %r2;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_false = false;
+    bool saw_true = false;
+    bool saw_copy = false;
+    for (const std::string& line : got) {
+        if (line.rfind("ISETP.", 0) != 0) {
+            continue;
+        }
+        if (line.find("RZ, RZ, PT") != std::string::npos) {
+            if (line.find("ISETP.NE.") == 0) {
+                saw_false = true;
+            }
+            if (line.find("ISETP.EQ.") == 0) {
+                saw_true = true;
+            }
+        }
+        if (line.find("ISETP.T.") == 0 && line.find("RZ, RZ, P") != std::string::npos &&
+            line.find("RZ, RZ, PT") == std::string::npos) {
+            saw_copy = true;  // 合并谓词不是 PT → 复制那条
+        }
+    }
+    CHECK(saw_false);
+    CHECK(saw_true);
+    CHECK(saw_copy);
+}
+
 // 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
 void check_global_symbol_rejected() {
     const std::string ptx = R"PTX(
@@ -1479,6 +1543,7 @@ int main() {
     check_cvt();
     check_shr();
     check_imnmx();
+    check_mov_pred();
 
     return ctxas::test::summary("lower");
 }

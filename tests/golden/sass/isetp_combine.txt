@@ -1,0 +1,9 @@
+# ISETP 的**合并谓词**（最后一个操作数）—— 2026-12-20，`mov.pred` 落地的副产物。
+# 位域：w2 的 bit23..25（7 = PT）、bit26 = 取反 —— 由 spike/movpred/ 的改字节实测得
+#   （翻转每一位看 nvdisasm 怎么念：bit23..25 → P6/P5/P3，bit26 → `!PT`）。
+# ⚠️ 这三行**不是 ptxas 产物**（ptxas 不会连发 RZ 与 RZ 去比）：是「我们的字节喂给
+#   nvdisasm 解出来就是这行文本」的 round-trip 验证（同 IADD3 reg 那一档的先例）。
+# 语义：RZ≠RZ ⇒ 假 / RZ==RZ ⇒ 真 / cmp=T 且 combine=Py ⇒ 结果就是 Py（`mov.pred` 的复制）。
+ISETP.NE.U32.AND P0, PT, RZ, RZ, PT	0c7200ffff0000007050f00300e40f00
+ISETP.EQ.U32.AND P0, PT, RZ, RZ, PT	0c7200ffff0000007020f00300e40f00
+ISETP.T.U32.AND P0, PT, RZ, RZ, P1	0c7200ffff0000007070f00000e40f00

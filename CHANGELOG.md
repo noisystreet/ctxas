@@ -19,6 +19,16 @@
 
 ### Added
 
+- **`mov.pred %pX, 0|-1|%pY` → ISETP（2026-12-20）** —— `make check` **46 → 48**；
+  **`lower` 覆盖率 36 → 37**（+1，`spike/logic_ptr.ptx`）。**SASS 没有谓词搬移指令** →
+  三种都编成 ISETP：常量假 `ISETP.NE.U32.AND Px, PT, RZ, RZ, PT`（RZ≠RZ）、常量真
+  `ISETP.EQ.…`、**复制 `ISETP.T.U32.AND Px, PT, RZ, RZ, Py`**（cmp=T 恒真 AND
+  合并谓词 = Py）。副产物：首次给 ISETP 加了**合并谓词**字段（`Insn::isetp_combine`，
+  w2 的 bit23..25，7 = PT — spike/movpred/ 的改字节实测；老 golden 一字不改）。
+  `emit_mov_pred`；golden `isetp_combine.txt`（round-trip 验证，注明非 ptxas 产物）；
+  e2e `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e`。三次反向验证都先红后绿。
+  ⚠️ 谓词复制**不能**用别名糊：那是条件赋值，别名会把源谓词改掉。
+
 - **`max/min.s32/u32` → `IMNMX[.U32] Rd, Ra, Rb, !PT|PT`（2026-12-20）** ——
   `make check` **44 → 46**；**`lower` 覆盖率 35 → 36**（+1，`tests/e2e_scalar_kernel`）。
   字段（`spike/imnmx/` 实测）：w0 opcode `0x7817`（立即数）/ `0x7217`（寄存器）—— 就是

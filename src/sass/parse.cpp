@@ -647,12 +647,29 @@ ParseResult parse_s2r_ops(const std::vector<std::string>& ops) {
     return result;
 }
 
+// 合并谓词（ISETP 的第 5 个操作数）：`PT` → 7，`Pn`（n = 0..6）→ n。
+// 抽出来压 parse_isetp_ops 的 CCN（加它之后到 13，上限 10）。
+bool parse_combine_pred(const std::string& tok, std::uint8_t& out) {
+    if (tok == "PT") {
+        out = 7;
+        return true;
+    }
+    if (tok.size() != 2 || tok[0] != 'P' || tok[1] < '0' || tok[1] > '6') {
+        return false;
+    }
+    out = static_cast<std::uint8_t>(tok[1] - '0');
+    return true;
+}
+
 // `ISETP.<rel>.U32.AND P0, PT, R0, R3, PT`
 // 中间那个 PT（第二个谓词源）固定忽略 —— 目前只支持 PT。
 // `P0, PT, R0, R3, PT` -> 填进 insn。失败返回 false。
 bool parse_isetp_ops(const std::vector<std::string>& ops, Insn& insn) {
-    if (ops.size() != 5 || ops[0].size() < 2 || ops[0][0] != 'P' || ops[1] != "PT" ||
-        ops[4] != "PT") {
+    if (ops.size() != 5 || ops[0].size() < 2 || ops[0][0] != 'P' || ops[1] != "PT") {
+        return false;
+    }
+    // 第 5 个操作数是**合并谓词**：`PT` 或 `Pn` —— 位域见 spike/movpred/。
+    if (!parse_combine_pred(ops[4], insn.isetp_combine)) {
         return false;
     }
     insn.dst = std::atoi(ops[0].c_str() + 1);  // 目标谓词号
