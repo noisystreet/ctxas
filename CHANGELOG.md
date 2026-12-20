@@ -19,6 +19,14 @@
 
 ### Changed
 
+- **`lower.cpp` 按指令族拆三个 TU（P2，2026-12-20）** —— 2622 行 →
+  `lower.cpp` **1520**（骨架：阶段驱动 / 寄存器·谓词分配 / CFG / 公共小工具）
+  + `lower_arith.cpp` **364**（算术族）+ `lower_mem.cpp` **504**（访存族），
+  外加 `lower_internal.hpp` **369**（`Emitter` 类声明 + 跨 TU 的类型/辅助函数声明）。
+  **只搬定义、不改逻辑**：原匿名空间的实体改住 `ctxas::codegen::lower_detail`
+  （跨 TU 必须给名字），`lower_entry` 前 `using namespace lower_detail`；
+  `CMakeLists.txt` 加两个源文件。`make check` 仍 49/49、零 SKIP。
+
 - **表驱动分派（P1，2026-12-20）** —— 四处 if 链换成表，**加一条指令 = 加一行**，
   不再「先抽函数才能过 CCN 门」：
   `lower.cpp` 的 `emit_other`（`kHeadTable`：前缀 → 成员函数指针）、

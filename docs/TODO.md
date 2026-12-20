@@ -233,6 +233,19 @@
       反向验证：`w1_barsync` 位移 22→21 → `test_sass_encode` 的 `bar_sync 0x1` 行红。
       ⚠️ 陷阱：注入时「删掉表里一行」会让那个 handler 变成 unused-function → **编译失败**
       （`-Werror=unused-function`），测的是旧二进制 —— 要选「改值不改引用」的注入。
+- [x] **架构整理（P2）：`lower.cpp` 按指令族拆三个 TU**（2026-12-20）——
+      2622 行 → `lower.cpp` **1520**（骨架：阶段驱动 / 寄存器·谓词分配 / CFG / 公共小工具）
+      + `lower_arith.cpp` **364**（算术族）+ `lower_mem.cpp` **504**（访存族）
+      + `lower_internal.hpp` **369**（`Emitter` 类声明 + 跨 TU 的类型/辅助函数声明）。
+      **只搬定义、不改逻辑**；原匿名空间里的实体改住 `ctxas::codegen::lower_detail`
+      （跨 TU 必须给名字），`lower_entry` 前 `using namespace lower_detail`。
+      `CMakeLists.txt` 加两个源文件。`make check` 仍 **49/49**、零 SKIP。
+      ⚠️ 拆法：脚本按「顶层块」搬（按 `{}` 深度切，**先剥注释与字符串** —— 直接数 `{`
+      会被注释里的花括号带偏，第一次就翻车）；头里 `RangeTable` / `kNpos` 必须排在
+      `class Emitter` 之前（第一遍编译错就是它）。
+- [ ] **架构整理（P3，未做）**：`lower` 的「三遍扫」还是**文本级**的（collect / alloc / emit
+      各自重解析同一批 token）。真要降复杂度得上显式 IR + 分配 pass。**先不做**：
+      P1/P2 已把「加一条指令」压到「一行表项 + 一个 `emit_xxx`」。
 - [x] **架构整理（P0）**（2026-12-20）—— 三条都不是「加指令」，是把**同一件事的重复实现**收掉：
       ① **参数偏移**：`ptx/param_layout` 当唯一实现（原来 lower 只在写了 `.align` 才对，
          `.u32,.u64` 里 u64 落到 0x164 而 ptxas 是 **0x168** —— 静默错值，见上面

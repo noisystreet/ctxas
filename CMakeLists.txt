@@ -39,6 +39,8 @@ add_library(ctxas_core STATIC
     src/sass/encode.cpp
     src/sass/parse.cpp
     src/codegen/lower.cpp
+    src/codegen/lower_arith.cpp
+    src/codegen/lower_mem.cpp
     src/cubin/cubin_file.cpp
     src/cubin/elf_layout.cpp
     src/cubin/writer.cpp

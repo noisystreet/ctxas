@@ -1,0 +1,504 @@
+// ctxas lower —— 访存族（`ld.*` / `st.*` / `ld.param` / `bar.sync` / `emit_load` / `emit_store`）
+//
+// 定义在 `ctxas::codegen::lower_detail`（声明见 `lower_internal.hpp`；原 lower.cpp
+// 搬来，逻辑未改）。
+#include "codegen/lower_internal.hpp"
+
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace ctxas::codegen::lower_detail {
+
+// 解析访存地址 token：`%rd1` 或 `%rd1+4`（PTX 的 `[%rd1+4]` 形态）。
+// 返回 false = 不是这两种形态（不猜）。
+// 为什么需要：hacc 产物里有 `st.global.u32 [%rd1+4], %r9` 这种带偏移的地址
+// （`%rd1+4` 被 tokenize 成一个 token —— `+` 不是结构字符）。
+// 也用于 `ld.param.u32 %r, [dim3_kernel_param_0+8]`（struct 字段）。
+bool parse_addr_tok(const std::string& tok, std::string& reg_tok, std::uint32_t& offset) {
+    offset = 0;
+    const std::size_t plus = tok.find('+');
+    if (plus == std::string::npos) {
+        reg_tok = tok;
+        return true;
+    }
+    reg_tok = tok.substr(0, plus);
+    const std::string off = tok.substr(plus + 1);
+    if (off.empty()) {
+        return false;
+    }
+    offset = static_cast<std::uint32_t>(std::strtoul(off.c_str(), nullptr, 0));
+    return true;
+}
+
+// 向量加载的 lane 数（`ld.param.v4.f32` → 4、`v2.u32` → 2）。0 = 不认识。
+int vec_lanes(const std::string& type) {
+    if (type == "ld.param.v4.f32") {
+        return 4;
+    }
+    if (type == "ld.param.v2.u32") {
+        return 2;
+    }
+    return 0;
+}
+
+// 从 `{` 到 `}` 之间收集寄存器名（跳过 `,` / `{`）。返回 false = 没找到 `}`。
+bool collect_vec_regs(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                      std::vector<std::string>& dsts, std::size_t& close) {
+    close = 0;
+    for (std::size_t i = begin; i < end; ++i) {
+        if (t[i].text == "}") {
+            close = i;
+            break;
+        }
+    }
+    if (close == 0) {
+        return false;
+    }
+    for (std::size_t i = begin + 1; i < close; ++i) {
+        if (t[i].text != "," && t[i].text != "{") {
+            dsts.push_back(t[i].text);
+        }
+    }
+    return true;
+}
+
+// 向量加载：`ld.param.v4.f32 {%f1,%f2,%f3,%f4}, [name]` → 4 条 MOV（ptxas 实测：
+// 展开成 `MOV Rd, c[0x0][off+k*4]`，**不需要新指令**）。
+// token 形态：`ld.param.v4.f32` `{` `%f1` `,` `%f2` `,` `%f3` `,` `%f4` `}` `,` `[` `name` `]`
+// 返回 false = 形态不认识。
+bool Emitter::emit_ld_param_vec(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                                std::string& why) {
+    const std::string& type = t[begin].text;
+    const int lanes = vec_lanes(type);
+    if (lanes == 0) {
+        why = "不支持的向量 ld.param：" + type;
+        return false;
+    }
+    std::vector<std::string> dsts;
+    std::size_t close = 0;
+    if (!collect_vec_regs(t, begin, end, dsts, close)) {
+        why = "ld.param 向量形态不认识：" + type;
+        return false;
+    }
+    if (close + 3 >= end || t[close + 2].text != "[") {
+        why = "ld.param 向量形态不认识：" + type;
+        return false;
+    }
+    // `[` 后面是参数名（可能带 +off）
+    std::string name;
+    std::uint32_t field_off = 0;
+    if (!parse_addr_tok(t[close + 3].text, name, field_off)) {
+        why = "ld.param 向量的地址形态不认识：" + t[close + 3].text;
+        return false;
+    }
+    const Param* p = find_param(params_, name);
+    if (p == nullptr) {
+        why = "未知参数：" + name;
+        return false;
+    }
+    if (static_cast<int>(dsts.size()) != lanes) {
+        why = "ld.param 向量的寄存器个数不对：" + type;
+        return false;
+    }
+    const std::uint32_t base_off = p->offset + field_off;
+    for (int k = 0; k < lanes; ++k) {
+        const int reg = reg_of(dsts[static_cast<std::size_t>(k)], why, true);
+        if (reg < 0) {
+            return false;
+        }
+        Insn insn;
+        insn.op = Op::MovConst;
+        insn.dst = reg;
+        insn.imm = base_off + static_cast<std::uint32_t>(k * 4);
+        insn.imm_is_const = true;
+        insns.push_back(insn);
+    }
+    return true;
+}
+
+// `ld.param.u64 %rd1, [k_param_0]` → 两条 MOV（低/高 32 位）。
+// 参数名可以带偏移（struct 字段）：`[dim3_kernel_param_0+8]` ——
+// 偏移进 `p->offset` 之上（`parse_addr_tok` 拆 `name+off`）。
+bool Emitter::emit_ld_param(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    if (end < begin + 5) {
+        why = "ld.param 形态不认识";
+        return false;
+    }
+    const std::string& dst = t[begin + 1].text;
+    // `[name]` 或 `[name+off]`（struct 字段）
+    std::string name;
+    std::uint32_t field_off = 0;
+    if (!parse_addr_tok(t[begin + 4].text, name, field_off)) {
+        why = "ld.param 的地址形态不认识：" + t[begin + 4].text;
+        return false;
+    }
+    const Param* p = find_param(params_, name);
+    if (p == nullptr) {
+        why = "未知参数：" + name;
+        return false;
+    }
+    const int reg = reg_of(dst, why, true);
+    if (reg < 0) {
+        return false;
+    }
+    const std::uint32_t base_off = p->offset + field_off;
+    const std::string& type = t[begin].text;
+    if (type == "ld.param.u64") {
+        if (p->bytes != 8) {
+            why = "参数 " + name + " 不是 64 位";
+            return false;
+        }
+        // 64 位参数占两个连续的 32 位寄存器（`[R2.64]` 是 R2:R3）。
+        for (int half = 0; half < 2; ++half) {
+            Insn insn;
+            insn.op = Op::MovConst;
+            insn.dst = reg + half;
+            insn.imm = base_off + static_cast<std::uint32_t>(half * 4);
+            insn.imm_is_const = true;
+            insns.push_back(insn);
+        }
+        return true;
+    }
+    // `ld.param.f32` 与 `.u32` 走同一条：实测 ptxas 就是发 MOV Rd, c[0x0][off]，
+    // MOV 不区分浮点/整型。
+    if (type == "ld.param.u32" || type == "ld.param.f32") {
+        Insn insn;
+        insn.op = Op::ImadMovConst;
+        insn.dst = reg;
+        insn.imm = base_off;
+        insn.imm_is_const = true;
+        insns.push_back(insn);
+        return true;
+    }
+    why = "不支持的 ld 类型：" + type;
+    return false;
+}
+
+// `st.global.u32 [%rd1], %r1` → STG.E [Rn.64], Rm
+// 地址可以是 `[%rd1]` 或 `[%rd1+4]`（偏移进 `insn.imm`，编码器存原值不 <<6）。
+bool Emitter::emit_st_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                             std::string& why) {
+    if (has_64bit_type(t[begin].text)) {
+        why = "不支持的 64 位存储：" + t[begin].text + "（STG.E 只发 32 位宽，先不编）";
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "st.global 形态不认识";
+        return false;
+    }
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 2].text, addr_tok, offset)) {
+        why = "st.global 的地址形态不认识：" + t[begin + 2].text;
+        return false;
+    }
+    const int addr_reg = reg_of(addr_tok, why);
+    if (addr_reg < 0) {
+        return false;
+    }
+    const int value_reg = reg_of(t[begin + 5].text, why);
+    if (value_reg < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::StgE;
+    insn.dst = value_reg;
+    insn.addr_reg = addr_reg;
+    insn.imm = offset;
+    insn.width = t[begin].text == "st.global.u8" ? MemWidth::U8 : MemWidth::U32;
+    insns.push_back(insn);
+    return true;
+}
+
+// `st.shared.u32 [%rd5], %r1` → `STS [Rn.64], Rm`
+// 字段布局与 STG 同构（spike/sass-shared/）：数据寄存器在 w1.low8、地址 w0.byte3、
+// 偏移 w1.hi24（存原值）。w2 是 0x00004800（不是 STG 的 0x0c101904）。
+// 地址可以是寄存器（`[%rd5]`）或 **shared 符号名**（`[__shared_A_$_0]`）——
+// 后者直接给偏移（`addr_reg = RZ`，`imm = 偏移`）：ptxas 编成 `STS [0x8], R0`。
+// 只认 u32 一档（hacc 产物里的实际形态）；别的宽度明确报错，不猜。
+bool Emitter::emit_st_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                             std::string& why) {
+    if (t[begin].text != "st.shared.u32") {
+        why = "不支持的 st.shared 类型：" + t[begin].text + "（只做了 u32）";
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "st.shared 形态不认识";
+        return false;
+    }
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 2].text, addr_tok, offset)) {
+        why = "st.shared 的地址形态不认识：" + t[begin + 2].text;
+        return false;
+    }
+    // 地址是 shared 符号名 → 直接给偏移（addr_reg = RZ）。
+    int addr_reg = sass::kRz;
+    const auto sym = shared_offsets_.find(addr_tok);
+    if (sym != shared_offsets_.end()) {
+        offset += sym->second;
+    } else {
+        addr_reg = reg_of(addr_tok, why);
+        if (addr_reg < 0) {
+            return false;
+        }
+    }
+    const int value_reg = reg_of(t[begin + 5].text, why);
+    if (value_reg < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::StsE;
+    insn.dst = value_reg;
+    insn.addr_reg = addr_reg;
+    insn.imm = offset;
+    insn.width = MemWidth::U32;
+    insns.push_back(insn);
+    return true;
+}
+
+// `st.local.u32 [%rd2], %r2` → `STL [Rn], Rm`（2026-12-19）。
+// 与 st.shared 同构（都是 mem 家族）：数据在 w1.low8、偏移在 w1.hi24、地址在 w0.byte3。
+// 宽度只认 u32/f32/b32/s32（→ U32）与 u8（→ U8）；别的明确报错。
+bool Emitter::emit_st_local(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    const std::string& head = t[begin].text;
+    if (end < begin + 6) {
+        why = "st.local 形态不认识";
+        return false;
+    }
+    MemWidth width = MemWidth::U32;
+    if (head == "st.local.u8") {
+        width = MemWidth::U8;
+    } else if (head != "st.local.u32" && head != "st.local.f32" && head != "st.local.b32" &&
+               head != "st.local.s32") {
+        why = "不支持的 st.local 类型：" + head;
+        return false;
+    }
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 2].text, addr_tok, offset)) {
+        why = "st.local 的地址形态不认识：" + t[begin + 2].text;
+        return false;
+    }
+    const int addr_reg = reg_of(addr_tok, why);
+    if (addr_reg < 0) {
+        return false;
+    }
+    const int value_reg = reg_of(t[begin + 5].text, why);
+    if (value_reg < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::StlE;
+    insn.dst = value_reg;
+    insn.addr_reg = addr_reg;
+    insn.imm = offset;
+    insn.width = width;
+    insns.push_back(insn);
+    return true;
+}
+
+// `ld.local.u32 %r3, [%rd2]` → `LDL Rd, [Rn]`（目的在 w0.byte2，与 LDG/LDS 同构）。
+bool Emitter::emit_ld_local(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    const std::string& head = t[begin].text;
+    if (end < begin + 6) {
+        why = "ld.local 形态不认识";
+        return false;
+    }
+    MemWidth width = MemWidth::U32;
+    if (head == "ld.local.u8") {
+        width = MemWidth::U8;
+    } else if (head != "ld.local.u32" && head != "ld.local.f32" && head != "ld.local.b32" &&
+               head != "ld.local.s32") {
+        why = "不支持的 ld.local 类型：" + head;
+        return false;
+    }
+    const int dst_reg = reg_of(t[begin + 1].text, why, true);
+    if (dst_reg < 0) {
+        return false;
+    }
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 4].text, addr_tok, offset)) {
+        why = "ld.local 的地址形态不认识：" + t[begin + 4].text;
+        return false;
+    }
+    const int addr_reg = reg_of(addr_tok, why);
+    if (addr_reg < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::LdlE;
+    insn.dst = dst_reg;
+    insn.addr_reg = addr_reg;
+    insn.imm = offset;
+    insn.width = width;
+    insns.push_back(insn);
+    return true;
+}
+
+// `st.*` / `bar.*` 的分派：global（STG.E）/ shared（STS）/ local（STL）/ barrier（BAR.SYNC）。
+// 抽出来压 emit_stmt 的 CCN。
+bool Emitter::emit_store(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                         std::size_t end, std::string& why) {
+    // 前缀 → 处理函数（**加一条 = 加一行**）。
+    using Fn = bool (Emitter::*)(const std::vector<Token>&, std::size_t, std::size_t, std::string&);
+    static const std::pair<const char*, Fn> kTable[] = {
+        {"st.global", &Emitter::emit_st_global},
+        {"st.shared", &Emitter::emit_st_shared},
+        {"st.local", &Emitter::emit_st_local},
+        {"bar.", &Emitter::emit_bar_sync},
+    };
+    for (const auto& [prefix, fn] : kTable) {
+        if (head.rfind(prefix, 0) == 0) {
+            return (this->*fn)(t, begin, end, why);
+        }
+    }
+    why = "不支持的存储：" + head;
+    return false;
+}
+
+// `ld.shared.u32 %r4, [%rd8]` → `LDS Rd, [Rn.64]`
+// 与 LDG 同构：目的寄存器在 w0.byte2（不是 w1.low8）、偏移 w1.hi24。
+// 只认 u32 一档；别的宽度明确报错。
+bool Emitter::emit_ld_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                             std::string& why) {
+    const std::string& head = t[begin].text;
+    if (head != "ld.shared.u32") {
+        why = "不支持的 ld.shared 类型：" + head + "（只做了 u32）";
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "ld.shared 形态不认识";
+        return false;
+    }
+    const int dst_reg = reg_of(t[begin + 1].text, why, true);
+    if (dst_reg < 0) {
+        return false;
+    }
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 4].text, addr_tok, offset)) {
+        why = "ld.shared 的地址形态不认识：" + t[begin + 4].text;
+        return false;
+    }
+    // 地址是 shared 符号名 → 直接给偏移（addr_reg = RZ）。
+    int addr_reg = sass::kRz;
+    const auto sym = shared_offsets_.find(addr_tok);
+    if (sym != shared_offsets_.end()) {
+        offset += sym->second;
+    } else {
+        addr_reg = reg_of(addr_tok, why);
+        if (addr_reg < 0) {
+            return false;
+        }
+    }
+    Insn insn;
+    insn.op = Op::LdsE;
+    insn.dst = dst_reg;
+    insn.addr_reg = addr_reg;
+    insn.imm = offset;
+    insn.width = MemWidth::U32;
+    insns.push_back(insn);
+    return true;
+}
+
+// `bar.sync 0;` → `BAR.SYNC.DEFER_BLOCKING 0x0`
+// 编码依据 spike/sass-bar/：opcode 0x7b1d、barrier 编号在 w1 bit22、w2 = 0x00010000。
+// 只认 `bar.sync N`（单操作数）；`bar.sync N, M` / `bar.red` 等变体明确报错。
+bool Emitter::emit_bar_sync(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    if (t[begin].text != "bar.sync") {
+        why = "不支持的 bar 形态：" + t[begin].text + "（只做了 bar.sync N）";
+        return false;
+    }
+    // token 形态：`bar.sync` `0` `;` → begin+1 是编号
+    if (end < begin + 2) {
+        why = "bar.sync 形态不认识";
+        return false;
+    }
+    std::uint32_t barrier = 0;
+    if (!parse_u32(t[begin + 1].text, barrier)) {
+        why = "bar.sync 的编号不是数字：" + t[begin + 1].text;
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::BarSync;
+    insn.imm = barrier;
+    insns.push_back(insn);
+    return true;
+}
+
+bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                        std::size_t end, std::string& why) {
+    if (head.rfind("cvta.", 0) == 0) {
+        // 只认 `to.global`（hacc 的 172 次里 171 次是它）；别的形态明确报错，不猜。
+        // 留在这里而不是进表：报错文案不同（覆盖率按第一条错误归类，改文案会改统计）。
+        if (head != "cvta.to.global.u64") {
+            why = "不支持的 cvta 形态：" + head;
+            return false;
+        }
+        return emit_cvta_global(t, begin, end, why);
+    }
+    if (is_mov_head(head)) {
+        return emit_mov(t, begin, end, why);
+    }
+    // 前缀 → 处理函数（**加一条 = 加一行**；`ld.param.v*` 必须排在兜底的 `emit_ld_param` 前）。
+    using Fn = bool (Emitter::*)(const std::vector<Token>&, std::size_t, std::size_t, std::string&);
+    static const std::pair<const char*, Fn> kTable[] = {
+        {"ld.global.", &Emitter::emit_ld_global},
+        {"ld.shared.", &Emitter::emit_ld_shared},
+        {"ld.local.", &Emitter::emit_ld_local},
+        {"ld.param.v", &Emitter::emit_ld_param_vec},
+    };
+    for (const auto& [prefix, fn] : kTable) {
+        if (head.rfind(prefix, 0) == 0) {
+            return (this->*fn)(t, begin, end, why);
+        }
+    }
+    return emit_ld_param(t, begin, end, why);
+}
+
+// `ld.global.u32 %r1, [%rd2]` → `LDG.E R1, [R2.64]`（f32 同形，位模式而已）。
+// u32/f32 两档 —— 这是 hacc 产物里的实际形态（56 + 33 次）。
+// 地址可以是 `[%rd2]` 或 `[%rd2+4]`（偏移进 `insn.imm`）。
+// 编码依据：`tests/golden/sass/ldg_e_u32_off0.txt`（ptxas 实测）。
+bool Emitter::emit_ld_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                             std::string& why) {
+    const std::string& head = t[begin].text;
+    if (head != "ld.global.u32" && head != "ld.global.f32") {
+        why = "不支持的 ld.global 类型：" + head;
+        return false;
+    }
+    // token 形态：name, dst, ',', '[', addr, ']'
+    if (end - begin != 6 || t[begin + 3].text != "[" || t[begin + 5].text != "]") {
+        why = "ld.global 形态不认识：" + head;
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::LdgE;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 4].text, addr_tok, offset)) {
+        why = "ld.global 的地址形态不认识：" + t[begin + 4].text;
+        return false;
+    }
+    insn.addr_reg = reg_of(addr_tok, why);
+    if (insn.addr_reg < 0) {
+        return false;
+    }
+    insn.imm = offset;
+    insns.push_back(insn);
+    return true;
+}
+
+}  // namespace ctxas::codegen::lower_detail

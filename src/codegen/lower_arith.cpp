@@ -1,0 +1,364 @@
+// ctxas lower —— 算术族（`add/sub/and/or/xor/shl`、`mul.wide`、`mad`、`shr`、`min/max`、`cvt`
+// 外的整数算术）
+//
+// 定义在 `ctxas::codegen::lower_detail`（声明见 `lower_internal.hpp`；原 lower.cpp
+// 搬来，逻辑未改）。
+#include "codegen/lower_internal.hpp"
+
+#include <map>
+#include <string>
+#include <utility>
+#include <vector>
+
+namespace ctxas::codegen::lower_detail {
+
+// 算术助记符 → (SASS op, LUT, 取反位)。**表驱动**：加一条 = 加一行。
+// `sub` 不换 opcode，靠 negate 位；`.f32` 那两行必须先判（`add.f32` 也以 `add.` 开头，
+// 落到整数表会被当成 IADD3）—— 所以表里带 `fp` 标记，按「是不是 .f32」筛。
+bool arith_op(const std::string& head, Insn& insn) {
+    const bool fp = head.find(".f32") != std::string::npos;
+    struct Entry {
+        const char* prefix;
+        bool fp;
+        Op op;
+        std::uint8_t lut;
+        bool negate;
+    };
+    static constexpr Entry kTable[] = {
+        {"add.", true, Op::FaddConst, 0, false},  // 立即数/常量档；寄存器源由 refine_fp_op 改
+        {"mul.", true, Op::FmulConst, 0, false}, {"add.", false, Op::Iadd3, 0, false},
+        {"sub.", false, Op::Iadd3, 0, true},     {"and.", false, Op::Lop3, 0xc0, false},
+        {"or.", false, Op::Lop3, 0xfc, false},   {"xor.", false, Op::Lop3, 0x3c, false},
+        {"shl.", false, Op::ShfL, 0, false},
+    };
+    for (const Entry& e : kTable) {
+        if (e.fp != fp || head.rfind(e.prefix, 0) != 0) {
+            continue;
+        }
+        insn.op = e.op;
+        insn.lut = e.lut;
+        insn.negate = e.negate;
+        return true;
+    }
+    return false;
+}
+
+// `add.u32 %r3, %r1, %r2;` → IADD3 R3, R1, R2, RZ
+//
+// 浮点的具体形态要等第二源解析完才知道：寄存器 → Reg 变体，普通数字 → Imm 变体，
+// 常量 bank → 保持 arith_op 定的 Const 变体。抽出来是为了压 emit_arith 的 CCN。
+bool refine_fp_op(Insn& insn, std::string& why) {
+    const bool mul = is_fmul(insn.op);
+    if (insn.src2_reg >= 0) {
+        insn.op = mul ? Op::FmulReg : Op::FaddReg;
+        return true;
+    }
+    if (!insn.imm_is_const) {
+        if (mul) {
+            why = "FMUL 的立即数源尚未实测，暂不支持";
+            return false;
+        }
+        insn.op = Op::FaddImm;
+    }
+    return true;
+}
+
+// tokenize 把 `,` 切成独立 token，所以三个操作数在 begin+1 / +3 / +5。
+bool Emitter::arith_regs(const std::vector<Token>& t, std::size_t begin, Insn& insn,
+                         std::string& why) {
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.src_tail = reg_of(t[begin + 3].text, why);
+    return insn.src_tail >= 0;
+}
+
+// `mul.wide.*` / `mad.*` 的专属路径（不是普通 32 位算术）。
+// 抽出来压 `emit_arith` 的 CCN（加 mad 后它到了 11）。
+// 返回 true = 已处理（`ok` 是结果）。
+bool Emitter::emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                         std::string& why) {
+    if (has_64bit_type(t[begin].text)) {
+        return emit_arith_64(t, begin, end, why);
+    }
+    if (end < begin + 6) {
+        why = "算术语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    if (!arith_op(t[begin].text, insn)) {
+        why = "不支持的算术：" + t[begin].text;
+        return false;
+    }
+    if (!arith_regs(t, begin, insn, why)) {
+        return false;
+    }
+
+    // 第二源：寄存器或立即数。先试寄存器，失败再看是不是数字。
+    std::string ignored;
+    const int src2 = reg_of(t[begin + 5].text, ignored);
+    if (src2 >= 0) {
+        insn.src2_reg = src2;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    // 浮点的三种形态在 arith_op 里只能定到「FADD/FMUL 大类」，具体到哪个 Op
+    // 要等第二源解析完才知道（见 refine_fp_op）。
+    if (is_fp_arith(insn.op) && !refine_fp_op(insn, why)) {
+        return false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
+// 64 位算术：目前只做 `add.s64` / `add.u64` —— 一条拆成两条（进位写进保留谓词 P7）：
+//   IADD3   Rd,      P7, Ra,   Rb,   RZ         低半（进位输出）
+//   IADD3.X Rd + 1,      Ra+1, Rb+1, RZ, P7, !PT  高半（进位输入）
+// 形态与位域见 spike/add64/。其余 64 位算术（sub/and/shl/setp/st…）仍**明确报错**
+// ——只发一条 32 位指令会把高半丢掉（静默错值）。
+bool Emitter::emit_arith_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    const std::string& head = t[begin].text;
+    if (head != "add.s64" && head != "add.u64") {
+        why = "不支持的 64 位算术：" + head + "（只做了 add.s64 / add.u64）";
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "64 位加形态不认识";
+        return false;
+    }
+    Insn lo;
+    lo.op = Op::Iadd3;
+    lo.dst = reg_of(t[begin + 1].text, why, true);
+    if (lo.dst < 0) {
+        return false;
+    }
+    lo.src_tail = reg_of(t[begin + 3].text, why);
+    if (lo.src_tail < 0) {
+        return false;
+    }
+    lo.carry_out = static_cast<std::uint8_t>(kCarryPred);
+    std::string ignored;
+    const int src2 = reg_of(t[begin + 5].text, ignored);
+    if (src2 >= 0) {
+        lo.src2_reg = src2;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "64 位加的第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        lo.imm = imm;
+        lo.imm_is_const = false;
+    }
+    // 高半：同一对寄存器的 +1，进位从 P7 进；第二源若是寄存器也 +1，立即数则是 0。
+    Insn hi;
+    hi.op = Op::Iadd3;
+    hi.dst = lo.dst + 1;
+    hi.src_tail = lo.src_tail + 1;
+    hi.carry_in = kCarryPred;
+    if (lo.src2_reg >= 0) {
+        hi.src2_reg = lo.src2_reg + 1;
+    } else {
+        hi.imm = 0;
+        hi.imm_is_const = false;
+    }
+    insns.push_back(lo);
+    insns.push_back(hi);
+    return true;
+}
+
+// `mul.wide.s32 %rd2, %r1, 4;` → `IMAD.WIDE R2, R4, 0x4, RZ`
+// —— 64 位目的（成对寄存器）+ 两个 32 位源。u32 档只差 word2 的 bit 9。
+// 第三源恒 RZ：ptxas 会把 `mul.wide` 与后面的 `add.s64` 融成 `IMAD.WIDE …, acc`，
+// 我们**不做融合**（两步各自编，语义一样）。
+bool Emitter::emit_mul_wide(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    const std::string& head = t[begin].text;
+    if (head != "mul.wide.s32" && head != "mul.wide.u32") {
+        why = "不支持的 mul.wide 形态：" + head;
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "mul.wide 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::ImadWide;
+    insn.wide_unsigned = head == "mul.wide.u32";
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.src_tail = reg_of(t[begin + 3].text, why);
+    if (insn.src_tail < 0) {
+        return false;
+    }
+    std::string ignored;
+    const int src2 = reg_of(t[begin + 5].text, ignored);
+    if (src2 >= 0) {
+        insn.src2_reg = src2;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "mul.wide 的第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
+// `mad.lo.s32 d, a, b, c` → `IMAD Rd, Ra, Rb, Rc`（2026-12-19 实测）：
+//   Rd = w0.byte2、Ra = w0.byte3、Rb = w1、Rc = w2 的低字节。
+//   Rb 是寄存器 → opcode 0x7224（与 IMAD.MOV.U32 同一档）；Rb 是立即数 → 0x7824
+//   （**不能**用 0x7424：那个 opcode 不接受非 RZ 的 Ra/Rc）。
+// ⚠️ c 必须是寄存器 —— hacc 里有一条 `mad.lo.s32 %r16, %r15, -1431655765, 715827882`
+//    （c 也是立即数），那种形态明确报错、不猜。
+bool Emitter::emit_mad(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why) {
+    if (t[begin].text != "mad.lo.s32") {
+        why = "不支持的 mad 形态：" + t[begin].text;
+        return false;
+    }
+    if (end < begin + 8) {
+        why = "mad 形态不认识";
+        return false;
+    }
+    const int dst = reg_of(t[begin + 1].text, why, true);
+    if (dst < 0) {
+        return false;
+    }
+    const int ra = reg_of(t[begin + 3].text, why);
+    if (ra < 0) {
+        return false;
+    }
+    const int rc = reg_of(t[begin + 7].text, why);
+    if (rc < 0) {
+        return false;  // c 不是寄存器（hacc 那条 `mad.lo.s32 %r, %r, imm, imm`）→ 报错
+    }
+    Insn insn;
+    insn.dst = dst;
+    insn.src_tail = ra;
+    insn.rc_reg = rc;
+    insn.imad_signed = true;  // `mad.lo.s32` → w2 的 0x200 位（nvdisasm 显示 "IMAD"）
+    std::string ignored;
+    const int rb = reg_of(t[begin + 5].text, ignored);
+    if (rb >= 0) {
+        insn.op = Op::ImadMovReg;
+        insn.src2_reg = rb;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "mad 的第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.op = Op::ImadImm;
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
+// `shr.s32/shr.u32 %r5, %r4, 2;`（位移量也可以是寄存器）→
+//   `SHF.R.S32.HI Rd, RZ, 0x2, Rc` / `SHF.R.U32.HI …`（2026-12-20，spike/shr/）。
+// 字段与 SHF.L **不同**：dst = w0.byte2、byte3 恒 RZ（`.HI`）、**被移位的源在 w2 低字节**
+// （→ rc_reg）、位移量在 w1（立即数或寄存器，opcode 的 bit11/bit9 按源类型清）。
+// ⚠️ 64 位（`shr.u64`）明确报错 —— 只发 32 位会把高半丢掉（静默错值）。
+bool Emitter::emit_shr(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why) {
+    const std::string& head = t[begin].text;
+    if (head != "shr.s32" && head != "shr.u32") {
+        why = "不支持的 shr 形态：" + head;
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "shr 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::ShfRImm;  // 位移量是立即数 / 寄存器 → 两个实测 opcode
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.rc_reg = reg_of(t[begin + 3].text, why);  // 被移位的源（w2 低字节）
+    if (insn.rc_reg < 0) {
+        return false;
+    }
+    insn.src_tail = sass::kRz;  // w0.byte3 恒 RZ（`.HI` 形态）
+    std::string ignored;
+    const int shift_reg = reg_of(t[begin + 5].text, ignored);
+    if (shift_reg >= 0) {
+        insn.op = Op::ShfRReg;
+        insn.src2_reg = shift_reg;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "shr 的位移量既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    insn.src_unsigned = head == "shr.u32";
+    insns.push_back(insn);
+    return true;
+}
+
+// `max.s32 %r4, %r3, 0;` / `min.u32 %r5, %r4, %r3;` → `IMNMX[.U32] Rd, Ra, Rb, !PT|PT`
+// （2026-12-20，spike/imnmx/）。字段与 IADD3 **同一套**：dst = w0.byte2、Ra = w0.byte3、
+// Rb = w1（立即数 / 寄存器，opcode 的 bit9 / bit11 按源类型清）；
+// w2 = 0x03800000 | (max ? 0x04000000 : 0) | (有符号 ? 0x200 : 0)。
+// 只认 s32 / u32 四种（hacc 就产这四种）；`max.f32` 等明确报错。
+bool Emitter::emit_imnmx(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                         std::string& why) {
+    const std::string& head = t[begin].text;
+    if (head != "max.s32" && head != "max.u32" && head != "min.s32" && head != "min.u32") {
+        why = "不支持的 max/min 形态：" + head;
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "max/min 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::Imnmx;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.src_tail = reg_of(t[begin + 3].text, why);
+    if (insn.src_tail < 0) {
+        return false;
+    }
+    insn.imnmx_max = head.rfind("max.", 0) == 0;
+    insn.src_unsigned = head.find(".u32") != std::string::npos;
+    std::string ignored;
+    const int rb = reg_of(t[begin + 5].text, ignored);
+    if (rb >= 0) {
+        insn.src2_reg = rb;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "max/min 的第二源既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
+}  // namespace ctxas::codegen::lower_detail

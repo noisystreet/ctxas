@@ -37,8 +37,8 @@ nvcc -cubin -arch=sm_89 k.cu -o k.cubin && nvdisasm -c k.cubin
 | `parse`：助记符 → `Op` | `parse.cpp: op_from_mnemonic` 的 `kTable` | `{前缀, 是否要求整体相等, Op}` |
 | `encode`：`Op` → w0 / w1 / w2 | `encode.cpp: word0_special` / `word1_for` / `word2_of_reg` / `word2_unary` 的 `kTable` | `{Op, uint32_t(*)(const Insn&)}` |
 | `encode`：`Op` → 文本 | `encode.cpp: to_string_special` / `format_reg_insn` 的 `kTable` | `{Op, std::string(*)(const Insn&)}` |
-| `lower`：`ld.*` / `st.*` 前缀 → 函数 | `lower.cpp: emit_load` / `emit_store` 的 `kTable` | `{前缀, 成员函数指针}` |
-| `lower`：算术助记符 → op/参数 | `lower.cpp: arith_op` 的 `kTable` | `{前缀, 是否 .f32, Op, lut, negate}` |
+| `lower`：`ld.*` / `st.*` 前缀 → 函数 | `lower_mem.cpp: emit_load` / `emit_store` 的 `kTable` | `{前缀, 成员函数指针}` |
+| `lower`：算术助记符 → op/参数 | `lower_arith.cpp: arith_op` 的 `kTable` | `{前缀, 是否 .f32, Op, lut, negate}` |
 
 ⚠️ **表里的顺序是优先级**：`mul.wide.` 必须排在 `mul.` 之前。写反了不会编译报错 ——
 反向验证时实测过：把 `mul.` 提到前面 → `mul.wide.s32` 被当成普通 `mul.`，
@@ -108,7 +108,19 @@ ParseResult parse_yourinsn(const std::vector<std::string>& ops) { ... }
 
 **验证**：`ctxas lower x.ptx -o x.sass && ctxas emit-text x.sass -o x.bin` 要能跑通。
 
-## 4. `src/codegen/lower.cpp`
+## 4. `src/codegen/lower*.cpp`（按族选文件）
+
+2026-12-20 起 lower 是**三个 TU**（同属 `ctxas::codegen::lower_detail`，声明在
+`lower_internal.hpp`）：
+
+| 文件 | 放什么 | 行数 |
+| --- | --- | --- |
+| `lower.cpp` | 骨架：阶段驱动 / 寄存器·谓词分配 / CFG 活跃性 / 公共小工具；`mov` `cvt` `setp` `bra` `ntid` `cvta` | 1520 |
+| `lower_arith.cpp` | 算术族：`arith_op` `emit_arith(_64)` `emit_mul_wide` `emit_mad` `emit_shr` `emit_imnmx` | 364 |
+| `lower_mem.cpp` | 访存族：`ld.*` `st.*` `ld.param` `bar.sync` `emit_load` `emit_store` | 504 |
+
+新助记符先认族、再挑文件；跨族都要用的东西（常量/结构/辅助函数）放到
+`lower_internal.hpp` 的声明里、定义仍在原文件。
 
 让 `lower` 认对应的 PTX 语法：
 
