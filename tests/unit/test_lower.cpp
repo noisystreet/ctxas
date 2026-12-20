@@ -1036,6 +1036,72 @@ void check_fma() {
     CHECK(saw_imm);
 }
 
+// `selp.b32|u32|f32 d, a, b, %p` → `SEL Rd, Ra, Rb, Pn`（`selp.f32` → FSEL）
+// （2026-12-21，spike/selp/）。判据（形态档）：
+//   ① 输出里同时有 SEL 与 FSEL（b32/u32 vs f32 走两个 opcode）；
+//   ② 每行**第四个操作数是 `Pn` 或 `!Pn`**（谓词在 w2 的 bit23..25 —— 漏了它
+//      就变成「永远选 Rb」）；
+//   ③ 「a 是立即数、b 是寄存器」那行必须**换位 + 取反**（`!Pn`）——
+//      不换位的话 Ra 槽放不了立即数，字节会错位；
+//   ④ 「两个源都是立即数」那种会多出一条 `IMAD.MOV.U32`（把 a 先搬进 Rd）。
+void check_selp() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<8>;
+    .reg .f32 %f<4>;
+    .reg .pred %p<4>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    setp.gt.s32 %p1, %r1, 5;
+    selp.b32 %r2, %r1, 7, %p1;
+    selp.u32 %r3, 9, %r1, %p1;
+    selp.f32 %f1, 0f3FC00000, 0fC0200000, %p1;
+    add.s32 %r4, %r2, %r3;
+    st.global.u32 [%rd1], %r4;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    int n_sel = 0;
+    int n_fsel = 0;
+    bool saw_negated = false;
+    bool saw_mov = false;
+    for (const std::string& line : got) {
+        if (line.rfind("IMAD.MOV.U32 ", 0) == 0) {
+            saw_mov = true;
+        }
+        const bool fsel = line.rfind("FSEL ", 0) == 0;
+        if (!fsel && line.rfind("SEL ", 0) != 0) {
+            continue;
+        }
+        const std::size_t sp = line.find(' ');
+        const std::vector<std::string> ops = split_by_comma(line.substr(sp + 1));
+        CHECK_EQ(static_cast<long long>(ops.size()), 4LL);
+        const std::string pred = trim_spaces(ops[3]);
+        CHECK(pred.rfind("!P", 0) == 0 || pred.rfind("P", 0) == 0);  // 谓词必须落地
+        if (pred[0] == '!') {
+            saw_negated = true;
+        }
+        if (fsel) {
+            ++n_fsel;
+        } else {
+            ++n_sel;
+        }
+    }
+    CHECK_EQ(static_cast<long long>(n_sel), 2LL);
+    CHECK_EQ(static_cast<long long>(n_fsel), 1LL);
+    CHECK(saw_negated);  // 「a 是立即数」那行换位 + 取反
+    CHECK(saw_mov);      // 「两个源都是立即数」→ 先搬进 Rd
+}
+
 // `mul.lo.s32` → `IMAD Rd, Ra, Rb|imm, RZ`（2026-12-21，spike/mullo/）—— 与 `mad.lo.s32`
 // 同一条 IMAD，第三源恒 RZ（w2 低字节 0xff）。判据：两行 IMAD 的**第四个操作数是 RZ**
 // （mad 那边第四个是寄存器；写成 mad 的形态就漏了「第三源 = RZ」这半条）。
@@ -1714,6 +1780,7 @@ int main() {
     check_shr();
     check_fma();
     check_mul_lo();
+    check_selp();
     check_imnmx();
     check_mov_pred();
     check_param_offsets();

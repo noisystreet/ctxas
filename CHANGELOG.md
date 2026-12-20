@@ -19,6 +19,14 @@
 
 ### Added
 
+- **`abs.s32` → IABS（`spike/abs/`）+ `selp.b32|u32|f32` → SEL / FSEL（`spike/selp/`）**
+  （2026-12-21）—— 覆盖率 **39 → 41**（`e2e_ternary` / `ternary_full` 通）。
+  `abs.s32` 与 I2F 同形（源在 w1、w2 恒 0、opcode 0x7213）。`selp` 的**谓词在 w2 的
+  bit23..25（取反 bit26）**，与 ISETP 的合并谓词同一个位域；`selp.f32` 是 FSEL（0x7208）。
+  SEL 只有一个立即数槽 → a 是立即数时**换位 + 取反**，两个都是立即数时先 `IMAD.MOV.U32`
+  把 a 搬进 Rd。测试：golden `sel.txt`、`check_selp`、真机 `u32_selp_e2e`（60）。
+  反向验证：`w2_sel` 取反位写死 → golden 三行 + e2e 红。
+
 - **`mul.lo.s32` → `IMAD Rd, Ra, Rb|imm, RZ`（2026-12-21，`spike/mullo/`）** ——
   覆盖率 **38 → 39**（`e2e_make_vectors` 通）。与 `mad.lo.s32` 同一条 IMAD，第三源恒
   RZ；`emit_mul_lo` + `kHeadTable` 一行就够。测试：`check_mul_lo` + golden 一行 +

@@ -815,16 +815,77 @@ ParseResult parse_ffma(const std::string& mnemonic, const std::string& operands)
     return result;
 }
 
+// `IABS Rd, Rs`（`abs.s32`，2026-12-21，spike/abs/）—— 与 I2F 同形：
+// dst = w0.byte2、**源在 w1**（src2_reg）、w0.byte3 恒 0。
+ParseResult parse_iabs(const std::string& mnemonic, const std::string& operands) {
+    (void)mnemonic;
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    if (ops.size() != 2) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::Iabs;
+    insn.dst = parse_reg(ops[0]);
+    insn.src2_reg = parse_reg(ops[1]);
+    insn.src_tail = 0;
+    if (insn.dst < 0 || insn.src2_reg < 0) {
+        return result;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
+// `SEL Rd, Ra, Rb|imm, Pn` / `FSEL …`（`selp.b32|u32|f32`，2026-12-21，spike/selp/）：
+// Rd = w0.byte2、Ra = w0.byte3、Rb = w1、**谓词在 w2 的 bit23..25（取反 bit26）**。
+// 助记符前缀 FSEL / SEL 决定 opcode 组（0x72xx/0x78xx 对 0x7208/0x7808）。
+// `P0` / `!P1` → `@P0` / `@!P1`（`parse_pred` 只认带 `@` 的形态）。
+std::string pred_tok_with_at(const std::string& tok) {
+    return tok.empty() || tok[0] == '@' ? tok : "@" + tok;
+}
+
+ParseResult parse_sel(const std::string& mnemonic, const std::string& operands) {
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    if (ops.size() != 4) {
+        return result;
+    }
+    const bool fsel = mnemonic.rfind("FSEL", 0) == 0;
+    Insn insn;
+    insn.dst = parse_reg(ops[0]);
+    insn.src_tail = parse_reg(ops[1]);
+    if (insn.dst < 0 || insn.src_tail < 0) {
+        return result;
+    }
+    if (!parse_pred(pred_tok_with_at(ops[3]), insn.pred, insn.pred_not)) {
+        return result;
+    }
+    std::uint32_t imm = 0;
+    const int rb = parse_reg(ops[2]);
+    if (rb >= 0) {
+        insn.src2_reg = rb;
+        insn.op = fsel ? Op::FselReg : Op::SelReg;
+    } else if (parse_hex(ops[2], imm)) {
+        insn.imm = imm;
+        insn.imm_is_const = false;
+        insn.op = fsel ? Op::FselImm : Op::SelImm;
+    } else {
+        return result;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
 // 助记符前缀 → 解析函数（**加一条指令 = 加一行**）。
 // 这些 op 的字段布局与寄存器型那条通用路径不同（源在 w1 / 源在 w2 低字节 / 合并谓词…），
 // 各自一个 parse 函数。放在这里而不是 parse_reg_insn：后者的 CCN 已经贴着 10 的上限。
 bool parse_by_table(const std::string& mnemonic, const std::string& operands, ParseResult& out) {
     using Fn = ParseResult (*)(const std::string&, const std::string&);
     static const std::pair<const char*, Fn> kTable[] = {
-        {"I2F", parse_i2f},
-        {"SHF.R", parse_shfr},
-        {"IMNMX", parse_imnmx},
-        {"FFMA", parse_ffma},
+        {"I2F", parse_i2f},   {"SHF.R", parse_shfr}, {"IMNMX", parse_imnmx}, {"FFMA", parse_ffma},
+        {"IABS", parse_iabs}, {"SEL", parse_sel},    {"FSEL", parse_sel},
     };
     for (const auto& [prefix, fn] : kTable) {
         if (mnemonic.rfind(prefix, 0) == 0) {

@@ -1216,6 +1216,102 @@ bool Emitter::emit_cvt(const std::vector<Token>& t, std::size_t begin, std::size
     return true;
 }
 
+// `selp.b32|u32|f32 d, a, b, %pX;` → `SEL Rd, Ra, Rb, Pn`（`selp.f32` → **FSEL**）
+// （2026-12-21，spike/selp/）：Rd = w0.byte2、Ra = w0.byte3、Rb = w1、
+// **谓词在 w2 的 bit23..25，取反在 bit26** —— 与 ISETP 的合并谓词同一个位域。
+//
+// ⚠️ SEL 只有**一个**立即数槽（w1）。两种情形要特别处理：
+//   ① a 是立即数、b 是寄存器 → **换位 + 谓词取反**（`P ? imm : b` == `!P ? b : imm`）；
+//   ② 两个源都是立即数 → 先 `IMAD.MOV.U32 Rd, RZ, RZ, a` 把 a 放进 Rd，再
+//      `SEL Rd, Rd, b, P`（Ra == Rd 是合法的 —— ptxas 也发 `SEL R5, R5, …, !P1`）。
+bool Emitter::emit_selp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                        std::string& why) {
+    const std::string& head = t[begin].text;
+    const bool is_f32 = head == "selp.f32";
+    const bool int_sel = head == "selp.b32" || head == "selp.u32";
+    if ((!int_sel && !is_f32) || end < begin + 8) {
+        why = "不支持的 selp 形态：" + head;
+        return false;
+    }
+    Insn insn;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    const int pd = pred_of(t[begin + 7].text, why);
+    if (pd < 0) {
+        return false;
+    }
+    insn.pred = static_cast<std::uint8_t>(pd);
+    return emit_selp_src(t, begin, insn, is_f32, why);
+}
+
+// emit_selp 的「源 → opcode」选择（CCN 压回门槛内：拆了三个小函数）。
+Op sel_op(bool is_f32, bool imm) {
+    if (is_f32) {
+        return imm ? Op::FselImm : Op::FselReg;
+    }
+    return imm ? Op::SelImm : Op::SelReg;
+}
+
+// selp 的一个源：先试寄存器，再试数字。都不是 → false（不猜）。
+bool Emitter::sel_operand(const std::string& tok, int& reg, std::uint32_t& imm) {
+    std::string ignored;
+    reg = reg_of(tok, ignored);
+    return reg >= 0 || parse_u32(tok, imm);
+}
+
+// 两个源都是立即数：w1 只有一个立即数槽 → 先把 a 搬进 Rd，再 `SEL Rd, Rd, b, P`。
+void Emitter::emit_selp_imm_imm(Insn& insn, std::uint32_t imm_a, std::uint32_t imm_b, bool is_f32) {
+    Insn mov;
+    mov.op = Op::ImadMovImm;
+    mov.dst = insn.dst;
+    mov.imm = imm_a;
+    mov.imm_is_const = false;
+    insns.push_back(mov);
+    insn.src_tail = insn.dst;  // Ra = Rd（Ra == Rd 合法，ptxas 也这么发）
+    insn.imm = imm_b;
+    insn.imm_is_const = false;
+    insn.op = sel_op(is_f32, true);
+    insns.push_back(insn);
+}
+
+// emit_selp 的两个源 + opcode 选择（抽出来压 emit_selp 的 CCN）。
+bool Emitter::emit_selp_src(const std::vector<Token>& t, std::size_t begin, Insn& insn, bool is_f32,
+                            std::string& why) {
+    int ra = -1;
+    int rb = -1;
+    std::uint32_t imm_a = 0;
+    std::uint32_t imm_b = 0;
+    if (!sel_operand(t[begin + 3].text, ra, imm_a) || !sel_operand(t[begin + 5].text, rb, imm_b)) {
+        why = "selp 的源既不是寄存器也不是立即数：" + t[begin + 3].text + " / " + t[begin + 5].text;
+        return false;
+    }
+    if (ra < 0 && rb < 0) {
+        emit_selp_imm_imm(insn, imm_a, imm_b, is_f32);
+        return true;
+    }
+    if (ra < 0) {  // a 是立即数 → 换位 + 谓词取反（Ra 槽放不了立即数）
+        insn.src_tail = rb;
+        insn.pred_not = !insn.pred_not;
+        insn.imm = imm_a;
+        insn.imm_is_const = false;
+        insn.op = sel_op(is_f32, true);
+        insns.push_back(insn);
+        return true;
+    }
+    insn.src_tail = ra;
+    if (rb < 0) {
+        insn.imm = imm_b;
+        insn.imm_is_const = false;
+    } else {
+        insn.src2_reg = rb;
+    }
+    insn.op = sel_op(is_f32, rb < 0);
+    insns.push_back(insn);
+    return true;
+}
+
 // `mov.pred %pX, 0;` / `mov.pred %pX, -1;` / `mov.pred %pX, %pY;`（2026-12-20）。
 //
 // SASS **没有谓词搬移指令** → 三种都编成 ISETP（实测见 spike/movpred/）：
@@ -1306,6 +1402,7 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
         {"and.", &Emitter::emit_arith},         {"or.", &Emitter::emit_arith},
         {"xor.", &Emitter::emit_arith},         {"shl.", &Emitter::emit_arith},
         {"mul.", &Emitter::emit_arith},         {"fma.", &Emitter::emit_fma},
+        {"abs.", &Emitter::emit_abs},           {"selp.", &Emitter::emit_selp},
         {"cvt.", &Emitter::emit_cvt},           {"mov.pred", &Emitter::emit_mov_pred},
     };
     if (pred != 7 && head.rfind("mov.pred", 0) == 0) {

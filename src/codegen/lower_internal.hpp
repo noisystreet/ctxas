@@ -231,6 +231,16 @@ class Emitter {
                         std::string& why);
     bool emit_bar_sync(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
+    // `selp.b32|u32|f32` → SEL / FSEL（谓词在 w2 的 bit23..25）。
+    bool emit_selp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                   std::string& why);
+    bool emit_selp_src(const std::vector<Token>& t, std::size_t begin, Insn& insn, bool is_f32,
+                       std::string& why);
+    bool sel_operand(const std::string& tok, int& reg, std::uint32_t& imm);
+    void emit_selp_imm_imm(Insn& insn, std::uint32_t imm_a, std::uint32_t imm_b, bool is_f32);
+    // `abs.s32` → IABS（与 I2F 同形：源在 w1）。
+    bool emit_abs(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                  std::string& why);
     // `mul.lo.s32` 的三操作数形态（IMAD + RZ，与 mad 同一条指令）。
     bool emit_mul_lo(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                      std::string& why);

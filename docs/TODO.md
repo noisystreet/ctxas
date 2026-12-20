@@ -12,7 +12,7 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **51/51**，零 SKIP |
+| `make check` | **52/52**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
 | 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e` / `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e`；无卡时记 SKIP（rc=77） |
@@ -135,8 +135,8 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-21 复测，`mul.lo` 后）**：把 hacc `build/` 下 **86 个带 `.entry` 的
-> kernel** 喂 `ctxas lower`，只看**第一条**错误 —— **39 个能 lower（45%）**。
+> **覆盖率的量法（2026-12-21 复测，`abs` + `selp` 后）**：把 hacc `build/` 下 **86 个带 `.entry` 的
+> kernel** 喂 `ctxas lower`，只看**第一条**错误 —— **41 个能 lower（48%）**。
 > （分母已剔掉 13 个没有 `.entry` 的 spike 产物 —— 它们**永远过不了**，`lower_coverage.py`
 > 现在单独报数；老写法 `37/99` 里含 13 个不可能项。）
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
@@ -146,7 +146,8 @@
 > struct 参数 + 向量加载 **28 → 31** → 谓词复用 **31 → 31** → `%SPL` + local **31 → 31** →
 > `mov` reg-reg + ⑤ 去声明数门槛 **31 → 31** → `mad.lo.s32` **31 → 31** →
 > `cvt.rn.f32.s32/u32`（I2F）**31 → 34** → `shr.s32/u32`（SHF.R）**34 → 35** →
-> `max/min.s32/u32`（IMNMX）**35 → 36** → `mov.pred` **36 → 37** → `fma.rn.f32` **37 → 38** → `mul.lo.s32` **38 → 39**。
+> `max/min.s32/u32`（IMNMX）**35 → 36** → `mov.pred` **36 → 37** → `fma.rn.f32` **37 → 38** →
+> `mul.lo.s32` **38 → 39** → `abs`+`selp` **39 → 41**。
 > 后六步里前五步是**阻塞下移**（谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、
 > `mov` reg 4→0、mad 5→0），**最后一步是真解锁**：`tests/e2e_incrdecr` +
 > `spike_gaps/incrdecr_e2e`（`cvt.rn.f32.s32`）、`tests/template_device_naming`
@@ -255,6 +256,20 @@
       ③ **`spike/README.md` 索引**（31 个目录）+ `lower_coverage.py` 分母剔掉 13 个没有
          `.entry` 的产物（`37/99` → **`37/86`**）。
       `make check` 48 → 49（新增 `test_param_layout`）；两次反向验证（不对齐 / 丢 `@%p`）。
+- [x] **`abs.s32` → IABS + `selp.b32|u32|f32` → SEL / FSEL**（2026-12-21，
+      `spike/abs/` + `spike/selp/`）—— **覆盖率 39 → 41**（`e2e_ternary` 与 `ternary_full`
+      两条都通了）。`abs.s32` 与 I2F 同形（源在 w1、byte3 恒 0、w2 恒 0，opcode 0x7213）。
+      `selp` 是四操作数 + 谓词：**谓词在 w2 的 bit23..25、取反 bit26**（与 ISETP 的合并
+      谓词同一个位域）；`selp.f32` 是 **FSEL**（0x7208/0x7808），不是 SEL。
+      ⚠️ SEL 只有**一个**立即数槽（w1、Ra 是 w0.byte3 只能放寄存器）：
+      ① a 是立即数 → **换位 + 谓词取反**；② 两个源都是立即数 → 先 `IMAD.MOV.U32 Rd, RZ,
+      RZ, a` 再 `SEL Rd, Rd, b, P`（Ra == Rd 合法）。`emit_selp_src` CCN 15 → 拆了
+      `sel_op` / `sel_operand` / `emit_selp_imm_imm` 三小函数；`parse_sel` 也超（11）→ 拆
+      `pred_tok_with_at`（`P0` 不带 `@`，而 `parse_pred` 只认 `@P0`）。
+      测试：golden `sel.txt`（5 行 ptxas 实测）+ `check_selp`（判据：谓词必须落在第 4 个
+      操作数、必须出现 `!Pn`、必须出现那条 `IMAD.MOV.U32`）+ 真机 `u32_selp_e2e`（60）。
+      反向验证：`w2_sel` 的取反位写死 0 → golden 三行红 + `u32_selp_e2e` 红。
+      ⚠️ 探针坑：`setp` 与 `selp` 互相关联时 ptxas 把整个 selp 折成 `IMNMX`。
 - [x] **`mul.lo.s32` → `IMAD Rd, Ra, Rb|imm, RZ`**（2026-12-21，`spike/mullo/`）——
       **覆盖率 38 → 39**（`e2e_make_vectors` 通，88 条指令）。与 `mad.lo.s32` **同一条
       IMAD**，只是第三源恒 RZ（w2 低字节 0xff）→ 只要 `rc_reg = sass::kRz` +

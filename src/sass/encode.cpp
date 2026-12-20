@@ -149,10 +149,10 @@ bool word0_special(const Insn& insn, std::uint32_t& out) {
     };
     static constexpr Entry kTable[] = {
         {Op::Uldc64, w0_dst_only}, {Op::S2R, w0_dst_only},   {Op::I2F, w0_dst_only},
-        {Op::ShfRImm, w0_dst_rz},  {Op::ShfRReg, w0_dst_rz}, {Op::BarSync, w0_barsync},
-        {Op::IsetpReg, w0_isetp},  {Op::IsetpImm, w0_isetp}, {Op::StgE, w0_mem},
-        {Op::LdgE, w0_mem},        {Op::StsE, w0_mem},       {Op::LdsE, w0_mem},
-        {Op::StlE, w0_mem},        {Op::LdlE, w0_mem},
+        {Op::Iabs, w0_dst_only},   {Op::ShfRImm, w0_dst_rz}, {Op::ShfRReg, w0_dst_rz},
+        {Op::BarSync, w0_barsync}, {Op::IsetpReg, w0_isetp}, {Op::IsetpImm, w0_isetp},
+        {Op::StgE, w0_mem},        {Op::LdgE, w0_mem},       {Op::StsE, w0_mem},
+        {Op::LdsE, w0_mem},        {Op::StlE, w0_mem},       {Op::LdlE, w0_mem},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -375,6 +375,12 @@ std::uint32_t w2_shfr(const Insn& insn) {
            static_cast<std::uint32_t>(insn.rc_reg);
 }
 
+std::uint32_t w2_sel(const Insn& insn) {
+    // 谓词在 w2 的 bit23..25、取反在 bit26 —— 与 ISETP 的**合并谓词**同一个位域
+    // （spike/selp/ 实测：P0 → 0；!P1 → 0x04800000；!P2 → 0x05000000）。
+    return (static_cast<std::uint32_t>(insn.pred) << 23) | (insn.pred_not ? 0x04000000u : 0u);
+}
+
 std::uint32_t w2_ffma(const Insn& insn) {
     // FFMA 的 w2 就是 **Rc（低字节）** —— 与 IMAD 的 `rc_reg` 同一个位置。
     // 实测 0x00000007（没有 FADD/FMUL 的 0x00400000 位）。
@@ -395,6 +401,8 @@ bool word2_unary(const Insn& insn, std::uint32_t& out) {
     static constexpr Entry kTable[] = {
         {Op::I2F, w2_i2f},     {Op::ShfRImm, w2_shfr}, {Op::ShfRReg, w2_shfr},
         {Op::Imnmx, w2_imnmx}, {Op::FfmaReg, w2_ffma}, {Op::FfmaImm, w2_ffma},
+        {Op::SelReg, w2_sel},  {Op::SelImm, w2_sel},   {Op::FselReg, w2_sel},
+        {Op::FselImm, w2_sel},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -515,6 +523,22 @@ std::string addr_of(const Insn& insn) {
 std::string format_ffma(const Insn& insn) {
     return "FFMA " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + src_of(insn) +
            ", " + reg_name(insn.rc_reg);
+}
+
+// `IABS Rd, Rs` —— 与 I2F 同形（源在 w1）。
+// `SEL Rd, Ra, Rb, Pn` / `FSEL …` —— 谓词打印成 `P0` / `!P1`（与 nvdisasm 同形）。
+std::string format_sel(const Insn& insn) {
+    const bool fsel = insn.op == Op::FselReg || insn.op == Op::FselImm;
+    std::string out = std::string(fsel ? "FSEL " : "SEL ") + reg_name(insn.dst) + ", " +
+                      reg_name(insn.src_tail) + ", " + src_of(insn) + ", ";
+    if (insn.pred_not) {
+        out += "!";
+    }
+    return out + "P" + std::to_string(static_cast<int>(insn.pred));
+}
+
+std::string format_iabs(const Insn& insn) {
+    return "IABS " + reg_name(insn.dst) + ", " + reg_name(insn.src2_reg);
 }
 
 std::string format_fp_arith(const Insn& insn) {
@@ -783,7 +807,12 @@ bool to_string_special(const Insn& insn, std::string& out) {
         {Op::IsetpImm, format_isetp},
         {Op::Bra, format_bra},
         {Op::Uldc64, format_uldc},
+        {Op::SelReg, format_sel},
+        {Op::SelImm, format_sel},
+        {Op::FselReg, format_sel},
+        {Op::FselImm, format_sel},
         {Op::I2F, format_i2f},
+        {Op::Iabs, format_iabs},
         {Op::ShfRImm, format_shfr},
         {Op::ShfRReg, format_shfr},
         {Op::Imnmx, format_imnmx},

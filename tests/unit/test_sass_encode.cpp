@@ -128,6 +128,8 @@ const char* const kGoldenFiles[] = {
     "imnmx",
     // ISETP 的合并谓词（`mov.pred` 落地的副产物）：w2 的 bit23..25，7 = PT。
     "isetp_combine",
+    // SEL / FSEL（`selp.b32|u32|f32`）：谓词也在 w2 的 bit23..25（取反 bit26）。
+    "sel",
 };
 
 int main() {

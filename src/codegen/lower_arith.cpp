@@ -312,6 +312,34 @@ bool Emitter::emit_mad(const std::vector<Token>& t, std::size_t begin, std::size
     return true;
 }
 
+// `abs.s32 d, a;` → `IABS Rd, Ra`（2026-12-21，spike/abs/）。
+// 与 I2F 同形：dst = w0.byte2、**源在 w1**（src2_reg）、w0.byte3 恒 0、w2 恒 0。
+// 只认 `.s32`（hacc 语料里只有它）；`abs.f32` 是另一套（没有 IABS 形态）→ 报错不猜。
+bool Emitter::emit_abs(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why) {
+    if (t[begin].text != "abs.s32") {
+        why = "不支持的 abs 形态：" + t[begin].text;
+        return false;
+    }
+    if (end - begin != 4) {
+        why = "abs 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::Iabs;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.src2_reg = reg_of(t[begin + 3].text, why);
+    if (insn.src2_reg < 0) {
+        return false;
+    }
+    insn.src_tail = 0;  // w0.byte3 恒 0（实测）
+    insns.push_back(insn);
+    return true;
+}
+
 // `mul.lo.s32 d, a, b;` → `IMAD Rd, Ra, Rb|imm, RZ`（2026-12-21，spike/mullo/）。
 // 与 `mad.lo.s32` 是**同一条 IMAD**，只是第三源恒 RZ（w2 低字节 = 0xff）——
 // 实测 ptxas：`IMAD R7, R5, 0x7, RZ` → 0x05077824 0x00000007 0x078e02ff（w2 带 0x200）。

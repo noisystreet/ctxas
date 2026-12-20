@@ -140,6 +140,28 @@ enum class Op : std::uint16_t {
     // w2 = 0x00201000 | (signed << 10) | (round << 14)：有符号多 0x400；
     // 舍入 rn=0 / rm=1 / rp=2 / rz=3（四种都实测过，见 spike/i2f/README.md）。
     I2F = 0x7306,
+    // IABS：`abs.s32 d, a`（2026-12-21 实测 spike/abs/）—— 与 I2F 同形：
+    //   `IABS R7, R2`  → w0=0x00077213 w1=0x00000002 w2=0x00000000（寄存器源）
+    //   `IABS R5, R2`  → w0=0x00057213 w1=0x00000002
+    // `IABS R5, c[0x0][0x168]` → w0=0x00057a13 w1=0x00005a00（常量 bank，ctxas 不发）
+    // dst = w0.byte2、**源在 w1（src2_reg）**、w0.byte3 恒 0、**w2 恒 0**。
+    // 寄存器源 0x7213 / 常量 bank 0x7a13（bit 11）。
+    Iabs = 0x7213,
+    // SEL / FSEL：`selp.b32|u32` → SEL、`selp.f32` → **FSEL**（2026-12-21 实测 spike/selp/）：
+    //   `SEL  R9, R0, R5, P0`        w0=0x00097207 w1=0x00000005 w2=0x00000000
+    //   `SEL  R7, R0, R5, !P1`       w2=0x04800000
+    //   `SEL  R5, R0, R5, !P2`       w2=0x05000000
+    //   `SEL  R9, R11, 0x7, P0`      w0=0x0b097807 w1=0x00000007（立即数源）
+    //   `SEL  R5, R11, c[0x0][0x16c], P0` w0=0x0b057a07（常量 bank）
+    //   `FSEL R5, R7, c[0x0][0x168], !P0` w0=0x07057a08 w1=0x00005a00 w2=0x04000000
+    //   `FSEL R7, R7, 1.5, !P0`      w0=0x07077808 w1=0x3fc00000（浮点位模式）
+    // 字段：Rd = w0.byte2、Ra = w0.byte3、Rb = w1、**谓词在 w2 的 bit23..25、取反在 bit26**
+    // —— 与 ISETP 的合并谓词同一个位域。opcode：SEL 0x7207 / 0x7807 / 0x7a07，
+    // FSEL 0x7208 / 0x7808 / 0x7a08（reg / imm / 常量 bank）。
+    SelReg = 0x7207,
+    SelImm = 0x7807,
+    FselReg = 0x7208,
+    FselImm = 0x7808,
     // IMNMX：`max.s32/u32` / `min.s32/u32`（2026-12-20 实测 spike/imnmx/）：
     //   `IMNMX     R7, R0, R5, !PT` → w0=0x00077217 w1=0x00000005 w2=0x07800200  （max.s32）
     //   `IMNMX     R9, R0, R5, PT`  → w2=0x03800200                              （min.s32）
