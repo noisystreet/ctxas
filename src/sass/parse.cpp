@@ -372,7 +372,7 @@ bool parse_special_forms(const std::string& mnemonic, const std::vector<std::str
 
 // `I2F Rd, Rs` / `I2F.U32 Rd, Rs` —— `cvt.rn.f32.s32/u32` 的 SASS 形态（2026-12-19）。
 // dst 在 w0.byte2；**源在 w1**（填 src2_reg），w0.byte3 恒 0（所以 src_tail 显式 0）。
-// `.U32` 只差 w2 的 bit 10 —— 编码器按 cvt_unsigned 决定。
+// `.U32` 只差 w2 的 bit 10 —— 编码器按 src_unsigned 决定。
 // 放 parse_reg_insn 之外：op_from_mnemonic 的 CCN 已经贴着 10 的上限。
 ParseResult parse_i2f(const std::string& mnemonic, const std::string& operands) {
     ParseResult result;
@@ -388,7 +388,42 @@ ParseResult parse_i2f(const std::string& mnemonic, const std::string& operands) 
     if (insn.dst < 0 || insn.src2_reg < 0) {
         return result;
     }
-    insn.cvt_unsigned = mnemonic.find(".U32") != std::string::npos;
+    insn.src_unsigned = mnemonic.find(".U32") != std::string::npos;
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
+// `SHF.R.S32.HI Rd, RZ, 0x2, Rs` / `SHF.R.U32.HI Rd, RZ, R5, Rs`（`shr.s32/u32`，2026-12-20）：
+// dst = w0.byte2、**byte3 恒 RZ**（`.HI` 形态）、位移量在 w1（`0x..` 立即数或寄存器）、
+// **被移位的源在 w2 低字节**（最后一个操作数 → rc_reg）。与 SHF.L 的布局不同。
+ParseResult parse_shfr(const std::string& mnemonic, const std::string& operands) {
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    if (ops.size() != 4) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::ShfRImm;  // 位移量是立即数 / 寄存器 → 两个实测 opcode（见 instruction.hpp）
+    insn.dst = parse_reg(ops[0]);
+    insn.src_tail = kRz;              // byte3 恒 RZ（`.HI` 形态）
+    insn.rc_reg = parse_reg(ops[3]);  // 被移位的源（w2 低字节）
+    if (insn.dst < 0 || insn.rc_reg < 0) {
+        return result;
+    }
+    const int shift_reg = parse_reg(ops[2]);
+    if (shift_reg >= 0) {
+        insn.op = Op::ShfRReg;
+        insn.src2_reg = shift_reg;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_hex(ops[2], imm)) {
+            return result;
+        }
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    insn.src_unsigned = mnemonic.find(".U32") != std::string::npos;
     result.insn = insn;
     result.ok = true;
     return result;
@@ -722,6 +757,12 @@ bool parse_special(const std::string& mnemonic, const std::string& operands, Par
     }
     if (mnemonic == "S2R") {
         out = parse_s2r_ops(split_operands(operands));
+        return true;
+    }
+    if (mnemonic.rfind("SHF.R", 0) == 0) {
+        // `SHF.R.*.HI`（shr 的 SASS 形态）放这里而不是 parse_reg_insn：
+        // 后者的 CCN 已经贴着 10 的上限（`op_from_mnemonic` 也是）。
+        out = parse_shfr(mnemonic, operands);
         return true;
     }
     if (is_control_mnemonic(mnemonic)) {

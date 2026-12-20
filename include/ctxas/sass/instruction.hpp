@@ -132,6 +132,16 @@ enum class Op : std::uint16_t {
     // w2 = 0x00201000 | (signed << 10) | (round << 14)：有符号多 0x400；
     // 舍入 rn=0 / rm=1 / rp=2 / rz=3（四种都实测过，见 spike/i2f/README.md）。
     I2F = 0x7306,
+    // SHF.R（`shr.s32` / `shr.u32`，2026-12-20 实测 spike/shr/）：
+    //   `SHF.R.U32.HI R7, RZ, 0x2, R0`  → w0=0xff077819 w1=0x00000002 w2=0x00011600
+    //   `SHF.R.U32.HI R15, RZ, R5, R0`  → w0=0xff0f7219 w1=0x00000005 w2=0x00011600
+    // **与 SHF.L 的布局不同**（别照抄 ShfL）：
+    //   dst = w0.byte2、**byte3 恒 RZ(0xff)**（`.HI` 形态）、被移位的源在 **w2 低字节**（rc_reg）、
+    //   位移量在 **w1** → 两个 opcode 按「w1 是立即数还是寄存器」分（都是实测值）：
+    //   w2 = 0x00011400 | (unsigned ? 0x200 : 0) | <源寄存器>。
+    // ⚠️ 不能与 `ShfL`（0x7a19）共用一个枚举值 —— 那样 SHF.L 会被当成 SHF.R（踩过）。
+    ShfRImm = 0x7819,  // SHF.R.{S32,U32}.HI Rd, RZ, <imm>, Rs
+    ShfRReg = 0x7219,  // SHF.R.{S32,U32}.HI Rd, RZ, Rn, Rs
 };
 
 // ISETP 的比较码，落在 word2 的 bit 12..14（`code << 12`）。
@@ -197,6 +207,11 @@ inline constexpr std::uint32_t kBarSyncShift = 22;
     return op == Op::IsetpReg || op == Op::IsetpImm;
 }
 
+// SHF.R 的两个变体（位移量是立即数 / 寄存器）。
+[[nodiscard]] inline bool is_shfr(Op op) {
+    return op == Op::ShfRImm || op == Op::ShfRReg;
+}
+
 [[nodiscard]] inline bool has_no_operands(Op op) {
     return op == Op::Exit || op == Op::Nop;
 }
@@ -244,9 +259,10 @@ struct Insn {
     std::uint8_t sr = 0;
     /// 仅 ImadWide：`mul.wide.u32`（无符号）档。有符号/无符号只差 word2 的 bit 9。
     bool wide_unsigned = false;
-    /// 仅 I2F：`cvt.rn.f32.u32`（无符号源）档（`I2F.U32`）。有符号/无符号只差 w2 的
-    /// bit 10（0x400）—— 实测 `I2F R3, R0` 0x00201400 vs `I2F.U32 R3, R0` 0x00201000。
-    bool cvt_unsigned = false;
+    /// 有符号/无符号那一对形态的**共用位**（`cvt.rn.f32.u32` 的 `I2F.U32` 用 w2 的 bit 10
+    /// = 0x400；`shr.u32` 的 `SHF.R.U32.HI` 用 w2 的 bit 9 = 0x200）——
+    /// 字段名取「语义」不取「哪一位」，位域由各 op 的编码函数自己定。
+    bool src_unsigned = false;
     /// 仅 Iadd3：**进位输出谓词**（64 位加法的低半）。0..7，**7 = 不写进位** —— 那一档
     /// 的 word2 正好回到普通 IADD3 的 0x07ffe0ff（见 encode.cpp 的 iadd3_word2）。
     std::uint8_t carry_out = 7;

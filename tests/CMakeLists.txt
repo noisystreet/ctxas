@@ -127,7 +127,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 34)
+            $<TARGET_FILE:ctxas> --baseline 35)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
@@ -206,6 +206,19 @@ add_test(NAME u32_cvt_u32_e2e
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_cvt_u32.ptx" 3000000000 1328730206)
 set_tests_properties(u32_cvt_u32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# shr.u32 → SHF.R.U32.HI（逻辑右移）：n = 0xFFFFFFF0 → 0x3FFFFFFC = 1073741820。
+# 若按算术右移编（少了 w2 的 0x200）→ 0xFFFFFFFC 立刻红。
+add_test(NAME u32_shr_u32_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_shr_u32.ptx" 4294967280 1073741820)
+set_tests_properties(u32_shr_u32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# shr.s32 → SHF.R.S32.HI（**算术**右移）：n = 0xFFFFFFF0（= -16）→ -4 → 4294967292。
+add_test(NAME u32_shr_s32_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_shr_s32.ptx" 4294967280 4294967292)
+set_tests_properties(u32_shr_s32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # rebuild-cubin 的三种组合回归（自己组装的 cubin 必须能被 driver 接受）。
 # 缺 nvcc / 无卡时脚本返回 77，ctest 记 SKIP。

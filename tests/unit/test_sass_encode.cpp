@@ -121,6 +121,8 @@ const char* const kGoldenFiles[] = {
     "bar_sync",
     // I2F（`cvt.rn.f32.s32/u32`）：源在 w1（不是 byte3），w2 的 bit10 = signed。
     "i2f",
+    // SHF.R（`shr.s32/u32`）：源在 w2 低字节、位移量在 w1、byte3 恒 RZ。
+    "shf_r",
 };
 
 int main() {

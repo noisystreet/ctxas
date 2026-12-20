@@ -19,6 +19,16 @@
 
 ### Added
 
+- **`shr.s32/u32` → `SHF.R.{S32,U32}.HI Rd, RZ, <位移量>, Rs`（2026-12-20）** ——
+  `make check` **42 → 44**；**`lower` 覆盖率 34 → 35**（+1，`tests/e2e_bitwise`）。
+  字段（`spike/shr/` 实测）：opcode **`0x7819`**（立即数位移）/ **`0x7219`**（寄存器位移）、
+  dst = w0.byte2、**byte3 恒 RZ**（`.HI`）、**被移位的源在 w2 低字节**、位移量在 w1；
+  w2 = `0x00011400` | (unsigned ? `0x200` : 0) | 源 —— **与 SHF.L 的布局完全不同**。
+  ⚠️ 第一版把 `ShfR` 写成与 `ShfL` 同值（0x7a19），`SHF.L` 的 golden 立刻被认成 `SHF.R`
+  → 拆成 `ShfRImm` / `ShfRReg` 两个实测 opcode。`emit_shr`（`shr.u64` 明确报错）+
+  `parse_shfr` + `format_shfr`；golden `shf_r.txt`；e2e `u32_shr_u32_e2e` / `u32_shr_s32_e2e`。
+  三次反向验证（w2 的 0x200 / lower 忽略 unsigned / 源填进 byte3）都先红后绿。
+
 - **`cvt.rn.f32.s32/u32` → `I2F[.U32] Rd, Rs`（2026-12-20）** —— `make check` **40 → 42**；
   **`lower` 覆盖率 31 → 34**（+3，**真解锁**：`tests/e2e_incrdecr` / `spike_gaps/incrdecr_e2e` /
   `tests/template_device_naming`）。

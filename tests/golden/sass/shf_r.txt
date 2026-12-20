@@ -1,0 +1,11 @@
+# SHF.R（`shr.s32` / `shr.u32`）—— 2026-12-20 实测，见 spike/shr/README.md。
+# 字段（**与 SHF.L 的布局不同**）：dst = w0.byte2、**w0.byte3 恒 RZ(0xff)**（`.HI` 形态）、
+#   位移量在 w1（`0x..` 立即数 → opcode 0x7819；寄存器 → 0x7219，与 IADD3 同套 bit9/bit11）、
+#   **被移位的源在 w2 低字节**；w2 = 0x00011400（S32）/ 0x00011600（U32，bit 9 = 0x200）| 源。
+# 三条都来自 ptxas -arch=sm_80 真实产物：
+#   SHF.R.U32.HI R7, RZ, 0x2, R0   → 0xff077819 0x00000002 0x00011600
+#   SHF.R.S32.HI R9, RZ, 0x2, R0   → 0xff097819 0x00000002 0x00011400
+#   SHF.R.U32.HI R15, RZ, R5, R0   → 0xff0f7219 0x00000005 0x00011600
+SHF.R.U32.HI R7, RZ, 0x2, R0	197807ff020000000016010000c00f00
+SHF.R.S32.HI R9, RZ, 0x2, R0	197809ff020000000014010000c00f00
+SHF.R.U32.HI R15, RZ, R5, R0	19720fff050000000016010000c00f00

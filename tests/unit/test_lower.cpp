@@ -990,6 +990,58 @@ void check_cvt() {
     CHECK(saw_unsigned);
 }
 
+// `shr.s32/u32` → `SHF.R.S32.HI` / `SHF.R.U32.HI`（2026-12-20）：
+//   dst = w0.byte2、byte3 恒 RZ、位移量在 w1、**被移位的源在 w2 低字节**（打印在最后一个操作数）。
+// 判据（形态档）：两条都要有，且**最后一个操作数 = 装参数的那个寄存器**、第三个操作数是位移量。
+void check_shr() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<4>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    shr.u32 %r2, %r1, 2;
+    shr.s32 %r3, %r1, 2;
+    add.s32 %r2, %r2, %r3;
+    st.global.u32 [%rd1], %r2;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    std::string param_reg;
+    for (const std::string& line : got) {
+        if (line.rfind("IMAD.MOV.U32 ", 0) == 0 &&
+            line.find("c[0x0][0x168]") != std::string::npos) {
+            param_reg = line.substr(13, line.find(',', 13) - 13);
+        }
+    }
+    CHECK(!param_reg.empty());
+    bool saw_u32 = false;
+    bool saw_s32 = false;
+    for (const std::string& line : got) {
+        const bool tail_ok =
+            line.size() > param_reg.size() &&
+            line.compare(line.size() - param_reg.size(), param_reg.size(), param_reg) == 0;
+        if (line.rfind("SHF.R.U32.HI ", 0) == 0 && tail_ok &&
+            line.find(", RZ, 0x2, ") != std::string::npos) {
+            saw_u32 = true;
+        }
+        if (line.rfind("SHF.R.S32.HI ", 0) == 0 && tail_ok &&
+            line.find(", RZ, 0x2, ") != std::string::npos) {
+            saw_s32 = true;
+        }
+    }
+    CHECK(saw_u32);
+    CHECK(saw_s32);
+}
+
 // 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
 void check_global_symbol_rejected() {
     const std::string ptx = R"PTX(
@@ -1383,6 +1435,7 @@ int main() {
     check_local_spl();
     check_mad();
     check_cvt();
+    check_shr();
 
     return ctxas::test::summary("lower");
 }

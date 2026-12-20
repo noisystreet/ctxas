@@ -922,6 +922,9 @@ class Emitter {
                        std::string& why);
     bool emit_mad(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::string& why);
+    // `shr.s32/u32` → `SHF.R.*.HI`（2026-12-20）。
+    bool emit_shr(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                  std::string& why);
     // `mul.wide.*` / `mad.*` 的专属路径（true = 已处理）。
     bool emit_arith_special(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                             bool& ok, std::string& why);
@@ -1657,8 +1660,8 @@ bool Emitter::emit_bar_sync(const std::vector<Token>& t, std::size_t begin, std:
 // PTX 算术助记符 → (SASS op, LUT)。`sub` 不换 opcode，靠 negate 位。
 // 算术助记符判定。抽出来是为了让 `emit_stmt` 的分派链不至于把 CCN 顶穿。
 bool is_arith(const std::string& head) {
-    static const char* kPrefixes[] = {"add.", "sub.", "and.", "or.",
-                                      "xor.", "shl.", "mul.", "mad."};
+    static const char* kPrefixes[] = {"add.", "sub.", "and.", "or.", "xor.",
+                                      "shl.", "shr.", "mul.", "mad."};
     for (const char* prefix : kPrefixes) {
         if (head.rfind(prefix, 0) == 0) {
             return true;
@@ -1761,6 +1764,10 @@ bool Emitter::emit_arith_special(const std::vector<Token>& t, std::size_t begin,
     }
     if (t[begin].text.rfind("mad.", 0) == 0) {
         ok = emit_mad(t, begin, end, why);
+        return true;
+    }
+    if (t[begin].text.rfind("shr.", 0) == 0) {
+        ok = emit_shr(t, begin, end, why);
         return true;
     }
     return false;
@@ -1959,6 +1966,52 @@ bool Emitter::emit_mad(const std::vector<Token>& t, std::size_t begin, std::size
         insn.imm = imm;
         insn.imm_is_const = false;
     }
+    insns.push_back(insn);
+    return true;
+}
+
+// `shr.s32/shr.u32 %r5, %r4, 2;`（位移量也可以是寄存器）→
+//   `SHF.R.S32.HI Rd, RZ, 0x2, Rc` / `SHF.R.U32.HI …`（2026-12-20，spike/shr/）。
+// 字段与 SHF.L **不同**：dst = w0.byte2、byte3 恒 RZ（`.HI`）、**被移位的源在 w2 低字节**
+// （→ rc_reg）、位移量在 w1（立即数或寄存器，opcode 的 bit11/bit9 按源类型清）。
+// ⚠️ 64 位（`shr.u64`）明确报错 —— 只发 32 位会把高半丢掉（静默错值）。
+bool Emitter::emit_shr(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why) {
+    const std::string& head = t[begin].text;
+    if (head != "shr.s32" && head != "shr.u32") {
+        why = "不支持的 shr 形态：" + head;
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "shr 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::ShfRImm;  // 位移量是立即数 / 寄存器 → 两个实测 opcode
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.rc_reg = reg_of(t[begin + 3].text, why);  // 被移位的源（w2 低字节）
+    if (insn.rc_reg < 0) {
+        return false;
+    }
+    insn.src_tail = sass::kRz;  // w0.byte3 恒 RZ（`.HI` 形态）
+    std::string ignored;
+    const int shift_reg = reg_of(t[begin + 5].text, ignored);
+    if (shift_reg >= 0) {
+        insn.op = Op::ShfRReg;
+        insn.src2_reg = shift_reg;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 5].text, imm)) {
+            why = "shr 的位移量既不是寄存器也不是立即数：" + t[begin + 5].text;
+            return false;
+        }
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    insn.src_unsigned = head == "shr.u32";
     insns.push_back(insn);
     return true;
 }
@@ -2227,7 +2280,7 @@ bool Emitter::emit_cvt(const std::string& head, const std::vector<Token>& t, std
         return false;
     }
     insn.src_tail = 0;  // w0.byte3 恒 0（实测）
-    insn.cvt_unsigned = unsigned_in;
+    insn.src_unsigned = unsigned_in;
     insns.push_back(insn);
     return true;
 }

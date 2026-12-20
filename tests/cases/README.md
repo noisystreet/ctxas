@@ -33,6 +33,8 @@
 | `min_ldglob.ptx` | **读输入再存回**（`out[0] = out[0] + 1` → 1）：`cvta.to.global.u64` 不产指令（别名）+ `ld.global.u32` → `LDG.E`。`u32_e2e.py` 真机跑 |
 | `min_cvt_s32.ptx` | **整数 → f32**（`cvt.rn.f32.s32` → `I2F Rd, Rs`）：n = 4294967292（= -4）→ `-4.0f` = `0xC0800000`。**取负数是故意的** —— 正数在 s32/u32 下结果一样，分不出符号位 |
 | `min_cvt_u32.ptx` | **无符号整数 → f32**（`cvt.rn.f32.u32` → `I2F.U32 Rd, Rs`）：n = 3000000000（> 2^31）→ `0x4F32D05E`；少了 w2 的 0x400 就变负 |
+| `min_shr_u32.ptx` | **逻辑右移**（`shr.u32` → `SHF.R.U32.HI Rd, RZ, 0x2, Rs`）：n = 0xFFFFFFF0 → `0x3FFFFFFC` = 1073741820；按算术右移编就变成 0xFFFFFFFC |
+| `min_shr_s32.ptx` | **算术右移**（`shr.s32` → `SHF.R.S32.HI`）：n = 0xFFFFFFF0（= -16）→ -4 → 4294967292 |
 
 ## 刷新正例的方法
 
