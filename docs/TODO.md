@@ -225,9 +225,14 @@
       都换成表（**加一条指令 = 加一行**）。删了 `is_arith` / `emit_arith_special` /
       `parse_reg_insn` 的 I2F 分支；CCN=10 的函数 **20 → 17**。
       ⚠️ 表内**顺序即优先级**（`mul.wide.` 必须在 `mul.` 前）；反向验证：把 `mul.` 提到前面 →
-      `test_lower` + `u32_mulwide_e2e` 红。**还没换表**的：`word1_for` / `word2_of_reg` /
-      `to_string_special` / `format_reg_insn` / `arith_op` / `emit_load` / `emit_store`
-      （清单见 `docs/adding-an-instruction.md` §0.5）。
+      `test_lower` + `u32_mulwide_e2e` 红。
+      **第二轮也做完了**：`word0_special` / `word1_for` / `word2_of_reg` / `to_string_special` /
+      `format_reg_insn`（encode）、`arith_op` / `emit_load` / `emit_store`（lower）——
+      「按指令分派」的链**全部表化**，CCN=10 的函数 20 → **12**（剩下 12 个不是分派链：
+      CLI 参数解析 / cubin writer / `reg_of` / `pred_of` / `emit_ld_param` 等）。
+      反向验证：`w1_barsync` 位移 22→21 → `test_sass_encode` 的 `bar_sync 0x1` 行红。
+      ⚠️ 陷阱：注入时「删掉表里一行」会让那个 handler 变成 unused-function → **编译失败**
+      （`-Werror=unused-function`），测的是旧二进制 —— 要选「改值不改引用」的注入。
 - [x] **架构整理（P0）**（2026-12-20）—— 三条都不是「加指令」，是把**同一件事的重复实现**收掉：
       ① **参数偏移**：`ptx/param_layout` 当唯一实现（原来 lower 只在写了 `.align` 才对，
          `.u32,.u64` 里 u64 落到 0x164 而 ptxas 是 **0x168** —— 静默错值，见上面

@@ -35,16 +35,22 @@ nvcc -cubin -arch=sm_89 k.cu -o k.cubin && nvdisasm -c k.cubin
 | `lower`：助记符前缀 → 发射函数 | `lower.cpp: Emitter::emit_other` 的 `kHeadTable` | `{前缀, 成员函数指针}`，**顺序即优先级** |
 | `parse`：助记符前缀 → 解析函数 | `parse.cpp: parse_by_table` 的 `kTable` | `{前缀, ParseResult(*)(mnemonic, operands)}` |
 | `parse`：助记符 → `Op` | `parse.cpp: op_from_mnemonic` 的 `kTable` | `{前缀, 是否要求整体相等, Op}` |
-| `encode`：`Op` → w0 / w2 | `encode.cpp: word0_unary` / `word2_unary` 的 `kTable` | `{Op, uint32_t(*)(const Insn&)}` |
+| `encode`：`Op` → w0 / w1 / w2 | `encode.cpp: word0_special` / `word1_for` / `word2_of_reg` / `word2_unary` 的 `kTable` | `{Op, uint32_t(*)(const Insn&)}` |
+| `encode`：`Op` → 文本 | `encode.cpp: to_string_special` / `format_reg_insn` 的 `kTable` | `{Op, std::string(*)(const Insn&)}` |
+| `lower`：`ld.*` / `st.*` 前缀 → 函数 | `lower.cpp: emit_load` / `emit_store` 的 `kTable` | `{前缀, 成员函数指针}` |
+| `lower`：算术助记符 → op/参数 | `lower.cpp: arith_op` 的 `kTable` | `{前缀, 是否 .f32, Op, lut, negate}` |
 
 ⚠️ **表里的顺序是优先级**：`mul.wide.` 必须排在 `mul.` 之前。写反了不会编译报错 ——
 反向验证时实测过：把 `mul.` 提到前面 → `mul.wide.s32` 被当成普通 `mul.`，
 `test_lower` 与 `u32_mulwide_e2e` 一起红。
 
-**还没换表的**（`Op` 多、但字段布局同构，暂时留着 if 链 / switch）：
-`encode.cpp` 的 `word1_for` / `word2_of_reg` / `to_string_special` / `format_reg_insn`，
-`lower.cpp` 的 `arith_op` / `emit_load` / `emit_store`。加指令落到这几个里时**仍要先抽函数**
-（CCN ≤ 10，无豁免清单）。
+到 2026-12-20 第二轮，**所有「按指令分派」的链都换完了**（CCN=10 的函数 20 → 12，
+剩下的 12 个是 CLI 参数解析 / cubin writer / `reg_of` / `pred_of` / `emit_ld_param` 这类
+**不是**按指令分派的）。例外：`emit_load` 里的 `cvta.` 仍在表外 —— 它的报错文案是
+覆盖率统计的分类键（「不支持的 cvta 形态」），进表会改文案。
+
+
+
 
 ## 1. `include/ctxas/sass/instruction.hpp`
 

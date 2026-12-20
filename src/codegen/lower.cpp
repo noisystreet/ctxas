@@ -923,8 +923,8 @@ class Emitter {
     // local（`st.local` / `ld.local`）—— 2026-12-19。
     bool emit_st_local(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
-    bool emit_ld_local(const std::string& head, const std::vector<Token>& t, std::size_t begin,
-                       std::size_t end, std::string& why);
+    bool emit_ld_local(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why);
     // `mov.u64 %SPL, __local_depot0` → 栈帧分配 `IADD3 R1, R1, -<size>, RZ`。
     bool emit_spl_frame(const std::vector<Token>& t, std::string& why);
     // `st.*` / `bar.*` 的分派（global / shared / barrier）—— 抽出来压 `emit_stmt` 的 CCN。
@@ -933,8 +933,8 @@ class Emitter {
     // `emit_stmt` 的「其他」分派（算术 / 分支）—— 同上。
     bool emit_other(const std::string& head, const std::vector<Token>& t, std::size_t b,
                     std::size_t end, std::uint8_t pred, bool pred_not, std::string& why);
-    bool emit_ld_shared(const std::string& head, const std::vector<Token>& t, std::size_t begin,
-                        std::size_t end, std::string& why);
+    bool emit_ld_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                        std::string& why);
     bool emit_bar_sync(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
     bool emit_arith(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -965,8 +965,8 @@ class Emitter {
                        std::string& why);
     bool emit_load(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                    std::size_t end, std::string& why);
-    bool emit_ld_global(const std::string& head, const std::vector<Token>& t, std::size_t begin,
-                        std::size_t end, std::string& why);
+    bool emit_ld_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                        std::string& why);
     bool emit_cvta_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                           std::string& why);
     // 谓词号：`%p<N>` → 物理谓词号。`is_def` = 这一处是定义（`setp` 的 dst）。
@@ -1553,8 +1553,9 @@ bool Emitter::emit_st_local(const std::vector<Token>& t, std::size_t begin, std:
 }
 
 // `ld.local.u32 %r3, [%rd2]` → `LDL Rd, [Rn]`（目的在 w0.byte2，与 LDG/LDS 同构）。
-bool Emitter::emit_ld_local(const std::string& head, const std::vector<Token>& t, std::size_t begin,
-                            std::size_t end, std::string& why) {
+bool Emitter::emit_ld_local(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    const std::string& head = t[begin].text;
     if (end < begin + 6) {
         why = "ld.local 形态不认识";
         return false;
@@ -1595,17 +1596,18 @@ bool Emitter::emit_ld_local(const std::string& head, const std::vector<Token>& t
 // 抽出来压 emit_stmt 的 CCN。
 bool Emitter::emit_store(const std::string& head, const std::vector<Token>& t, std::size_t begin,
                          std::size_t end, std::string& why) {
-    if (head.rfind("st.global", 0) == 0) {
-        return emit_st_global(t, begin, end, why);
-    }
-    if (head.rfind("st.shared", 0) == 0) {
-        return emit_st_shared(t, begin, end, why);
-    }
-    if (head.rfind("st.local", 0) == 0) {
-        return emit_st_local(t, begin, end, why);
-    }
-    if (head.rfind("bar.", 0) == 0) {
-        return emit_bar_sync(t, begin, end, why);
+    // 前缀 → 处理函数（**加一条 = 加一行**）。
+    using Fn = bool (Emitter::*)(const std::vector<Token>&, std::size_t, std::size_t, std::string&);
+    static const std::pair<const char*, Fn> kTable[] = {
+        {"st.global", &Emitter::emit_st_global},
+        {"st.shared", &Emitter::emit_st_shared},
+        {"st.local", &Emitter::emit_st_local},
+        {"bar.", &Emitter::emit_bar_sync},
+    };
+    for (const auto& [prefix, fn] : kTable) {
+        if (head.rfind(prefix, 0) == 0) {
+            return (this->*fn)(t, begin, end, why);
+        }
     }
     why = "不支持的存储：" + head;
     return false;
@@ -1614,8 +1616,9 @@ bool Emitter::emit_store(const std::string& head, const std::vector<Token>& t, s
 // `ld.shared.u32 %r4, [%rd8]` → `LDS Rd, [Rn.64]`
 // 与 LDG 同构：目的寄存器在 w0.byte2（不是 w1.low8）、偏移 w1.hi24。
 // 只认 u32 一档；别的宽度明确报错。
-bool Emitter::emit_ld_shared(const std::string& head, const std::vector<Token>& t,
-                             std::size_t begin, std::size_t end, std::string& why) {
+bool Emitter::emit_ld_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                             std::string& why) {
+    const std::string& head = t[begin].text;
     if (head != "ld.shared.u32") {
         why = "不支持的 ld.shared 类型：" + head + "（只做了 u32）";
         return false;
@@ -1690,46 +1693,32 @@ bool is_load_or_mov(const std::string& head) {
            head == "mov.u64" || head.rfind("cvta.", 0) == 0;
 }
 
+// 算术助记符 → (SASS op, LUT, 取反位)。**表驱动**：加一条 = 加一行。
+// `sub` 不换 opcode，靠 negate 位；`.f32` 那两行必须先判（`add.f32` 也以 `add.` 开头，
+// 落到整数表会被当成 IADD3）—— 所以表里带 `fp` 标记，按「是不是 .f32」筛。
 bool arith_op(const std::string& head, Insn& insn) {
-    // 浮点必须先判：`add.f32` 也以 `add.` 开头，落到下面会被当成整数 IADD3。
-    // 这里只设 op，立即数/常量那一档由调用方按 imm_is_const 改成 Imm 变体。
-    if (head.find(".f32") != std::string::npos) {
-        if (head.rfind("add.", 0) == 0) {
-            insn.op = Op::FaddConst;
-            return true;
+    const bool fp = head.find(".f32") != std::string::npos;
+    struct Entry {
+        const char* prefix;
+        bool fp;
+        Op op;
+        std::uint8_t lut;
+        bool negate;
+    };
+    static constexpr Entry kTable[] = {
+        {"add.", true, Op::FaddConst, 0, false},  // 立即数/常量档；寄存器源由 refine_fp_op 改
+        {"mul.", true, Op::FmulConst, 0, false}, {"add.", false, Op::Iadd3, 0, false},
+        {"sub.", false, Op::Iadd3, 0, true},     {"and.", false, Op::Lop3, 0xc0, false},
+        {"or.", false, Op::Lop3, 0xfc, false},   {"xor.", false, Op::Lop3, 0x3c, false},
+        {"shl.", false, Op::ShfL, 0, false},
+    };
+    for (const Entry& e : kTable) {
+        if (e.fp != fp || head.rfind(e.prefix, 0) != 0) {
+            continue;
         }
-        if (head.rfind("mul.", 0) == 0) {
-            insn.op = Op::FmulConst;
-            return true;
-        }
-        return false;  // sub/mul 以外的 f32 运算暂不支持，交给调用方报错
-    }
-    if (head.rfind("add.", 0) == 0) {
-        insn.op = Op::Iadd3;
-        return true;
-    }
-    if (head.rfind("sub.", 0) == 0) {
-        insn.op = Op::Iadd3;
-        insn.negate = true;
-        return true;
-    }
-    if (head.rfind("and.", 0) == 0) {
-        insn.op = Op::Lop3;
-        insn.lut = 0xc0;
-        return true;
-    }
-    if (head.rfind("or.", 0) == 0) {
-        insn.op = Op::Lop3;
-        insn.lut = 0xfc;
-        return true;
-    }
-    if (head.rfind("xor.", 0) == 0) {
-        insn.op = Op::Lop3;
-        insn.lut = 0x3c;
-        return true;
-    }
-    if (head.rfind("shl.", 0) == 0) {
-        insn.op = Op::ShfL;
+        insn.op = e.op;
+        insn.lut = e.lut;
+        insn.negate = e.negate;
         return true;
     }
     return false;
@@ -2144,6 +2133,7 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
                         std::size_t end, std::string& why) {
     if (head.rfind("cvta.", 0) == 0) {
         // 只认 `to.global`（hacc 的 172 次里 171 次是它）；别的形态明确报错，不猜。
+        // 留在这里而不是进表：报错文案不同（覆盖率按第一条错误归类，改文案会改统计）。
         if (head != "cvta.to.global.u64") {
             why = "不支持的 cvta 形态：" + head;
             return false;
@@ -2153,18 +2143,18 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
     if (is_mov_head(head)) {
         return emit_mov(t, begin, end, why);
     }
-    if (head.rfind("ld.global.", 0) == 0) {
-        return emit_ld_global(head, t, begin, end, why);
-    }
-    if (head.rfind("ld.shared.", 0) == 0) {
-        return emit_ld_shared(head, t, begin, end, why);
-    }
-    if (head.rfind("ld.local.", 0) == 0) {
-        return emit_ld_local(head, t, begin, end, why);
-    }
-    // 向量 ld.param（`ld.param.v4.f32 {%f1,...}, [name]`）—— 展开成 N 条 MOV。
-    if (head.rfind("ld.param.v", 0) == 0) {
-        return emit_ld_param_vec(t, begin, end, why);
+    // 前缀 → 处理函数（**加一条 = 加一行**；`ld.param.v*` 必须排在兜底的 `emit_ld_param` 前）。
+    using Fn = bool (Emitter::*)(const std::vector<Token>&, std::size_t, std::size_t, std::string&);
+    static const std::pair<const char*, Fn> kTable[] = {
+        {"ld.global.", &Emitter::emit_ld_global},
+        {"ld.shared.", &Emitter::emit_ld_shared},
+        {"ld.local.", &Emitter::emit_ld_local},
+        {"ld.param.v", &Emitter::emit_ld_param_vec},
+    };
+    for (const auto& [prefix, fn] : kTable) {
+        if (head.rfind(prefix, 0) == 0) {
+            return (this->*fn)(t, begin, end, why);
+        }
     }
     return emit_ld_param(t, begin, end, why);
 }
@@ -2173,8 +2163,9 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
 // u32/f32 两档 —— 这是 hacc 产物里的实际形态（56 + 33 次）。
 // 地址可以是 `[%rd2]` 或 `[%rd2+4]`（偏移进 `insn.imm`）。
 // 编码依据：`tests/golden/sass/ldg_e_u32_off0.txt`（ptxas 实测）。
-bool Emitter::emit_ld_global(const std::string& head, const std::vector<Token>& t,
-                             std::size_t begin, std::size_t end, std::string& why) {
+bool Emitter::emit_ld_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                             std::string& why) {
+    const std::string& head = t[begin].text;
     if (head != "ld.global.u32" && head != "ld.global.f32") {
         why = "不支持的 ld.global 类型：" + head;
         return false;

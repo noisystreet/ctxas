@@ -117,63 +117,48 @@ std::uint32_t w0_dst_rz(const Insn& insn) {  // SHF.R：byte3 恒 RZ（`.HI` 形
            (static_cast<std::uint32_t>(kRz) << 24);
 }
 
-bool word0_unary(const Insn& insn, std::uint32_t& out) {
+// word0 的「特殊 op」分支（Uldc64 / S2R / BarSync / ISETP / 访存）。
+// 抽出来压 word0_for 的 CCN（加 BarSync 后它到了 12，上限 10）。
+// 返回 true = 已处理（`out` 是结果）；false = 交给寄存器型的通用路径。
+// word0 的「特殊 op」——**表驱动**（加一条 = 加一行）。
+// 单源类（I2F / SHF.R）与 Uldc64 / S2R 共用 w0_dst_only（byte3 恒 0）。
+std::uint32_t w0_barsync(const Insn& insn) {
+    // w0 就是 opcode（0x00007b1d）—— barrier 编号在 w1（见 word1_for）。
+    return static_cast<std::uint32_t>(insn.op);
+}
+
+std::uint32_t w0_isetp(const Insn& insn) {
+    // 第一源在 byte3；byte2 恒为 0 —— 目标谓词不在 word0 里（在 word2 的 bit 17..19）。
+    // **不走** apply_src_type_bits：寄存器源/立即数源是两个不同的 opcode，已经区分过了。
+    return static_cast<std::uint32_t>(insn.op) | (static_cast<std::uint32_t>(insn.src_tail) << 24);
+}
+
+std::uint32_t w0_mem(const Insn& insn) {
+    // STG/STS 的 word0 byte2 观测恒为 0；LDG/LDS/LDL 放目的寄存器。
+    const bool dst_in_w0 = insn.op == Op::LdgE || insn.op == Op::LdsE || insn.op == Op::LdlE;
+    const std::uint32_t mid = dst_in_w0 ? static_cast<std::uint32_t>(insn.dst) : 0u;
+    return static_cast<std::uint32_t>(insn.op) | (mid << 16) |
+           (static_cast<std::uint32_t>(insn.addr_reg) << 24);
+}
+
+bool word0_special(const Insn& insn, std::uint32_t& out) {
     using Fn = std::uint32_t (*)(const Insn&);
     struct Entry {
         Op op;
         Fn fn;
     };
     static constexpr Entry kTable[] = {
-        {Op::I2F, w0_dst_only},
-        {Op::ShfRImm, w0_dst_rz},
-        {Op::ShfRReg, w0_dst_rz},
+        {Op::Uldc64, w0_dst_only}, {Op::S2R, w0_dst_only},   {Op::I2F, w0_dst_only},
+        {Op::ShfRImm, w0_dst_rz},  {Op::ShfRReg, w0_dst_rz}, {Op::BarSync, w0_barsync},
+        {Op::IsetpReg, w0_isetp},  {Op::IsetpImm, w0_isetp}, {Op::StgE, w0_mem},
+        {Op::LdgE, w0_mem},        {Op::StsE, w0_mem},       {Op::LdsE, w0_mem},
+        {Op::StlE, w0_mem},        {Op::LdlE, w0_mem},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
             out = e.fn(insn);
             return true;
         }
-    }
-    return false;
-}
-
-// word0 的「特殊 op」分支（Uldc64 / S2R / BarSync / ISETP / 访存）。
-// 抽出来压 word0_for 的 CCN（加 BarSync 后它到了 12，上限 10）。
-// 返回 true = 已处理（`out` 是结果）；false = 交给寄存器型的通用路径。
-bool word0_special(const Insn& insn, std::uint32_t& out) {
-    const std::uint32_t opcode = static_cast<std::uint32_t>(insn.op);
-    if (insn.op == Op::Uldc64) {
-        // 目标是 uniform register（URn），同样占 byte2；没有 byte3 源。
-        out = opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
-        return true;
-    }
-    if (insn.op == Op::S2R) {
-        // 与寄存器型同形：dst 在 byte2。opcode 自带，不碰源类型位。
-        out = opcode | (static_cast<std::uint32_t>(insn.dst) << 16);
-        return true;
-    }
-    std::uint32_t unary = 0;
-    if (word0_unary(insn, unary)) {
-        out = unary;
-        return true;
-    }
-    if (insn.op == Op::BarSync) {
-        // w0 就是 opcode（0x00007b1d）—— barrier 编号在 w1（见 word1_for）。
-        out = opcode;
-        return true;
-    }
-    if (is_isetp(insn.op)) {
-        // 第一源在 byte3；byte2 恒为 0 —— 目标谓词不在 word0 里（在 word2 的 bit 17..19）。
-        // **不走** apply_src_type_bits：寄存器源/立即数源是两个不同的 opcode，已经区分过了。
-        out = opcode | (static_cast<std::uint32_t>(insn.src_tail) << 24);
-        return true;
-    }
-    if (is_mem(insn.op)) {
-        // STG/STS 的 word0 byte2 观测恒为 0；LDG/LDS 放目的寄存器。
-        const bool dst_in_w0 = insn.op == Op::LdgE || insn.op == Op::LdsE || insn.op == Op::LdlE;
-        const std::uint32_t mid = dst_in_w0 ? static_cast<std::uint32_t>(insn.dst) : 0u;
-        out = opcode | (mid << 16) | (static_cast<std::uint32_t>(insn.addr_reg) << 24);
-        return true;
     }
     return false;
 }
@@ -227,26 +212,45 @@ bool word1_is_reg(const Insn& insn) {
     return insn.src2_reg >= 0 || insn.op == Op::ImadMovReg;
 }
 
+// w1 的「特殊 op」：各自的固定规则（**加一条 = 加一行**）。
+std::uint32_t w1_zero(const Insn&) {
+    return 0;  // S2R：w1 恒 0（spike/sass-s2r/）
+}
+
+std::uint32_t w1_barsync(const Insn& insn) {
+    // barrier 编号在 w1 bit 22（spike/sass-bar/ 实测：0→0、1→0x400000、2→0x800000）。
+    return static_cast<std::uint32_t>(insn.imm) << kBarSyncShift;
+}
+
+std::uint32_t w1_imm_raw(const Insn& insn) {
+    // BRA：相对「下一条指令」的有符号字节偏移（目标 = 自身 + imm + 16）。
+    return insn.imm;
+}
+
 std::uint32_t word1_for(const Insn& insn) {
-    if (has_no_operands(insn.op) || insn.op == Op::S2R) {
-        return 0;
+    if (has_no_operands(insn.op)) {
+        return 0;  // EXIT / NOP
     }
-    if (insn.op == Op::BarSync) {
-        // barrier 编号在 w1 bit 22（spike/sass-bar/ 实测：0→0、1→0x400000、2→0x800000）。
-        return static_cast<std::uint32_t>(insn.imm) << kBarSyncShift;
-    }
-    if (is_mem(insn.op)) {
-        return mem_word1(insn);
+    using Fn = std::uint32_t (*)(const Insn&);
+    struct Entry {
+        Op op;
+        Fn fn;
+    };
+    static constexpr Entry kTable[] = {
+        {Op::S2R, w1_zero},    {Op::BarSync, w1_barsync}, {Op::Bra, w1_imm_raw},
+        {Op::StgE, mem_word1}, {Op::LdgE, mem_word1},     {Op::StsE, mem_word1},
+        {Op::LdsE, mem_word1}, {Op::StlE, mem_word1},     {Op::LdlE, mem_word1},
+    };
+    for (const Entry& e : kTable) {
+        if (e.op == insn.op) {
+            return e.fn(insn);
+        }
     }
     // `IMAD.MOV.U32 Rd, RZ, RZ, Rs`（0x7224）：源在 **Rc（w2 的低字节）**，w1 是 RZ。
     // 实测 ptxas：`IMAD.MOV.U32 R0, RZ, RZ, R20` → w0=0xff007224 **w1=0x000000ff** w2=0x078e0014
     // （先把 w1 也写成源是**错的** —— 语义碰巧等价（0*Rs+Rs=Rs）但字节和 ptxas 不一致）。
     if (word1_is_reg(insn)) {
         return reg_word1(insn);
-    }
-    if (is_branch(insn.op)) {
-        // 相对「下一条指令」的有符号字节偏移：目标 = 自身 + imm + 16。
-        return insn.imm;
     }
     std::uint32_t word = insn.imm_is_const ? (insn.imm << kConstShift) : insn.imm;
     // `sub` 不换 opcode，而是把第三源取反（实测 bit 63）。
@@ -288,31 +292,42 @@ std::uint32_t imad_rc_word2(const Insn& insn) {
            static_cast<std::uint32_t>(insn.rc_reg);
 }
 
-// IMAD 家族里走「rc/signed」那套 word2 的 op（ImadMovImm / ImadMovConst / ImadMovReg / ImadImm）。
-bool is_imad_rc_family(Op op) {
-    return op == Op::ImadMovImm || op == Op::ImadMovConst || op == Op::ImadMovReg ||
-           op == Op::ImadImm;
+// 寄存器型的 w2（**表驱动**：加一条 = 加一行）。
+std::uint32_t w2_mov_const(const Insn&) {
+    return 0x00000f00u;
+}
+std::uint32_t w2_lop3(const Insn& insn) {
+    return kImadLop3Word2 | (static_cast<std::uint32_t>(insn.lut) << 8);
+}
+std::uint32_t w2_shfl(const Insn&) {
+    return 0x000006ffu;
+}
+std::uint32_t w2_uldc64(const Insn&) {
+    return 0x00000a00u;
 }
 
 std::uint32_t word2_of_reg(const Insn& insn) {
-    if (is_imad_rc_family(insn.op)) {
-        return imad_rc_word2(insn);
-    }
-    switch (insn.op) {
-        case Op::ImadWide:
-            return imad_word2(insn);
-        case Op::MovConst:
-            return 0x00000f00u;
-        case Op::Iadd3:
-            return iadd3_word2(insn);
-        case Op::Lop3:
-            return kImadLop3Word2 | (static_cast<std::uint32_t>(insn.lut) << 8);
-        case Op::ShfL:
-            return 0x000006ffu;
-        case Op::Uldc64:
-            return 0x00000a00u;
-        default:
-            break;
+    using Fn = std::uint32_t (*)(const Insn&);
+    struct Entry {
+        Op op;
+        Fn fn;
+    };
+    static constexpr Entry kTable[] = {
+        {Op::ImadMovImm, imad_rc_word2},
+        {Op::ImadMovConst, imad_rc_word2},
+        {Op::ImadMovReg, imad_rc_word2},
+        {Op::ImadImm, imad_rc_word2},
+        {Op::ImadWide, imad_word2},
+        {Op::MovConst, w2_mov_const},
+        {Op::Iadd3, iadd3_word2},
+        {Op::Lop3, w2_lop3},
+        {Op::ShfL, w2_shfl},
+        {Op::Uldc64, w2_uldc64},
+    };
+    for (const Entry& e : kTable) {
+        if (e.op == insn.op) {
+            return e.fn(insn);
+        }
     }
     return 0;
 }
@@ -530,26 +545,38 @@ std::string format_iadd3(const Insn& insn) {
            (insn.negate ? "-" : "") + src_of(insn) + ", RZ";
 }
 
+std::string format_mov_const(const Insn& insn) {
+    return "MOV " + reg_name(insn.dst) + ", " + src_of(insn);
+}
+
+std::string format_lop3(const Insn& insn) {
+    return "LOP3.LUT " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + src_of(insn) +
+           ", RZ, " + lut_of(insn.lut) + ", !PT";
+}
+
+std::string format_shfl(const Insn& insn) {
+    return "SHF.L.U32 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
+           src_of(insn) + ", RZ";
+}
+
+// 寄存器型的文本（**表驱动**；不认识的 op 打 `<unknown>`）。
 std::string format_reg_insn(const Insn& insn) {
-    switch (insn.op) {
-        case Op::ImadMovImm:
-        case Op::ImadMovConst:
-        case Op::ImadMovReg:
-        case Op::ImadImm:
-        case Op::ImadWide:
-            return format_imad(insn);
-        case Op::MovConst:
-            return "MOV " + reg_name(insn.dst) + ", " + src_of(insn);
-        case Op::Iadd3:
-            return format_iadd3(insn);
-        case Op::Lop3:
-            return "LOP3.LUT " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
-                   src_of(insn) + ", RZ, " + lut_of(insn.lut) + ", !PT";
-        case Op::ShfL:
-            return "SHF.L.U32 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
-                   src_of(insn) + ", RZ";
-        default:
-            break;
+    using Fn = std::string (*)(const Insn&);
+    struct Entry {
+        Op op;
+        Fn fn;
+    };
+    static constexpr Entry kTable[] = {
+        {Op::ImadMovImm, format_imad}, {Op::ImadMovConst, format_imad},
+        {Op::ImadMovReg, format_imad}, {Op::ImadImm, format_imad},
+        {Op::ImadWide, format_imad},   {Op::MovConst, format_mov_const},
+        {Op::Iadd3, format_iadd3},     {Op::Lop3, format_lop3},
+        {Op::ShfL, format_shfl},
+    };
+    for (const Entry& e : kTable) {
+        if (e.op == insn.op) {
+            return e.fn(insn);
+        }
     }
     return "<unknown>";
 }
@@ -723,42 +750,44 @@ std::string format_imnmx(const Insn& insn) {
 
 // to_string 的「特殊 op」分支（BarSync / S2R / ISETP / Bra / ULDC / I2F / 浮点）。
 // 抽出来压 `to_string` 的 CCN（加 I2F 后它就要越 10 的上限了）。
+std::string format_barsync(const Insn& insn) {
+    return "BAR.SYNC.DEFER_BLOCKING 0x" + std::to_string(insn.imm);
+}
+
+std::string format_uldc(const Insn& insn) {
+    return "ULDC.64 " + ur_name(insn.dst) + ", " + src_of(insn);
+}
+
+// to_string 的「特殊 op」分支 —— **表驱动**（加一条 = 加一行）。
+// 返回 false = 交给 mem / 寄存器型那两条路径。
 bool to_string_special(const Insn& insn, std::string& out) {
-    if (insn.op == Op::BarSync) {
-        out = "BAR.SYNC.DEFER_BLOCKING 0x" + std::to_string(insn.imm);
-        return true;
-    }
-    if (insn.op == Op::S2R) {
-        out = format_s2r(insn);
-        return true;
-    }
-    if (is_isetp(insn.op)) {
-        out = format_isetp(insn);
-        return true;
-    }
-    if (insn.op == Op::Bra) {
-        out = format_bra(insn);
-        return true;
-    }
-    if (insn.op == Op::Uldc64) {
-        out = "ULDC.64 " + ur_name(insn.dst) + ", " + src_of(insn);
-        return true;
-    }
-    if (insn.op == Op::I2F) {
-        out = format_i2f(insn);
-        return true;
-    }
-    if (is_shfr(insn.op)) {
-        out = format_shfr(insn);
-        return true;
-    }
-    if (insn.op == Op::Imnmx) {
-        out = format_imnmx(insn);
-        return true;
-    }
-    if (is_fp_arith(insn.op)) {
-        out = format_fp_arith(insn);
-        return true;
+    using Fn = std::string (*)(const Insn&);
+    struct Entry {
+        Op op;
+        Fn fn;
+    };
+    static constexpr Entry kTable[] = {
+        {Op::BarSync, format_barsync},
+        {Op::S2R, format_s2r},
+        {Op::IsetpReg, format_isetp},
+        {Op::IsetpImm, format_isetp},
+        {Op::Bra, format_bra},
+        {Op::Uldc64, format_uldc},
+        {Op::I2F, format_i2f},
+        {Op::ShfRImm, format_shfr},
+        {Op::ShfRReg, format_shfr},
+        {Op::Imnmx, format_imnmx},
+        {Op::FaddConst, format_fp_arith},
+        {Op::FaddImm, format_fp_arith},
+        {Op::FaddReg, format_fp_arith},
+        {Op::FmulConst, format_fp_arith},
+        {Op::FmulReg, format_fp_arith},
+    };
+    for (const Entry& e : kTable) {
+        if (e.op == insn.op) {
+            out = e.fn(insn);
+            return true;
+        }
     }
     return false;
 }
