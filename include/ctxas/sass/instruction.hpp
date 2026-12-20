@@ -158,6 +158,16 @@ enum class Op : std::uint16_t {
     // 字段：Rd = w0.byte2、Ra = w0.byte3、Rb = w1、**谓词在 w2 的 bit23..25、取反在 bit26**
     // —— 与 ISETP 的合并谓词同一个位域。opcode：SEL 0x7207 / 0x7807 / 0x7a07，
     // FSEL 0x7208 / 0x7808 / 0x7a08（reg / imm / 常量 bank）。
+    // PRMT：`prmt.b32 d, a, b, sel`（2026-12-21 实测 spike/prmt/）：
+    //   `PRMT R5, R7, R5, R0`          w0=0x07057216 w1=0x00000005 w2=0x00000000
+    //   `PRMT R7, R7, 0x5410, R4`      w0=0x07077816 w1=0x00005410 w2=0x00000004
+    //   `PRMT R7, R9, R9, c[0x0][0x16c]` w0=0x09077616 w1=0x00005b00 w2=0x00000009
+    // 字段：Rd = w0.byte2、Ra = w0.byte3（第一个数据字）、**w1 = 字节选择子**
+    // （寄存器 0x7216 / 立即数 0x7816）、**w2 低字节 = 第二个数据字 b**。
+    // ⚠️ ptxas 有时会发 **0x7616**（把 w1 与 w2 低字节**互换**，让常量 bank 能落进 w1）——
+    //    见 README 的「两种 opcode」。ctxas 只发 0x7216 / 0x7816 这两档。
+    PrmtReg = 0x7216,
+    PrmtImm = 0x7816,
     SelReg = 0x7207,
     SelImm = 0x7807,
     FselReg = 0x7208,
@@ -314,6 +324,11 @@ struct Insn {
     /// = 0x400；`shr.u32` 的 `SHF.R.U32.HI` 用 w2 的 bit 9 = 0x200）——
     /// 字段名取「语义」不取「哪一位」，位域由各 op 的编码函数自己定。
     bool src_unsigned = false;
+    /// 仅 SHF：`shf.l.wrap.b32` / `shf.r.wrap.b32`（环绕档，2026-12-21 spike/shfwrap/）。
+    /// w2 的 bit11（0x800）= `.W`；走 `.L` 还是 `.R` 由 `shf_left` 定（bit16 = `.HI` 只跟
+    /// `shf.l.wrap` 走 —— 实测 `SHF.L.W.U32.HI` 0x10e00 / `SHF.R.W.U32` 0x1e00）。
+    bool shf_wrap = false;
+    bool shf_left = false;
     /// 仅 Imnmx：`max.*`（w2 的 bit 26 = 0x04000000）—— `false` = `min.*`（SASS 的 `PT` 那一档）。
     bool imnmx_max = false;
     /// 仅 Iadd3：**进位输出谓词**（64 位加法的低半）。0..7，**7 = 不写进位** —— 那一档

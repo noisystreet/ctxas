@@ -12,7 +12,7 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **52/52**，零 SKIP |
+| `make check` | **53/53**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
 | 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e` / `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e`；无卡时记 SKIP（rc=77） |
@@ -135,8 +135,8 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-21 复测，`abs` + `selp` 后）**：把 hacc `build/` 下 **86 个带 `.entry` 的
-> kernel** 喂 `ctxas lower`，只看**第一条**错误 —— **41 个能 lower（48%）**。
+> **覆盖率的量法（2026-12-21 复测，`prmt` + `shf.wrap` 后）**：把 hacc `build/` 下 **86 个带
+> `.entry` 的 kernel** 喂 `ctxas lower`，只看**第一条**错误 —— **43 个能 lower（50%）**。
 > （分母已剔掉 13 个没有 `.entry` 的 spike 产物 —— 它们**永远过不了**，`lower_coverage.py`
 > 现在单独报数；老写法 `37/99` 里含 13 个不可能项。）
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
@@ -147,7 +147,7 @@
 > `mov` reg-reg + ⑤ 去声明数门槛 **31 → 31** → `mad.lo.s32` **31 → 31** →
 > `cvt.rn.f32.s32/u32`（I2F）**31 → 34** → `shr.s32/u32`（SHF.R）**34 → 35** →
 > `max/min.s32/u32`（IMNMX）**35 → 36** → `mov.pred` **36 → 37** → `fma.rn.f32` **37 → 38** →
-> `mul.lo.s32` **38 → 39** → `abs`+`selp` **39 → 41**。
+> `mul.lo.s32` **38 → 39** → `abs`+`selp` **39 → 41** → `prmt`+`shf.wrap` **41 → 43**。
 > 后六步里前五步是**阻塞下移**（谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、
 > `mov` reg 4→0、mad 5→0），**最后一步是真解锁**：`tests/e2e_incrdecr` +
 > `spike_gaps/incrdecr_e2e`（`cvt.rn.f32.s32`）、`tests/template_device_naming`
@@ -256,6 +256,21 @@
       ③ **`spike/README.md` 索引**（31 个目录）+ `lower_coverage.py` 分母剔掉 13 个没有
          `.entry` 的产物（`37/99` → **`37/86`**）。
       `make check` 48 → 49（新增 `test_param_layout`）；两次反向验证（不对齐 / 丢 `@%p`）。
+- [x] **`prmt.b32` → PRMT + `shf.l|r.wrap.b32` → SHF.L.W.U32.HI / SHF.R.W.U32**
+      （2026-12-21，`spike/prmt/` + `spike/shfwrap/`）—— **覆盖率 41 → 43**（`byte_perm_funnel`
+      与 `e2e_byte_perm_funnel` 两条都通了）。两条是**同一条链**：只做 prmt 停在 `shf.l.wrap`。
+      PRMT：`Rd`=w0.byte2、`Ra`=w0.byte3（数据字 a）、**w1 = 选择子**（reg 0x7216 / imm 0x7816）、
+      **w2 低字节 = 数据字 b**；⚠️ ptxas 还有一种 `0x7616`（把 w1 与 w2.low 换位，好让常量 bank
+      进 w1）—— ctxas 不发。
+      SHF.W：三源（Ra = 低字、w1 = 位移量、w2.low = 高字），w2 = `0x400 | 0x200 | 0x800 |`
+      `(左移 ? 0x10000 : 0x1000) | b`；**两个方向同一条约定**（{b 高, a 低}）。
+      ⚠️ **`w0_dst_rz` 坑**：原来 SHF.R 的 byte3 写死 RZ，`.W` 档要写低字 → 不改就会把半个
+      数据抹成 0（e2e 上「少了一半」）。⚠️ 我按直觉给 `.r` 换过位 —— 换了立刻红（约定是统一的）。
+      ⚠️ parse 前缀：`SHF` 会把 `SHF.L.U32`（shl 的文本）也抢走 → 要用 `SHF.R` + `SHF.L.W`
+      两条前缀。
+      测试：golden `prmt.txt` + `shf_wrap.txt`、`check_prmt_shf`、真机 `u32_prmt_e2e`
+      （476152749，**期望值是 ptxas 自己编同一段 PTX 跑出来的**）。反向验证：`w0_shfr` 的
+      `shf_wrap` 写成 false → golden 两行 + e2e 红。
 - [x] **`abs.s32` → IABS + `selp.b32|u32|f32` → SEL / FSEL**（2026-12-21，
       `spike/abs/` + `spike/selp/`）—— **覆盖率 39 → 41**（`e2e_ternary` 与 `ternary_full`
       两条都通了）。`abs.s32` 与 I2F 同形（源在 w1、byte3 恒 0、w2 恒 0，opcode 0x7213）。

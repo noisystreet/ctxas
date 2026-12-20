@@ -112,9 +112,13 @@ std::uint32_t w0_dst_only(const Insn& insn) {  // I2F：byte3 恒 0（源在 w1�
     return static_cast<std::uint32_t>(insn.op) | (static_cast<std::uint32_t>(insn.dst) << 16);
 }
 
-std::uint32_t w0_dst_rz(const Insn& insn) {  // SHF.R：byte3 恒 RZ（`.HI` 形态）
+std::uint32_t w0_shfr(const Insn& insn) {
+    // `shr.*`（SHF.R…HI）byte3 恒 RZ；但 SHF 的 **`.W`（环绕）档 byte3 是低数据字** ——
+    // 一律写 RZ 会把那个数据字抹成 0（实测 GPU 上丢的正是这一半）。
+    const std::uint32_t tail =
+        insn.shf_wrap ? static_cast<std::uint32_t>(insn.src_tail) : static_cast<std::uint32_t>(kRz);
     return static_cast<std::uint32_t>(insn.op) | (static_cast<std::uint32_t>(insn.dst) << 16) |
-           (static_cast<std::uint32_t>(kRz) << 24);
+           (tail << 24);
 }
 
 // word0 的「特殊 op」分支（Uldc64 / S2R / BarSync / ISETP / 访存）。
@@ -149,7 +153,7 @@ bool word0_special(const Insn& insn, std::uint32_t& out) {
     };
     static constexpr Entry kTable[] = {
         {Op::Uldc64, w0_dst_only}, {Op::S2R, w0_dst_only},   {Op::I2F, w0_dst_only},
-        {Op::Iabs, w0_dst_only},   {Op::ShfRImm, w0_dst_rz}, {Op::ShfRReg, w0_dst_rz},
+        {Op::Iabs, w0_dst_only},   {Op::ShfRImm, w0_shfr},   {Op::ShfRReg, w0_shfr},
         {Op::BarSync, w0_barsync}, {Op::IsetpReg, w0_isetp}, {Op::IsetpImm, w0_isetp},
         {Op::StgE, w0_mem},        {Op::LdgE, w0_mem},       {Op::StsE, w0_mem},
         {Op::LdsE, w0_mem},        {Op::StlE, w0_mem},       {Op::LdlE, w0_mem},
@@ -370,9 +374,24 @@ std::uint32_t w2_i2f(const Insn& insn) {
 }
 
 std::uint32_t w2_shfr(const Insn& insn) {
-    // 0x00011400（S32）/ 0x00011600（U32，bit 9 = 0x200）| **源寄存器（低字节）**。
-    return 0x00011400u | (insn.src_unsigned ? 0x200u : 0u) |
-           static_cast<std::uint32_t>(insn.rc_reg);
+    // 骨架 0x400 | 低字节 = 被移位的源（rc_reg）；bit9（0x200）= 无符号；
+    // bit16（0x10000）= `.HI`、bit12（0x1000）= 右移（`.R`）、bit11（0x800）= `.W`（环绕）：
+    //   SHF.R.S32.HI   → 0x00011400        SHF.R.U32.HI   → 0x00011600
+    //   SHF.R.W.U32    → 0x00001e00        SHF.L.W.U32.HI → 0x00010e00
+    // `.HI` 在 `.W` 档里**只跟左移走**（实测逐条见 spike/shfwrap/）。
+    std::uint32_t w = 0x400u | static_cast<std::uint32_t>(insn.rc_reg);
+    if (insn.src_unsigned) {
+        w |= 0x200u;
+    }
+    if (!insn.shf_wrap) {
+        return w | 0x11000u;
+    }
+    return w | 0x800u | (insn.shf_left ? 0x10000u : 0x1000u);
+}
+
+std::uint32_t w2_prmt(const Insn& insn) {
+    // PRMT 的 w2 就是**第二个数据字 b（低字节）**；没有别的位（spike/prmt/ 三种形态都是 0）。
+    return static_cast<std::uint32_t>(insn.rc_reg);
 }
 
 std::uint32_t w2_sel(const Insn& insn) {
@@ -402,7 +421,7 @@ bool word2_unary(const Insn& insn, std::uint32_t& out) {
         {Op::I2F, w2_i2f},     {Op::ShfRImm, w2_shfr}, {Op::ShfRReg, w2_shfr},
         {Op::Imnmx, w2_imnmx}, {Op::FfmaReg, w2_ffma}, {Op::FfmaImm, w2_ffma},
         {Op::SelReg, w2_sel},  {Op::SelImm, w2_sel},   {Op::FselReg, w2_sel},
-        {Op::FselImm, w2_sel},
+        {Op::FselImm, w2_sel}, {Op::PrmtReg, w2_prmt}, {Op::PrmtImm, w2_prmt},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -526,6 +545,12 @@ std::string format_ffma(const Insn& insn) {
 }
 
 // `IABS Rd, Rs` —— 与 I2F 同形（源在 w1）。
+// `PRMT Rd, Ra, <选择子>, Rb` —— 与 nvdisasm 的打印顺序一致（选择子是第 3 个操作数）。
+std::string format_prmt(const Insn& insn) {
+    return "PRMT " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + src_of(insn) +
+           ", " + reg_name(insn.rc_reg);
+}
+
 // `SEL Rd, Ra, Rb, Pn` / `FSEL …` —— 谓词打印成 `P0` / `!P1`（与 nvdisasm 同形）。
 std::string format_sel(const Insn& insn) {
     const bool fsel = insn.op == Op::FselReg || insn.op == Op::FselImm;
@@ -767,9 +792,15 @@ std::string format_i2f(const Insn& insn) {
 // `SHF.R.S32.HI Rd, RZ, 0x2, Rs` / `SHF.R.U32.HI Rd, RZ, R5, Rs`：
 // byte3 恒 RZ、位移量在 w1（立即数打 `0x..`）、被移位的源在 w2 低字节（最后一个操作数）。
 std::string format_shfr(const Insn& insn) {
+    const std::string dst = reg_name(insn.dst);
+    if (insn.shf_wrap) {
+        // `.W` 档：三源（a、位移量、b）都有，`.HI` 只跟左移走。
+        return std::string(insn.shf_left ? "SHF.L.W.U32.HI " : "SHF.R.W.U32 ") + dst + ", " +
+               reg_name(insn.src_tail) + ", " + src_of(insn) + ", " + reg_name(insn.rc_reg);
+    }
     std::string out = std::string("SHF.R.") + (insn.src_unsigned ? "U32" : "S32");
-    out += ".HI " + reg_name(insn.dst) + ", RZ, ";
-    out += insn.src2_reg >= 0 ? reg_name(insn.src2_reg) : src_of(insn);
+    out += ".HI " + dst + ", RZ, ";
+    out += src_of(insn);
     out += ", " + reg_name(insn.rc_reg);
     return out;
 }
@@ -807,6 +838,8 @@ bool to_string_special(const Insn& insn, std::string& out) {
         {Op::IsetpImm, format_isetp},
         {Op::Bra, format_bra},
         {Op::Uldc64, format_uldc},
+        {Op::PrmtReg, format_prmt},
+        {Op::PrmtImm, format_prmt},
         {Op::SelReg, format_sel},
         {Op::SelImm, format_sel},
         {Op::FselReg, format_sel},

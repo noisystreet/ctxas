@@ -395,9 +395,9 @@ ParseResult parse_shfr(const std::string& mnemonic, const std::string& operands)
     Insn insn;
     insn.op = Op::ShfRImm;  // 位移量是立即数 / 寄存器 → 两个实测 opcode（见 instruction.hpp）
     insn.dst = parse_reg(ops[0]);
-    insn.src_tail = kRz;              // byte3 恒 RZ（`.HI` 形态）
-    insn.rc_reg = parse_reg(ops[3]);  // 被移位的源（w2 低字节）
-    if (insn.dst < 0 || insn.rc_reg < 0) {
+    insn.src_tail = parse_reg(ops[1]);  // 非 `.W` 档恒 RZ；`.W` 档是第一个数据字 a
+    insn.rc_reg = parse_reg(ops[3]);    // 被移位的源（w2 低字节）
+    if (insn.dst < 0 || insn.src_tail < 0 || insn.rc_reg < 0) {
         return result;
     }
     const int shift_reg = parse_reg(ops[2]);
@@ -413,6 +413,8 @@ ParseResult parse_shfr(const std::string& mnemonic, const std::string& operands)
         insn.imm_is_const = false;
     }
     insn.src_unsigned = mnemonic.find(".U32") != std::string::npos;
+    insn.shf_wrap = mnemonic.find(".W") != std::string::npos;  // `.W` = 环绕档
+    insn.shf_left = mnemonic.find(".L.") != std::string::npos;
     result.insn = insn;
     result.ok = true;
     return result;
@@ -878,14 +880,49 @@ ParseResult parse_sel(const std::string& mnemonic, const std::string& operands) 
     return result;
 }
 
+// `PRMT Rd, Ra, <选择子>, Rb`（`prmt.b32`，2026-12-21，spike/prmt/）—— 与 nvdisasm 的
+// 打印顺序一致：第 3 个操作数是**选择子**（寄存器 → 0x7216 / 立即数 → 0x7816），
+// 第 4 个是第二个数据字（**w2 低字节**）。
+ParseResult parse_prmt(const std::string& mnemonic, const std::string& operands) {
+    (void)mnemonic;
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    if (ops.size() != 4) {
+        return result;
+    }
+    Insn insn;
+    insn.dst = parse_reg(ops[0]);
+    insn.src_tail = parse_reg(ops[1]);
+    insn.rc_reg = parse_reg(ops[3]);
+    if (insn.dst < 0 || insn.src_tail < 0 || insn.rc_reg < 0) {
+        return result;
+    }
+    std::uint32_t imm = 0;
+    const int sel = parse_reg(ops[2]);
+    if (sel >= 0) {
+        insn.op = Op::PrmtReg;
+        insn.src2_reg = sel;
+    } else if (parse_hex(ops[2], imm)) {
+        insn.op = Op::PrmtImm;
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    } else {
+        return result;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
 // 助记符前缀 → 解析函数（**加一条指令 = 加一行**）。
 // 这些 op 的字段布局与寄存器型那条通用路径不同（源在 w1 / 源在 w2 低字节 / 合并谓词…），
 // 各自一个 parse 函数。放在这里而不是 parse_reg_insn：后者的 CCN 已经贴着 10 的上限。
 bool parse_by_table(const std::string& mnemonic, const std::string& operands, ParseResult& out) {
     using Fn = ParseResult (*)(const std::string&, const std::string&);
     static const std::pair<const char*, Fn> kTable[] = {
-        {"I2F", parse_i2f},   {"SHF.R", parse_shfr}, {"IMNMX", parse_imnmx}, {"FFMA", parse_ffma},
-        {"IABS", parse_iabs}, {"SEL", parse_sel},    {"FSEL", parse_sel},
+        {"I2F", parse_i2f},     {"SHF.R", parse_shfr}, {"SHF.L.W", parse_shfr},
+        {"IMNMX", parse_imnmx}, {"FFMA", parse_ffma},  {"IABS", parse_iabs},
+        {"SEL", parse_sel},     {"FSEL", parse_sel},   {"PRMT", parse_prmt},
     };
     for (const auto& [prefix, fn] : kTable) {
         if (mnemonic.rfind(prefix, 0) == 0) {

@@ -19,6 +19,16 @@
 
 ### Added
 
+- **`prmt.b32` → PRMT + `shf.l|r.wrap.b32` → SHF.L.W.U32.HI / SHF.R.W.U32**（2026-12-21，
+  `spike/prmt/` + `spike/shfwrap/`）—— 覆盖率 **41 → 43**（`byte_perm_funnel` 两条通）。
+  PRMT：w1 = 选择子（0x7216 reg / 0x7816 imm）、w2 低字节 = 第二个数据字。SHF 的 `.W` 档：
+  三源（Ra 低字 / w1 位移量 / w2.low 高字），w2 的 bit11 = `.W`、bit16 = `.HI`（只跟左移走）。
+  修掉一个既有隐患：`w0_dst_rz` 把 SHF.R 的 byte3 写死 RZ —— `.W` 档要写低字，
+  否则半个数据被抹成 0（真机 e2e 抓到的）。
+  测试：golden `prmt.txt` / `shf_wrap.txt` + `check_prmt_shf` + 真机 `u32_prmt_e2e`
+  （期望值取 ptxas 自己编同一段 PTX 的结果）。反向验证：`w0_shfr` 的 wrap 分支写死 →
+  golden 两行 + e2e 红。
+
 - **`abs.s32` → IABS（`spike/abs/`）+ `selp.b32|u32|f32` → SEL / FSEL（`spike/selp/`）**
   （2026-12-21）—— 覆盖率 **39 → 41**（`e2e_ternary` / `ternary_full` 通）。
   `abs.s32` 与 I2F 同形（源在 w1、w2 恒 0、opcode 0x7213）。`selp` 的**谓词在 w2 的

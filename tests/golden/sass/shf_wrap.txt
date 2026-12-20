@@ -1,0 +1,9 @@
+# SHF 的 `.W`（环绕）档：`shf.l.wrap.b32` → SHF.L.W.U32.HI、`shf.r.wrap.b32` → SHF.R.W.U32
+# （2026-12-21 实测，见 spike/shfwrap/）。
+# 与 `shr.*`（SHF.R…HI）的布局不同：`.W` 档是**三源** —— Ra(w0.byte3) = 第一个数据字 a、
+#   w1 = 位移量、w2 低字节 = 第二个数据字 b。
+# w2 = 0x400 | 0x200(无符号) | 0x800(.W) | （左移 ? 0x10000(.HI) : 0x1000(.R)）| b：
+#   SHF.L.W.U32.HI → 0x10e00 | b        SHF.R.W.U32 → 0x1e00 | b
+# 两行都来自 ptxas -arch=sm_80 真实产物。
+SHF.L.W.U32.HI R9, R6, 0x7, R11	19780906070000000b0e010000ca0f00
+SHF.R.W.U32 R11, R8, 0x7, R11	19780b08070000000b1e000000ca0f00

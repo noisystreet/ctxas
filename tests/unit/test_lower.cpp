@@ -1102,6 +1102,69 @@ void check_selp() {
     CHECK(saw_mov);      // 「两个源都是立即数」→ 先搬进 Rd
 }
 
+// `prmt.b32` → `PRMT Rd, Ra, <sel>, Rb` 与 `shf.l|r.wrap.b32` → `SHF.L.W.U32.HI` /
+// `SHF.R.W.U32`（2026-12-21，spike/prmt/ + spike/shfwrap/）。判据（形态档）：
+//   ① PRMT 行有**四个操作数**、第 3 个是选择子（立即数那行是 `0x5410`）；
+//   ② SHF 的 `.W` 两行要同时出现 `SHF.L.W.U32.HI` 与 `SHF.R.W.U32`，
+//      且**第 2 个操作数是寄存器**（shr 那边第 2 个恒 RZ —— 布局不同，写错就成 RZ）。
+void check_prmt_shf() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<8>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    prmt.b32 %r2, %r1, %r1, 0x5410;
+    prmt.b32 %r3, %r1, %r2, %r1;
+    shf.l.wrap.b32 %r4, %r1, %r2, 4;
+    shf.r.wrap.b32 %r5, %r1, %r2, %r1;
+    add.s32 %r6, %r2, %r3;
+    st.global.u32 [%rd1], %r6;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    int n_prmt = 0;
+    int n_lw = 0;
+    int n_rw = 0;
+    bool saw_sel_imm = false;
+    for (const std::string& line : got) {
+        const std::size_t sp = line.find(' ');
+        if (sp == std::string::npos) {
+            continue;
+        }
+        const std::vector<std::string> ops = split_by_comma(line.substr(sp + 1));
+        if (line.rfind("PRMT ", 0) == 0) {
+            ++n_prmt;
+            CHECK_EQ(static_cast<long long>(ops.size()), 4LL);
+            if (line.find(", 0x5410, ") != std::string::npos) {
+                saw_sel_imm = true;
+            }
+            continue;
+        }
+        if (line.rfind("SHF.L.W.U32.HI ", 0) == 0 || line.rfind("SHF.R.W.U32 ", 0) == 0) {
+            CHECK_EQ(static_cast<long long>(ops.size()), 4LL);
+            CHECK(trim_spaces(ops[1]).rfind("RZ", 0) != 0);  // `.W` 档第 2 个是数据字，不是 RZ
+            if (line.rfind("SHF.L.W.U32.HI ", 0) == 0) {
+                ++n_lw;
+            } else {
+                ++n_rw;
+            }
+        }
+    }
+    CHECK_EQ(static_cast<long long>(n_prmt), 2LL);
+    CHECK_EQ(static_cast<long long>(n_lw), 1LL);
+    CHECK_EQ(static_cast<long long>(n_rw), 1LL);
+    CHECK(saw_sel_imm);
+}
+
 // `mul.lo.s32` → `IMAD Rd, Ra, Rb|imm, RZ`（2026-12-21，spike/mullo/）—— 与 `mad.lo.s32`
 // 同一条 IMAD，第三源恒 RZ（w2 低字节 0xff）。判据：两行 IMAD 的**第四个操作数是 RZ**
 // （mad 那边第四个是寄存器；写成 mad 的形态就漏了「第三源 = RZ」这半条）。
@@ -1781,6 +1844,7 @@ int main() {
     check_fma();
     check_mul_lo();
     check_selp();
+    check_prmt_shf();
     check_imnmx();
     check_mov_pred();
     check_param_offsets();

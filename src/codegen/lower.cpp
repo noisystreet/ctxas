@@ -1216,6 +1216,48 @@ bool Emitter::emit_cvt(const std::vector<Token>& t, std::size_t begin, std::size
     return true;
 }
 
+// `prmt.b32 d, a, b, sel;` → `PRMT Rd, Ra, <sel>, Rb`（2026-12-21，spike/prmt/）。
+// 字段：Rd = w0.byte2、Ra = w0.byte3（**第一个数据字 a**）、**w1 = 字节选择子**
+// （寄存器 0x7216 / 立即数 0x7816）、**w2 低字节 = 第二个数据字 b**。
+// ⚠️ 两个「数据」槽不能对调：只有 w1 能放立即数（这就是 ptxas 另发 0x7616 的原因）。
+bool Emitter::emit_prmt(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                        std::string& why) {
+    if (t[begin].text != "prmt.b32" || end < begin + 8) {
+        why = "不支持的 prmt 形态：" + t[begin].text;
+        return false;
+    }
+    Insn insn;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.src_tail = reg_of(t[begin + 3].text, why);
+    if (insn.src_tail < 0) {
+        return false;
+    }
+    insn.rc_reg = reg_of(t[begin + 5].text, why);
+    if (insn.rc_reg < 0) {
+        return false;
+    }
+    std::string ignored;
+    const int sel = reg_of(t[begin + 7].text, ignored);
+    if (sel >= 0) {
+        insn.op = Op::PrmtReg;
+        insn.src2_reg = sel;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 7].text, imm)) {
+            why = "prmt 的选择子既不是寄存器也不是立即数：" + t[begin + 7].text;
+            return false;
+        }
+        insn.op = Op::PrmtImm;
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
 // `selp.b32|u32|f32 d, a, b, %pX;` → `SEL Rd, Ra, Rb, Pn`（`selp.f32` → **FSEL**）
 // （2026-12-21，spike/selp/）：Rd = w0.byte2、Ra = w0.byte3、Rb = w1、
 // **谓词在 w2 的 bit23..25，取反在 bit26** —— 与 ISETP 的合并谓词同一个位域。
@@ -1403,7 +1445,9 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
         {"xor.", &Emitter::emit_arith},         {"shl.", &Emitter::emit_arith},
         {"mul.", &Emitter::emit_arith},         {"fma.", &Emitter::emit_fma},
         {"abs.", &Emitter::emit_abs},           {"selp.", &Emitter::emit_selp},
-        {"cvt.", &Emitter::emit_cvt},           {"mov.pred", &Emitter::emit_mov_pred},
+        {"prmt.", &Emitter::emit_prmt},         {"shf.", &Emitter::emit_shf},
+        {"prmt.", &Emitter::emit_prmt},         {"cvt.", &Emitter::emit_cvt},
+        {"mov.pred", &Emitter::emit_mov_pred},
     };
     if (pred != 7 && head.rfind("mov.pred", 0) == 0) {
         why = "带谓词的 mov.pred 暂不支持：" + head;

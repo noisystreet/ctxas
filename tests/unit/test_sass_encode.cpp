@@ -130,6 +130,10 @@ const char* const kGoldenFiles[] = {
     "isetp_combine",
     // SEL / FSEL（`selp.b32|u32|f32`）：谓词也在 w2 的 bit23..25（取反 bit26）。
     "sel",
+    // PRMT（`prmt.b32`）：w1 = 选择子、w2 低字节 = 第二个数据字。
+    "prmt",
+    // SHF 的 `.W` 档（`shf.l|r.wrap.b32`）：三源，w2 bit11 = `.W`、bit16 = `.HI`。
+    "shf_wrap",
 };
 
 int main() {

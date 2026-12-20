@@ -312,6 +312,58 @@ bool Emitter::emit_mad(const std::vector<Token>& t, std::size_t begin, std::size
     return true;
 }
 
+// `shf.l.wrap.b32 d, a, b, c;` / `shf.r.wrap.b32 …` → `SHF.L.W.U32.HI` / `SHF.R.W.U32`
+// （2026-12-21，spike/shfwrap/）。四操作数：d、**a（第一个数据字 → w0.byte3）**、
+// **b（第二个数据字 → w2 低字节）**、c（位移量 → w1）。
+// ⚠️ 与 `shr.*`（SHF.R…HI）的布局**不同**：那边只有一个数据字（在 w2 低字节）、
+//    w0.byte3 恒 RZ —— 别照抄。
+bool Emitter::emit_shf(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why) {
+    const std::string& head = t[begin].text;
+    const bool left = head == "shf.l.wrap.b32";
+    if ((!left && head != "shf.r.wrap.b32") || end < begin + 8) {
+        why = "不支持的 shf 形态：" + head;
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::ShfRImm;  // 位移量是立即数 / 寄存器 → ShfRImm / ShfRReg
+    insn.shf_wrap = true;
+    insn.shf_left = left;
+    insn.src_unsigned = true;  // `.b32` → U32（spike 实测 w2 带 0x200）
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    // 两个方向**同一个约定**（实测定过，别照「.l 用 a、.r 用 b」的直觉猜）：SASS 的 Ra（w0.byte3）
+    // 是**低**字、w2 低字节是**高**字，PTX 的 a 也恒是低字 ——
+    //   shf.l: d = high32({b,a} << c) = (b<<c)|(a>>(32-c))
+    //   shf.r: d = low32 ({b,a} >> c) = (a>>c)|(b<<(32-c))
+    insn.src_tail = reg_of(t[begin + 3].text, why);  // a（低字）→ Ra
+    if (insn.src_tail < 0) {
+        return false;
+    }
+    insn.rc_reg = reg_of(t[begin + 5].text, why);  // b（高字）→ w2 低字节
+    if (insn.rc_reg < 0) {
+        return false;
+    }
+    std::string ignored;
+    const int shift_reg = reg_of(t[begin + 7].text, ignored);
+    if (shift_reg >= 0) {
+        insn.op = Op::ShfRReg;
+        insn.src2_reg = shift_reg;
+    } else {
+        std::uint32_t imm = 0;
+        if (!parse_u32(t[begin + 7].text, imm)) {
+            why = "shf 的位移量既不是寄存器也不是立即数：" + t[begin + 7].text;
+            return false;
+        }
+        insn.imm = imm;
+        insn.imm_is_const = false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
 // `abs.s32 d, a;` → `IABS Rd, Ra`（2026-12-21，spike/abs/）。
 // 与 I2F 同形：dst = w0.byte2、**源在 w1**（src2_reg）、w0.byte3 恒 0、w2 恒 0。
 // 只认 `.s32`（hacc 语料里只有它）；`abs.f32` 是另一套（没有 IABS 形态）→ 报错不猜。
