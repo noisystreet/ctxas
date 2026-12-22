@@ -23,7 +23,7 @@
 - 规则表：[docs/rules.md](docs/rules.md)
 - 协作约定：[AGENTS.md](AGENTS.md)
 
-## 状态（2026-12-12）
+## 状态（2026-12-22）
 
 > **状态真相在 [docs/TODO.md](docs/TODO.md)**（基线 commit、测试计数、下一步）。
 > 本节只写粗粒度阶段，不抄数字 —— 抄一份就是漂移源。
@@ -32,6 +32,12 @@
 带 `if` 的 kernel 能产出自产 cubin，并被 `nvdisasm` 正确反汇编。
 **已在真机上执行验证**（单线程 `if`、多线程 `threadIdx` 分支、多 block），
 但每个用例都配了反向注入——只跑通不算数，要能证明测试抓得住错误。
+
+**device call（`.func` + `call.uni`）也跑通了**：`inline`（直线 callee）与**真 ABI**
+两条路（`CALL.REL.NOINC` / `RET.REL.NODEC`，形参 / 返回值 / 返回地址各有固定号，
+见下文「device call 的 ABI 约定」）。hacc 的 `e2e_device_call.cu` 三个 kernel
+（`call_add_scale` / `call_void` / `call_forward`）全部真机上跑出预期值，
+含嵌套调用、`.b64` 形参 / 返回值、generic store。
 
 | 期 | 内容 | 状态 |
 | --- | --- | --- |
@@ -81,9 +87,28 @@ make lint                  # clang-tidy（未装则跳过）
 
 # M2 链路：PTX → SASS 文本 → 字节 → 换进 cubin
 ./build/ctxas lower k.ptx -o k.sass          # PTX → SASS 文本（带标签/分支偏移）
-./build/ctxas emit-text k.sass -o k.bin      # SASS 文本 → 字节
+./build/ctxas lower k.ptx --labels           # 另插 `# label <名> @0x<偏移>` 注释行
+./build/ctxas emit-text k.sass -o k.bin      # SASS 文本 → 字节（`#` 行是注释）
 ./build/ctxas rebuild-cubin base.cubin -o out.cubin --text k.bin   # 换掉 .text（要求同尺寸）
 ./build/ctxas patch-cubin in.cubin -o out.cubin --param-size=16    # 改 .nv.info 的参数大小
+```
+
+`rebuild-cubin` 的常用开关（都不给 = 沿用容器原样）：
+
+| 开关 | 作用 |
+| --- | --- |
+| `--text FILE` | 换掉 `.text.*` 的内容（**要求同尺寸**） |
+| `--params=8,4` | 按参数大小表重建 `.nv.info.<k>` + `.nv.constant0.<k>` |
+| `--regcount=N` | 写 `.text.*` 的 `SHI_REGISTERS`（声明寄存器数）。**N 要 8 的倍数、且严格大于 `max_reg+1`**（实测等于 `max+1` 也 715） |
+| `--funcs=name:offset[:size],...` | 在 `.text.*` 里添 FUNC 符号（device call 的 callee，如 `$k$add2:0x1b0:0x150`）。**要先给 `--self-symtab`** |
+| `--self-symtab` | 重建 `.symtab`（符号下标变了 → 模块级 `.nv.info` 也按新下标重写） |
+| `--sm=N` | 重建 `.note.nv.*` 的 sm 字段 |
+
+device call 的 cubin 一行（callee 的 offset 从 `lower --labels` 拿）：
+
+```bash
+./build/ctxas rebuild-cubin base.cubin -o out.cubin --text k.bin \
+    --params=8,4 --regcount=24 --self-symtab --funcs='$k$add2:0x1b0:0x150'
 ```
 
 退出码：`0` 通过 / `1` 有诊断 / `2` 用法或 IO 错误。
@@ -104,6 +129,27 @@ sh spike/ptxas-feasibility/run.sh              # ptxas 角色 / LLVM 捷径 / cu
 cd spike/cubin-s1 && python3 s1.py empty.cubin # S1：自打包 cubin 的驱动接受度（需卡）
 ```
 
+## device call 的 ABI 约定
+
+`.func` 与调用方在**同一个模块**里，SASS 层面没有跨模块的寄存器 ABI（ptxas -O0 的号是它
+自己分配的，别当契约）—— 所以下面这套是**ctxas 自己的约定**（两边都由它编，自洽即可）：
+
+| 项 | 约定 |
+| --- | --- |
+| 形参 k | **R(2k)**（k=0 → R0、k=1 → R2 …，跳过 R1=SPL 与 R3=返回地址）。`.b64` 占 **R(2k)、R(2k+1)** 两个号；`.b32`/`.b64`、≤8 个 |
+| 返回值 | **R0**（`.b64` → **R0、R1**） |
+| 返回地址 | 调用方 `retaddr.abi %pin4`（= CALL 的下一条的**绝对** pc）装 **R3**；callee `R2 ← R3`、**清 R3**、`RET.REL.NODEC R2` |
+| 调用 | `CALL.REL.NOINC <相对 callee>`；`RET.REL.NODEC R2, <相对函数头>`（w1 指 pc 0，同 ptxas） |
+| 嵌套 | callee 进体先把 R3 存进自己的槽（`%<前缀>q<k>`），内层 call 用自己那套；`ret` 时从槽里搬 |
+| 多 callee / 前向声明 / 嵌套 | 都支持（`collect_funcs` 收多份定义，`.func … ;` 跳过） |
+
+踩过的真机坑（都留了判据）：**RET 前必须先清 R3**（不清 → `Invalid PC`）；callee 的寄存器
+不能与 caller 的**活跃**值撞号（线性扫描看不到 CALL 的边）；谓词分配表按槽号当 key（callee
+与 caller 的 `%p1` 会撞 → callee 谓词 +64 槽）；`--regcount` 的取值规则见上表。
+
+真机 e2e 脚本与用例（`spike/e2e-simple/`）：`--ptx <file>` 走完整链路（lower → emit-text
+→ rebuild-cubin → 驱动执行）；`--args` / `--expect` 给数值，`--min-insn N` 把容器撑大。
+
 ## 目录
 
 ```text
@@ -122,6 +168,8 @@ ctxas/
 │   ├── check/extern_func, arch     一条规则一个函数，只上抛 Diagnostic
 │   ├── codegen/lower               PTX → Insn 序列：寄存器分配（线性扫描）、
 │   │                               标签收集、分支偏移回填、谓词池
+│   ├── codegen/inline_calls        设备调用**内联**（改 token 流；只吃直线 callee）
+│   ├── codegen/device_call_abi     设备调用**真 ABI**（`%pinK` + `call.abi`/`ret.abi`）
 │   ├── sass/instruction, encode     Insn ↔ 16 字节（编码）
 │   ├── sass/parse                  SASS 文本 → Insn（含标签两遍回填）
 │   ├── cubin/cubin_file, note       cubin 容器：ELF 段解析 / note 段
@@ -143,6 +191,10 @@ ctxas/
 │   ├── sass-golden/                ptxas 实测字节 → tests/golden/sass/（单测不调 nvcc）
 │   ├── sass-mem/                   LDG/STG 字段定位（STG 与 LDG 的字段位置不同）
 │   ├── e2e-simple/                 我们编的 .text 塞进真实容器、跑驱动（数值正确）
+│   │                               （`run_e2e.py --ptx` = 完整链路 + 数值断言）
+│   ├── call/                       device call 真 ABI 的规格与 e2e 用例
+│   ├── call-params/                形参 >2 / `.b64` 形参 / `.b64` 返回值 / 嵌套 的 probe
+│   ├── st-generic/                 generic store `st.u32` → `ST.E`（与 STG.E 只差 opcode 1）
 │   ├── sass-regop/                 寄存器源编码 + round-trip 验证（编→nvdisasm 解）
 │   ├── sass-pred/                  ISETP 比较码定位（含「改字节让 nvdisasm 判定」的手法）
 │   ├── mb-branch/                  BRA 的谓词/偏移字段，以及为何要两遍改造
@@ -175,6 +227,10 @@ ctxas/
 - **SASS 编码只覆盖实测过的指令**（见 `src/sass/instruction.hpp` 的 `Op`）：
   `nvdisasm` 只反汇编、不给 opcode 数值，每条新指令都得靠差分或改字节验证，未验的不猜。
 - S1 结论只覆盖**空 kernel**；带参数 / shared / 多 kernel / `__launch_bounds__` 未验。
+- **device call**：ABI 路径做 ≤8 个 `.b32`/`.b64` 形参、`.b64` 返回值、多 `.func`、前向声明、
+  嵌套调用；超出（>8 形参、其它类型）**明确报错**。内联路径只吃直线 callee。
+- `rebuild-cubin --funcs=` 的 callee 下标仍**假设只有一份 `.text.*`**（多 kernel 时会算错）。
+- 模块级 `.nv.info` 只在 `--self-symtab` 时重写（否则是 SHT_NULL 占位——driver 不抱怨）。
 
 ## 文档索引
 
@@ -190,6 +246,9 @@ ctxas/
 - [spike/sass-golden/README.md](spike/sass-golden/README.md) — golden 表怎么来的、比较口径
 - [spike/sass-mem/README.md](spike/sass-mem/README.md) — 访存字段（含 STG/LDG 的非对称性）
 - [spike/e2e-simple/README.md](spike/e2e-simple/README.md) — 自产 .text 的 e2e（含 700 陷阱与一次错误归因的更正）
+- [spike/call/README.md](spike/call/README.md) — device call 真 ABI：CALL/RET 编码、形参/返回值/返回地址的号
+- [spike/call-params/README.md](spike/call-params/README.md) — 形参 >2 放哪（ptxas 自己挑号，没有固定 ABI）
+- [spike/st-generic/README.md](spike/st-generic/README.md) — `st.u32` → `ST.E`（与 `STG.E` 只差 opcode 1）
 - [spike/sass-regop/README.md](spike/sass-regop/README.md) — 寄存器源编码 + round-trip 验证手段
 - [spike/sass-pred/README.md](spike/sass-pred/README.md) — ISETP/谓词字段 + 控制流为何要独立立项
 - [spike/mb-branch/README.md](spike/mb-branch/README.md) — BRA 编码（谓词 / 偏移 / 两遍改造）
@@ -214,6 +273,6 @@ ctxas/
 - ~~建仓决策~~：已 `git init` 并推到 `github.com:noisystreet/ctxas`（`main`）。
 - ~~M0 的 R3 / R5 与 M1 接线~~：2026-12-12 完成 —— R3 白名单来自 98 个 hacc 产物的普查，
   R5 的 13 条门槛全部用 ptxas 实测，M1 在 hacc 侧接了 4 条产物 + 1 条负向注入。
-- **逐条待办以 [docs/TODO.md](docs/TODO.md) 为准**（活清单）。当前最靠前的两块：
-  M0 剩下的 R4（操作数签名）/ R6（地址空间），以及 `lower` 的 `ld.global`
-  —— 没有它，任何**读输入数组**的 kernel 都编不了。
+- **逐条待办以 [docs/TODO.md](docs/TODO.md) 为准**（活清单）：当前在做的是
+  `lower` 的指令覆盖（见 [docs/instruction-gaps.md](docs/instruction-gaps.md)）、
+  多 `.text.*` 的符号/`.nv.info` 下标，以及 `hacc` 更多产物的 e2e。
