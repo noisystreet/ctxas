@@ -33,11 +33,9 @@
 **已在真机上执行验证**（单线程 `if`、多线程 `threadIdx` 分支、多 block），
 但每个用例都配了反向注入——只跑通不算数，要能证明测试抓得住错误。
 
-**device call（`.func` + `call.uni`）也跑通了**：`inline`（直线 callee）与**真 ABI**
-两条路（`CALL.REL.NOINC` / `RET.REL.NODEC`，形参 / 返回值 / 返回地址各有固定号，
-见下文「device call 的 ABI 约定」）。hacc 的 `e2e_device_call.cu` 三个 kernel
-（`call_add_scale` / `call_void` / `call_forward`）全部真机上跑出预期值，
-含嵌套调用、`.b64` 形参 / 返回值、generic store。
+**device call（`.func` + `call.uni`）也跑通了**：内联与真 ABI（`CALL.REL.NOINC` /
+`RET.REL.NODEC`）两条路，hacc 的 `e2e_device_call.cu` 三个 kernel 都上了真机；
+约定与踩过的坑见 [spike/call/README.md](spike/call/README.md)。
 
 | 期 | 内容 | 状态 |
 | --- | --- | --- |
@@ -94,23 +92,7 @@ make lint                  # clang-tidy（未装则跳过）
 ./build/ctxas patch-cubin in.cubin -o out.cubin --param-size=16    # 改 .nv.info 的参数大小
 ```
 
-`rebuild-cubin` 的常用开关（都不给 = 沿用容器原样）：
-
-| 开关 | 作用 |
-| --- | --- |
-| `--text FILE` | 换掉 `.text.*` 的内容（**要求同尺寸**） |
-| `--params=8,4` | 按参数大小表重建 `.nv.info.<k>` + `.nv.constant0.<k>` |
-| `--regcount=N` | 写 `.text.*` 的 `SHI_REGISTERS`（声明寄存器数）。**N 要 8 的倍数、且严格大于 `max_reg+1`**（实测等于 `max+1` 也 715） |
-| `--funcs=name:offset[:size],...` | 在 `.text.*` 里添 FUNC 符号（device call 的 callee，如 `$k$add2:0x1b0:0x150`）。**要先给 `--self-symtab`** |
-| `--self-symtab` | 重建 `.symtab`（符号下标变了 → 模块级 `.nv.info` 也按新下标重写） |
-| `--sm=N` | 重建 `.note.nv.*` 的 sm 字段 |
-
-device call 的 cubin 一行（callee 的 offset 从 `lower --labels` 拿）：
-
-```bash
-./build/ctxas rebuild-cubin base.cubin -o out.cubin --text k.bin \
-    --params=8,4 --regcount=24 --self-symtab --funcs='$k$add2:0x1b0:0x150'
-```
+更多开关（`--params=` / `--regcount=` / `--funcs=` / `--self-symtab`）见 `ctxas --help`。
 
 退出码：`0` 通过 / `1` 有诊断 / `2` 用法或 IO 错误。
 
@@ -128,76 +110,6 @@ cmake --build build --target package     # 产物在 build/ 下
 ```bash
 sh spike/ptxas-feasibility/run.sh              # ptxas 角色 / LLVM 捷径 / cubin 结构
 cd spike/cubin-s1 && python3 s1.py empty.cubin # S1：自打包 cubin 的驱动接受度（需卡）
-```
-
-## device call 的 ABI 约定
-
-`.func` 与调用方在**同一个模块**里，SASS 层面没有跨模块的寄存器 ABI（ptxas -O0 的号是它
-自己分配的，别当契约）—— 所以下面这套是**ctxas 自己的约定**（两边都由它编，自洽即可）：
-
-| 项 | 约定 |
-| --- | --- |
-| 形参 k | **R(2k)**（k=0 → R0、k=1 → R2 …，跳过 R1=SPL 与 R3=返回地址）。`.b64` 占 **R(2k)、R(2k+1)** 两个号；`.b32`/`.b64`、≤8 个 |
-| 返回值 | **R0**（`.b64` → **R0、R1**） |
-| 返回地址 | 调用方 `retaddr.abi %pin4`（= CALL 的下一条的**绝对** pc）装 **R3**；callee `R2 ← R3`、**清 R3**、`RET.REL.NODEC R2` |
-| 调用 | `CALL.REL.NOINC <相对 callee>`；`RET.REL.NODEC R2, <相对函数头>`（w1 指 pc 0，同 ptxas） |
-| 嵌套 | callee 进体先把 R3 存进自己的槽（`%<前缀>q<k>`），内层 call 用自己那套；`ret` 时从槽里搬 |
-| 多 callee / 前向声明 / 嵌套 | 都支持（`collect_funcs` 收多份定义，`.func … ;` 跳过） |
-
-踩过的真机坑（都留了判据）：**RET 前必须先清 R3**（不清 → `Invalid PC`）；callee 的寄存器
-不能与 caller 的**活跃**值撞号（线性扫描看不到 CALL 的边）；谓词分配表按槽号当 key（callee
-与 caller 的 `%p1` 会撞 → callee 谓词 +64 槽）；`--regcount` 的取值规则见上表。
-
-真机 e2e 脚本与用例（`spike/e2e-simple/`）：`--ptx <file>` 走完整链路（lower → emit-text
-→ rebuild-cubin → 驱动执行）；`--args` / `--expect` 给数值，`--min-insn N` 把容器撑大。
-
-## 目录
-
-```text
-ctxas/
-├── CMakeLists.txt / Makefile        构建与质量门入口（check = fmt+ccn+docs+build+test）
-├── .clang-format / .clang-tidy      格式与静态检查（与 hacc 同风格）
-├── .pre-commit-config.yaml          提交钩子：空白/大文件/私钥/markdown 行宽/project check
-├── docs/
-│   ├── TODO.md                      活清单与状态真相（基线 / 下一步 / 待决策）
-│   ├── plan.md                      分期、门禁、风险、开放问题
-│   ├── ARCHITECTURE.md              模块边界、依赖方向、数据模型、开放决策
-│   └── rules.md                     校验规则表（R1/R2 已实现）
-├── src/
-│   ├── support/version             版本串（CMake 注入）
-│   ├── ptx/source, ptx/token       读文件 → 行 → token 流（跨行安全）
-│   ├── check/extern_func, arch     一条规则一个函数，只上抛 Diagnostic
-│   ├── codegen/lower               PTX → Insn 序列：寄存器分配（线性扫描）、
-│   │                               标签收集、分支偏移回填、谓词池
-│   ├── codegen/inline_calls        设备调用**内联**（改 token 流；只吃直线 callee）
-│   ├── codegen/device_call_abi     设备调用**真 ABI**（`%pinK` + `call.abi`/`ret.abi`）
-│   ├── sass/instruction, encode     Insn ↔ 16 字节（编码）
-│   ├── sass/parse                  SASS 文本 → Insn（含标签两遍回填）
-│   ├── cubin/cubin_file, note       cubin 容器：ELF 段解析 / note 段
-│   ├── cubin/nv_info, symtab        .nv.info（参数大小）/ 符号表
-│   ├── cubin/writer                按我们的布局重打 cubin
-│   └── cli/main                    参数解析 + 诊断打印 + 退出码
-├── tests/
-│   ├── unit/                       纯逻辑单测（数量见 tests/CMakeLists.txt）
-│   ├── golden/sass/                指令文本 ↔ 字节的冻结快照（ptxas 实测 + 改字节验证）
-│   ├── cases/                      PTX 用例（正例 = hacc 真实产物；见其 README）
-│   ├── scripts/check_cli_diag.sh   CLI 断言：退出码 + 输出正则
-│   └── support/check.hpp           极简单测宏（不引框架）
-├── tools/check_markdown_width.py   文档行宽检查（挂进 check 与 pre-commit）
-├── spike/                          探针：结论的证据，**刻意入库**（AGENTS 纪律 ⑦/⑧）
-│   ├── README.md                   探针总索引（每个 spike 一行结论 + 复现方式）
-│   ├── ptxas-feasibility/ · cubin-s1/ · m-c-minimal/ · nv-info/
-│   │                               ptxas 角色、驱动接受度、最小容器、`.nv.info` 格式
-│   ├── sass-s2/ · word3/ · sass-golden/ · sass-mem/ · sass-local/ · sass-shared/
-│   │                               SASS 字段布局 / 调度字 / golden 来源 / 各类访存
-│   ├── sass-pred/ · mb-branch/ · sass-regop/ · sass-s2r/ · sass-bar/
-│   │                               谓词、分支两遍改造、寄存器源、S2R、bar
-│   ├── e2e-simple/                 自产 .text 塞进真实容器跑驱动（`run_e2e.py --ptx`）
-│   ├── e2e-if/                     带 if 的 kernel 走完整链路
-│   ├── call/ · call-params/ · st-generic/
-│   │                               device call 真 ABI；形参 >2 / `.b64` / 嵌套；`st.u32`→`ST.E`
-│   └── （其余：instruction-set / feature-gates / operand-arity / cvta-fold / shr … 见索引）
-└── .github/workflows/ci.yml        CI（本仓不依赖 GPU/toolkit，故可跑全套）
 ```
 
 ## 依赖
@@ -223,10 +135,8 @@ ctxas/
 - **SASS 编码只覆盖实测过的指令**（见 `src/sass/instruction.hpp` 的 `Op`）：
   `nvdisasm` 只反汇编、不给 opcode 数值，每条新指令都得靠差分或改字节验证，未验的不猜。
 - S1 结论只覆盖**空 kernel**；带参数 / shared / 多 kernel / `__launch_bounds__` 未验。
-- **device call**：ABI 路径做 ≤8 个 `.b32`/`.b64` 形参、`.b64` 返回值、多 `.func`、前向声明、
-  嵌套调用；超出（>8 形参、其它类型）**明确报错**。内联路径只吃直线 callee。
-- `rebuild-cubin --funcs=` 的 callee 下标仍**假设只有一份 `.text.*`**（多 kernel 时会算错）。
-- 模块级 `.nv.info` 只在 `--self-symtab` 时重写（否则是 SHT_NULL 占位——driver 不抱怨）。
+- **device call**：真 ABI 那条路只做 ≤8 个 `.b32`/`.b64` 形参、`.b64` 返回值、多 `.func`、
+  嵌套；内联那条路只吃直线 callee。超出**明确报错**，不猜。
 
 ## 文档索引
 
@@ -236,24 +146,9 @@ ctxas/
 - [docs/rules.md](docs/rules.md) — 规则表与反向验证记录
 - [docs/instruction-gaps.md](docs/instruction-gaps.md) — **`lower` 的指令缺口登记**
   （缺哪些形态、按 ISA 章节；数字可重跑）
-- [spike/ptxas-feasibility/README.md](spike/ptxas-feasibility/README.md) — ptxas 可行性三条结论
-- [spike/cubin-s1/README.md](spike/cubin-s1/README.md) — S1 结果矩阵 + 最小必需段集
-- [spike/sass-s2/README.md](spike/sass-s2/README.md) — S2 字段布局 + 对 M-a 的判据
-- [spike/word3/README.md](spike/word3/README.md) — word3 固定值验证（M-a 不必先做调度）
-- [spike/sass-golden/README.md](spike/sass-golden/README.md) — golden 表怎么来的、比较口径
-- [spike/sass-mem/README.md](spike/sass-mem/README.md) — 访存字段（含 STG/LDG 的非对称性）
-- [spike/e2e-simple/README.md](spike/e2e-simple/README.md) — 自产 .text 的 e2e（含 700 陷阱与一次错误归因的更正）
-- [spike/call/README.md](spike/call/README.md) — device call 真 ABI：CALL/RET 编码、形参/返回值/返回地址的号
-- [spike/call-params/README.md](spike/call-params/README.md) — 形参 >2 放哪（ptxas 自己挑号，没有固定 ABI）
-- [spike/st-generic/README.md](spike/st-generic/README.md) — `st.u32` → `ST.E`（与 `STG.E` 只差 opcode 1）
-- [spike/sass-regop/README.md](spike/sass-regop/README.md) — 寄存器源编码 + round-trip 验证手段
-- [spike/sass-pred/README.md](spike/sass-pred/README.md) — ISETP/谓词字段 + 控制流为何要独立立项
-- [spike/mb-branch/README.md](spike/mb-branch/README.md) — BRA 编码（谓词 / 偏移 / 两遍改造）
-- [spike/e2e-if/README.md](spike/e2e-if/README.md) — 带 if 的 kernel 端到端，含与 ptxas 的形态对照
-- [docs/mb-gaps.md](docs/mb-gaps.md) — M-b 能力盘点（**2026-12-12 的快照**，保留当时的判断与踩坑；别当进度读）
+- [spike/README.md](spike/README.md) — **探针总索引**（每个 spike 一行结论 + 重跑方式）
 - [docs/adding-an-instruction.md](docs/adding-an-instruction.md) — **加一条 SASS 指令的检查单**
   （改哪几个文件、怎么验、反向验证怎么做）
-- [spike/nv-info/README.md](spike/nv-info/README.md) — .nv.info 格式（M-c 的前置）
 - [AGENTS.md](AGENTS.md) · [CONTRIBUTING.md](CONTRIBUTING.md) · [SECURITY.md](SECURITY.md) ·
   [CHANGELOG.md](CHANGELOG.md)
 
