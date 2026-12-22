@@ -425,9 +425,17 @@
         已知松口：此时寄存器用到 R0..R9（容器 REGCOUNT=8），真机照跑 —— REGCOUNT 是否真被
         硬件执行**未验**；容器侧的多符号（`$k$add2` 符号 / frame size / `.nv.callgraph`）
         也还没做（真机 e2e 不需要它）。
-      **下一步**：① 跑 `hacc` 的多 callee / 多形参产物（现在只做了 ≤2 形参、一份 `.func`）；
-        ② callee 里的谓词（`%f_p*` 目前与 caller 的谓词**共用一个 rk**）—— 必须分开；
-        ③ 容器多符号 + REGCOUNT。
+      - ✅ **callee 的谓词与 caller 分家**（2026-12-22）：谓词分配表按**槽号**当 key，
+        callee 的 `%f_p*` 原来与 caller 的 `%p<N>` 同槽 → 分到同一个物理谓词。现在
+        `pred_slot()` 给 callee 谓词 **+64** 槽，且生命期同 `%f_*` 的 vreg 保守从 0 起。
+        判据 `test_lower: check_device_call_abi_preds`（两条 ISETP 的物理谓词必须不同）；
+        反向验证做过（去掉 +64 → `caller_pred != callee_pred` 红 → 回滚 → 绿）。
+        真机：`spike/call/abi_probe_pred.ptx`（caller 也有 `setp`）→ args 1 ⇒ 2 ✅、
+        args 0 ⇒ 99 ✅。
+        另修：`run_e2e.py --min-insn` 的算术链 `x = x*3+1` 被 LLVM 折成一次乘加（k 再大也
+        只有 24 条）→ 改成 `x = (x*3+1) ^ (x>>5)` 才真的撑得大（768 字节 / 48 条实测）。
+      **下一步**：① 跑 `hacc` 的真实 device-call 产物（多 callee / 多形参 / 更多指令）；
+        ② 容器多符号 + REGCOUNT（现在是 R0..R10 而容器只声明 8）；③ 形参 >2。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

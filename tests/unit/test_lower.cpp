@@ -2123,6 +2123,77 @@ $L_a:
     }
 }
 
+// device call 的**谓词**也要分家：caller 的 `%p1` 与 callee 的 `%f_p1` 不是同一个谓词 ——
+// 谓词分配表是按**槽号**当 key 的，撞了就会把两个谓词分到同一个物理谓词（互相踩）。
+// 判据（形态）：两条 `ISETP...` 的物理谓词**不同**，且 `@P? BRA` 各自对得上。
+void check_device_call_abi_preds() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .func (.param .b32 func_retval0) add2(.param .b32 add2_param_0, .param .b32 add2_param_1)
+{
+    .reg .b32 %r<5>;
+    .reg .pred %p<2>;
+    ld.param.u32 %r1, [add2_param_0];
+    ld.param.u32 %r2, [add2_param_1];
+    add.s32 %r3, %r1, %r2;
+    setp.lt.u32 %p1, %r3, 20;
+    @%p1 bra $L_a;
+    mov.u32 %r3, 0;
+$L_a:
+    st.param.b32 [func_retval0+0], %r3;
+    ret;
+}
+.visible .entry k(.param .u64 p, .param .u32 n)
+{
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<2>;
+    .reg .pred %p<2>;
+    ld.param.u64 %rd1, [p];
+    ld.param.u32 %r1, [n];
+    setp.eq.u32 %p1, %r1, 0;
+    @%p1 bra $L_skip;
+    {
+        .param .b32 param0;
+        st.param.b32 [param0+0], %r1;
+        .param .b32 param1;
+        st.param.b32 [param1+0], 1;
+        .param .b32 retval0;
+        call.uni (retval0), add2, (param0, param1);
+        ld.param.b32 %r2, [retval0+0];
+    }
+    st.global.u32 [%rd1], %r2;
+    ret;
+$L_skip:
+    mov.u32 %r2, 99;
+    st.global.u32 [%rd1], %r2;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    std::string caller_pred;
+    std::string callee_pred;
+    for (const std::string& line : got) {
+        const std::size_t sp = line.find(' ');
+        if (line.rfind("ISETP.", 0) == 0 && sp != std::string::npos) {
+            const std::string rest = line.substr(sp + 1);
+            const std::size_t c = rest.find(',');
+            const std::string dst = rest.substr(0, c);
+            if (caller_pred.empty()) {
+                caller_pred = dst;
+            } else {
+                callee_pred = dst;
+            }
+        }
+    }
+    CHECK(!caller_pred.empty());
+    CHECK(!callee_pred.empty());
+    CHECK(caller_pred != callee_pred);  // 两个谓词必须分到不同的物理号
+}
+
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
 void check_global_slots_in_order() {
     const std::string ptx = R"PTX(
@@ -2553,6 +2624,7 @@ int main() {
     check_pinned_reg();
     check_call_ret_abi();
     check_device_call_abi();
+    check_device_call_abi_preds();
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();

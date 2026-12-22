@@ -144,7 +144,9 @@ def build_container(work: Path, min_insn: int) -> tuple[Path, int, int]:
     while True:
         body = ""
         if k:
-            chain = "".join("  x = x * 3u + 1u;" + chr(10) for _ in range(k))
+            # 链必须**不可折叠**：`x = x*3+1` 反复写会被 LLVM 合成一次乘加（实测 k 再大也
+            # 只有 24 条）→ 加一步 `x ^= x >> 5` 破坏仿射结构。
+            chain = "".join("  x = (x * 3u + 1u) ^ (x >> 5);" + chr(10) for _ in range(k))
             body = ("  unsigned int x = (unsigned int)o;" + chr(10) + chain +
                     "  if (x == 0xdeadbeefu) *(unsigned int*)o = x;" + chr(10))
         src = work / "container.cu"

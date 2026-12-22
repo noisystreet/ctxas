@@ -7,6 +7,13 @@
 
 ### Added
 
+- **callee 的谓词与 caller 分家**（2026-12-22）—— 谓词分配表按**槽号**当 key，callee 的
+  `%f_p*` 原来和 caller 的 `%p<N>` 同槽（分到同一个物理谓词）。`pred_slot()` 给 callee 谓词
+  **+64** 槽，生命期同 `%f_*` 的 vreg 保守从 0 起。判据 `check_device_call_abi_preds`
+  （反向验证做过：去掉 +64 → 红）。真机新 probe `spike/call/abi_probe_pred.ptx`：
+  args 1 ⇒ 2、args 0 ⇒ 99 都 ✅。
+  另修 `run_e2e.py --min-insn` 的链被 LLVM 折平（改成 `(x*3+1) ^ (x>>5)` 才撑得大）。
+
 - **device call 真机 e2e 绿了**（2026-12-22，RTX 4060 / sm_89）—— 两条真机实测的规矩：
   ① `ret.abi` 前**先清 R3**（`mov.b32 %pin4, 0`，同 ptxas -O0 的 `MOV R3, 0x0`）：不清就 RET
   trap（sanitizer: Invalid PC at RET）；顺序是先 `R2←R3` 再清 R3。

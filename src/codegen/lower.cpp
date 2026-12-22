@@ -1154,16 +1154,26 @@ bool Emitter::strip_pred_prefix(const std::vector<Token>& t, std::size_t& b, std
     return true;
 }
 
-// 收集遍：把谓词的生命期记进 ranges_（key = "p#<N>"）+ cfg 的 use/def 事实。
+// 谓词**槽号**：callee 的谓词（`%f_p*`，device call 的预处理改出来的）**+64** ——
+// 不然它和 caller 的 `%p<N>` 会算到同一个 rk（`pred_alloc_` 就是按槽号当 key 的），
+// 两个不同的谓词被当成同一个 → 分到同一个物理谓词 → 互相踩。
+int pred_slot(const std::string& key, int index) {
+    return key.rfind("f_", 0) == 0 ? index + 64 : index;
+}
+
+// 收集遍：把谓词的生命期记进 ranges_（key = "p#<槽号>"）+ cfg 的 use/def 事实。
 // 抽出来压 pred_of 的 CCN。
-void Emitter::record_pred_live(int index, bool is_def) const {
-    const std::string rk = "p#" + std::to_string(index);
+void Emitter::record_pred_live(int slot, bool is_def) const {
+    const std::string rk = "p#" + std::to_string(slot);
     LiveRange& range = (*ranges_)[rk];
     range.key = "p";
-    range.index = index;
+    range.index = slot;
     range.bits = 1;
     if (range.start < 0 || stmt_pos_ < range.start) {
         range.start = stmt_pos_;
+    }
+    if (slot >= 64) {
+        range.start = 0;  // callee 的谓词：同 %f_* 的 vreg，保守从 0 起（见 record_live_range）
     }
     if (stmt_pos_ > range.end) {
         range.end = stmt_pos_;
@@ -1185,12 +1195,13 @@ int Emitter::pred_of(const std::string& tok, std::string& why, bool is_def) cons
         return -1;
     }
     // 收集遍：记谓词的生命期（池只有 P0..P5，要按生命期复用）。
+    const int slot = pred_slot(key, index);
     if (ranges_ != nullptr) {
-        record_pred_live(index, is_def);
+        record_pred_live(slot, is_def);
     }
     // 分配后：查谓词分配结果（`pred_alloc_`，由 allocate_preds 填）。
     if (!pred_alloc_.empty()) {
-        const auto m = pred_alloc_.find(index);
+        const auto m = pred_alloc_.find(slot);
         if (m == pred_alloc_.end()) {
             why = "谓词未分配：" + tok;
             return -1;
