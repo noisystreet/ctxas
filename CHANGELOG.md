@@ -7,6 +7,17 @@
 
 ### Added
 
+- **`lower` 指令缺口登记表 + 扫描脚本**（2026-12-22）—— 新增
+  [`docs/instruction-gaps.md`](docs/instruction-gaps.md)（**39 类 / 333 处**，剔掉 hacc 的负向
+  测试产物后；含 PTX ISA 9.5 章节号）与 `tests/scripts/lower_gaps.py`。
+  脚本扫的是「**全部**不支持形态」：把报错那一行所在的整条语句换成 `bar.sync 0;`（保持行数），
+  再跑 `lower`，直到编过 —— 沿途每条报错都记下来并按**根因**归类（`lower_coverage.py` 只看
+  第一条）。数字：85 个真产物里 50 能 lower、35 卡住；结构性 9 类（90 处、首错 13）+
+  指令级 30 类（243 处、首错 22）；「只差这一类就通」的产物也列了（wmma +3、device call +4、
+  `sqrt.rn.f32` +2 …）。
+  **顺带发现**：`lower_coverage.py` 的 86 分母里含 1 个**人为破坏**的负向测试产物
+  （`ctxas_negative_mnemonic.ptx`，`ld.param.u64` → `lld.param.u64`，永远编不过）→ 真分母 85；
+  已进 TODO「待决策」，本轮**没动**分母（`--baseline 50` 不变）。
 - **多条诊断的输出顺序与计数钉住了（M0 收尾）**（2026-12-22）—— 新增
   `tests/cases/multi_diag.ptx`（基底 `e2e_cp_async.ptx`，六条规则各注入一处 → **10 条**诊断）
   + `tests/scripts/check_diag_order.sh`（断行号**序列**逐项相等 + 末行 `ctxas: N 个问题`），

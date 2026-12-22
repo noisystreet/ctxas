@@ -140,6 +140,9 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
+> **「缺哪些」看 [instruction-gaps.md](instruction-gaps.md)**（2026-12-22 登记：39 类 / 333 处，
+> 脚本 `tests/scripts/lower_gaps.py`）。本节只留「阻塞第一条」的口径与逐条落地记录。
+
 > **覆盖率的量法（2026-12-22 复测）**：把 hacc `build/` 下
 > **86 个带 `.entry` 的 kernel** 喂 `ctxas lower`，只看**第一条**错误 ——
 > **50 个能 lower（58%）**。全部自带 `--baseline`。
@@ -609,6 +612,12 @@
 - [ ] **S3（性能）从未做**：plan §5 把它列为 M2 门禁之一，但 M-a 是直接开工的。
       要么补测（朴素实现 vs `ptxas -O3` 的落后倍数），要么明确登记成「不做」。
 - [ ] **fuzz 加固**：等规则变多再做（`ARCHITECTURE.md` 的 Open Decisions 里仍未决）
+- [ ] **`lower_coverage.py` 的分母含 1 个人为破坏的产物**（2026-12-22 发现）——
+  `hacc/build/tests/ctxas_negative_mnemonic.ptx` 是 hacc 的负向测试产物
+  （`check_ctxas_negative.sh` 把 `ld.param.u64` 改成 `lld.param.u64`），**永远编不过**，
+  却算在 86 个分母里 → 真分母 **85**（50/85 = 59%）。要么在 `lower_coverage.py` 里剔掉
+  （`--baseline` 仍是 50，只有百分比变），要么明确登记「分母故意含它」。见
+  [instruction-gaps.md](instruction-gaps.md) §1。
 - [x] ~~`ARCHITECTURE.md` 的 Open Decisions 三条已过期~~ —— 已核：三条都已划线定案，无遗留
 
 ## 已关闭

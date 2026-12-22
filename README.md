@@ -182,6 +182,7 @@ ctxas/
 - [docs/plan.md](docs/plan.md) — 分期（M0–M3）、S1–S3 门禁、风险、开放问题
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 模块边界、数据模型、Open Decisions
 - [docs/rules.md](docs/rules.md) — 规则表与反向验证记录
+- [docs/instruction-gaps.md](docs/instruction-gaps.md) — **`lower` 的指令缺口登记**（39 类，含 ISA 章节号）
 - [spike/ptxas-feasibility/README.md](spike/ptxas-feasibility/README.md) — ptxas 可行性三条结论
 - [spike/cubin-s1/README.md](spike/cubin-s1/README.md) — S1 结果矩阵 + 最小必需段集
 - [spike/sass-s2/README.md](spike/sass-s2/README.md) — S2 字段布局 + 对 M-a 的判据
