@@ -367,7 +367,11 @@
         w2 = 0x03c00000；`RET.REL.NODEC`：opcode **0x7950**，w0.byte3 = 返回地址寄存器，
         **w1 = 相对函数头的偏移**，w2 = 0x03c3ffff；
       - 返回地址是**绝对 in-text 偏移**（调用方 `MOV R2, 0x40` 自己装）→ 要二次定位；
-      - 参数仍走 param bank（**`st.param` 一条指令都没发**）、返回值 ptxas 放 R5 —— 约定**没验全**。
+      - **-O2 那份是优化掉的**：`st.param` 一条指令都没发（参数直接读调用方 param bank 槽）。
+        **`--opt-level=0` 才露真约定**（快照 `spike/call/abi_o0-sass.txt`）：形参 **R0 / R2**
+        （步长 2）、返回值 **R0**、返回地址 **R3**（调用方 `MOV R3, 0x120` 绝对 in-text 偏移）。
+        CALL 自己**不写**寄存器 → 这套约定是**我们自己定的**（与 -O0 一致就行）。
+      - 卡点：`allocate_registers` 不认「钉死物理号」的 vreg（要加 pinned 或像 `%SPL`=R1 那样特判）。
       **下一步**：先拿「非递归、单参、单返回」的最小 PTX（`add2` 那型）打通，
       再碰递归；判据 golden（CALL/RET 真字节）+ 真机 e2e + 反向验证。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`

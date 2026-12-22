@@ -127,3 +127,25 @@ entry body 里每个 `call.uni` 所在的 callseq 块 `{ … }` **整块换掉**
    与 `shapes` 是**递归**（`vprintf` 是外部符号，还要 `nvcc` 那边有定义）。
    → 建议先拿「**非递归、单参数、单返回值**」的最小 PTX 打通（`add2` 那型），再碰递归。
 5. 判据：golden（CALL/RET 真字节）+ 真机 e2e（call 后算对）+ 反向验证。
+
+### 补测：`ptxas --opt-level=0` 才露出**传参约定**（-O2 把它折掉了）
+
+上面那份是 **-O2**：`st.param` 一条都没发（参数直接读调用方的 param bank 槽）—— 那是**优化**，
+不是约定。**-O0**（`ptxas -arch=sm_80 --opt-level=0 probe.ptx`，快照 `abi_o0-sass.txt`）才看得出
+真正的调用约定：
+
+| 项 | -O0 的实证 |
+| --- | --- |
+| 形参 | **普通寄存器**：`add2_param_0` → **R0**、`add2_param_1` → **R2**（步长 2） |
+| 返回值 | **R0**（callee 末尾 `IADD3 R0, R0, R2, RZ` 就是写 R0） |
+| 返回地址 | 调用方 `MOV R3, 0x120`（**绝对 in-text 偏移** = CALL 的下一条）→ **R3**；callee `MOV R2, R3` 再 `RET.REL.NODEC R2` |
+| CALL 目标 | `w1 = 0x90`：`0x110 + 0x10 + 0x90 = 0x1b0` = callee 入口（与 -O2 同一条「相对」公式） |
+
+**→ 这条对我们有利**：返回地址是谁、形参/返回值放哪个寄存器，**完全是我们自己的约定**
+（CALL 自己不写寄存器；-O2 那一套「param bank」只是它把 MOV 折掉了）。
+所以最小实现可以自定一套与 `-O0` 一致的：**形参 R0/R2、返回值 R0、返回地址 R3**，
+在 lower 侧给这几个位置绑**固定物理寄存器**的 vreg（`RegInfo.base` 固定，别让分配器改）。
+
+**剩下的坑（还没解）**：`allocate_registers` 现在**不认**「固定物理号」的 vreg（按生命期线性扫描）；
+要么加一种「钉死」的 RegInfo（`pinned = true`，扫描时把它从 `used` 里预占），要么把形参/返回值
+走 `reg_of` 的特判（像 `%SPL` = R1 那样）。**下一轮的切入点就是这个**。
