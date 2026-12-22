@@ -843,6 +843,16 @@ int Emitter::pin_reg(const std::string& key, int index, bool is_def) {
     return index - 1;
 }
 
+// `%pin<P>` 的 **64 位**用法（`mov.b64 %pin5, %rd1`）：低半钉在 R(P-1)，高半要用 **R(P)** ——
+// 高半也得钉住，不然分配器会把 R(P) 分给别的 vreg（形参 0 是 `.b64` 时 R1 就是这么被踩的）。
+void Emitter::pin_hi(const std::string& tok, bool is_def) {
+    std::string key;
+    int index = 0;
+    if (tok.rfind("%pin", 0) == 0 && split_vreg(tok, key, index)) {
+        pin_reg(key, index + 1, is_def);
+    }
+}
+
 // **固定物理号**的两个特例（返回 >= 0 = 命中；-1 = 不是特例、走普通 vreg）：
 //   * `%SPL` —— stack pointer 的**别名**（不是虚拟寄存器）→ **R1**
 //     （prologue 已发 `IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]`）。实测 ptxas：
@@ -1075,6 +1085,8 @@ bool Emitter::emit_mov_imm(const std::vector<Token>& t, std::size_t begin, std::
         // **64 位寄存器搬运 = 两条**：低半 base、高半 base+1（`mov.b64 %rdA, %rdB`）。
         // 早先只发低半 → 高半是垃圾（hacc 的 `setv(int*, …)`：指针高半丢 → 真机 700）。
         if (has_64bit_type(t[begin].text)) {
+            pin_hi(t[begin + 1].text, true);  // 高半那半个号也要钉住
+            pin_hi(t[begin + 3].text, false);
             Insn hi = insn;
             hi.dst = reg + 1;
             hi.rc_reg = src + 1;

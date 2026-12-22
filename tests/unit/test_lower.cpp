@@ -2375,6 +2375,69 @@ $L_a:
     CHECK(ret_ok);
 }
 
+// **`.b64` 形参**占**两个**号：形参 k → R(2k)、R(2k+1)（k=0 → **R0、R1**）。
+// 判据（形态）：调用方把 `.b64` 实参搬成 **R0/R1 一对**（两条相邻 mov，目的号连号）；
+// callee 也从 R0/R1 一对读回来。
+void check_device_call_abi_param64() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .func setv(.param .b64 setv_param_0, .param .b32 setv_param_1)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<4>;
+    .reg .pred %p<2>;
+    ld.param.u64 %rd1, [setv_param_0];
+    ld.param.u32 %r1, [setv_param_1];
+    setp.gt.u32 %p1, %r1, 100;
+    @%p1 bra $L_out;
+    mul.wide.s32 %rd2, %r1, 4;
+    add.s64 %rd3, %rd1, %rd2;
+    mov.u32 %r3, 4242;
+    st.global.u32 [%rd3], %r3;
+$L_out:
+    ret;
+}
+.visible .entry k(.param .u64 p, .param .u32 n)
+{
+    .reg .b64 %rd<2>;
+    ld.param.u64 %rd1, [p];
+    {
+        .param .b64 param0;
+        st.param.b64 [param0+0], %rd1;
+        .param .b32 param1;
+        st.param.b32 [param1+0], 0;
+        call.uni setv, (param0, param1);
+    }
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    // 找「相邻两条 mov，目的号连号，源分别是 R0 / R1」= callee 读 .b64 形参那一对
+    bool callee_pair = false;
+    bool caller_pair = false;
+    for (std::size_t i = 0; i + 1 < got.size(); ++i) {
+        if (got[i].find(", RZ, RZ, R0") == std::string::npos) {
+            continue;
+        }
+        if (got[i + 1].find(", RZ, RZ, R1") != std::string::npos) {
+            callee_pair = true;
+        }
+    }
+    // 调用方：`mov.b64 %pin1, %rd` → 两条相邻 mov，目的 **R0 与 R1**
+    for (std::size_t i = 0; i + 1 < got.size(); ++i) {
+        if (got[i].rfind("IMAD.MOV.U32 R0, RZ, RZ, R", 0) == 0 &&
+            got[i + 1].rfind("IMAD.MOV.U32 R1, RZ, RZ, R", 0) == 0) {
+            caller_pair = true;
+        }
+    }
+    CHECK(callee_pair);
+    CHECK(caller_pair);
+}
+
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
 void check_global_slots_in_order() {
     const std::string ptx = R"PTX(
@@ -2809,6 +2872,7 @@ int main() {
     check_generic_store_and_mov64();
     check_device_call_abi_nested();
     check_device_call_abi_4params();
+    check_device_call_abi_param64();
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();

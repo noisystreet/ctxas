@@ -373,6 +373,8 @@ class Emitter {
                            int pinned = -1);
     // `%pin<K>`（钉死物理号）—— 见定义处。
     int pin_reg(const std::string& key, int index, bool is_def);
+    // `%pin<P>` 的 **64 位**用法：高半要用 R(P) —— 也得钉住（不然会被别的 vreg 分走）。
+    void pin_hi(const std::string& tok, bool is_def);
     // 固定物理号的特例（`%SPL` → R1、`%pin<K>` → R<K-1>）；-1 = 不是特例。
     int fixed_phys(const std::string& tok, bool is_def);
 

@@ -7,6 +7,13 @@
 
 ### Added
 
+- **ABI 侧 `.b64` 形参**（2026-12-22）—— `.b64` 占 R(2k)、R(2k+1)（k=0 → R0、R1）；
+  `st.param.b64` / `ld.param.u64` → `mov.b64`（lower 拆两条 + 新 `pin_hi()` 钉住高半）。
+  64 位返回值明确报错。真机 `spike/call-params/p64.ptx` → ✅ 4242；判据
+  `check_device_call_abi_param64`。
+  另：`--regcount` 要 **8 的倍数且严格 > max+1**（实测 rc=max+1 也 715）—— harness 改成
+  `((max+1)//8+1)*8`。
+
 - **`lower --labels` + harness 自动算 `--funcs=`**（2026-12-22）—— `lower --labels` 插
   `# label <名> @0x<偏移>` 注释行（`Lowered::labels` / `Emitter::labels()`）；harness 解析
   `$Lf_<callee>` 标签 → `--funcs=$k$<名>:0x<off>:0x<size>` + `--self-symtab`（不再手写 offset）。

@@ -145,11 +145,21 @@ bool params_ok(const FuncDef& f) {
         return false;
     }
     for (const std::string& ty : f.ptypes) {
-        if (ty != ".b32") {
+        if (ty != ".b32" && ty != ".b64") {
             return false;
         }
     }
     return true;
+}
+
+// 体里有 `st.param.b64 [func_retval0]` —— 64 位返回值：**还没做**（返回值约定是 R0 一个号）。
+bool body_has_retval64(const std::vector<Tok>& t, const FuncDef& f) {
+    for (std::size_t k = f.open + 1; k < f.close; ++k) {
+        if (t[k].text == "st.param.b64") {
+            return true;
+        }
+    }
+    return false;
 }
 
 // 体里还有 `call.uni`（嵌套调用）。
@@ -219,8 +229,10 @@ bool callee_ld_param(const std::vector<Tok>& t, std::size_t& i, const FuncDef& f
         if (f.params[k] != pname) {
             continue;
         }
+        const bool wide = t[i].text.find("64") != std::string::npos;
         emit(out, t[i].line,
-             {"mov.b32", rename_reg(t[i + 1].text, f.prefix), ",", pin_for_param(k), ";"});
+             {wide ? "mov.b64" : "mov.b32", rename_reg(t[i + 1].text, f.prefix), ",",
+              pin_for_param(k), ";"});
         i += 6;
         return true;
     }
@@ -301,7 +313,10 @@ bool caller_st_param(const std::vector<Tok>& in, std::size_t& i, std::vector<Tok
     // 嵌套调用时这几个 token 来自 **callee 的体**：vreg 要按那个 callee 的前缀改名
     // （不然会撞 entry 的同名 vreg —— 例如 entry 的 `%r1` = tid 被当成 user 的形参）。
     const std::string value = rename_reg(in[i + 5].text, prefix);
-    emit(out, in[i].line, {"mov.b32", "%pin" + std::to_string(2 * idx + 1), ",", value, ";"});
+    // `.b64` 形参占 **两个**号：R(2k)、R(2k+1) —— 发 `mov.b64`（lower 拆两条并钉住高半）。
+    const bool wide = in[i].text.find("64") != std::string::npos;
+    emit(out, in[i].line,
+         {wide ? "mov.b64" : "mov.b32", "%pin" + std::to_string(2 * idx + 1), ",", value, ";"});
     i += 6;
     return true;
 }
@@ -416,6 +431,10 @@ bool collect_funcs(const std::vector<Tok>& in, std::vector<FuncDef>& funcs, std:
             return false;
         }
         f.prefix = "f" + std::to_string(funcs.size() + 1) + "_";
+        if (body_has_retval64(in, f)) {
+            error = "device call ABI：64 位返回值还没做（" + f.name + "）";
+            return false;
+        }
         f.nested = body_has_call(in, f);
         f.ret_slot = f.nested ? ++slots : 0;
         funcs.push_back(f);

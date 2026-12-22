@@ -500,8 +500,16 @@
         `--funcs=$k$<名>:0x<off>:0x<size>`（size = 下一个标签 − 自己，最后一个 0 → 到段尾）
         + `--self-symtab`。真机：`call_forward` e2e 打出「callee 标签 2 个」并 ✅ 1；
         6 个 e2e 全绿。
-      **下一步**：① ABI 侧 `.b64` 形参；② `.nv.info` 里 callee 的 frame size；③ `hacc`
-        的更多产物。
+      - ✅ **ABI 侧 `.b64` 形参**（2026-12-22）—— 形参 k 的 `.b64` 占 **R(2k)、R(2k+1)**
+        两个号（k=0 → **R0、R1**）；`st.param.b64` / `ld.param.u64` → **`mov.b64`**
+        （lower 拆两条并**钉住高半**：新 `pin_hi()` —— 不钉的话分配器会把 R(2k+1) 分给别的
+        vreg）。64 位**返回值**明确报错（约定是 R0 一个号）。
+        真机：`spike/call-params/p64.ptx`（`.b64` 指针 + 2 个 `.b32`，callee 带分支 →
+        ABI 路径）→ **✅ 4242**。判据 `check_device_call_abi_param64`（R0/R1 一对）。
+        顺带把 `--regcount` 的规矩钉正：**8 的倍数、且严格 > max+1**（实测 max=15 →
+        rc=16 → 715、rc=24 → 通；max=19 → rc=20 → 715、rc=24 → 通）—— harness 取整改成
+        `((max+1)//8 + 1) * 8`。
+      **下一步**：① `.nv.info` 里 callee 的 frame size；② `hacc` 的更多产物；③ 64 位返回值。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

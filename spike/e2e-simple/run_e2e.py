@@ -318,8 +318,9 @@ def main() -> int:
         out_cubin = work / "ours.cubin"
         param_arg = ",".join(str(v) for v in param_sizes)
         # `--regcount`：声明的寄存器数要 ≥ 实际用的（见 max_reg 的注释）—— 不然真机 715。
-        # **必须是 8 的倍数**（硬件的分配粒度；实测 20 → 715、24 → 通）。
-        regcount = (max_reg(body) + 8) // 8 * 8
+        # **8 的倍数、且严格大于 max+1**：实测（max=15 → rc=16 → 715、rc=24 → 通；
+        # max=19 → rc=20 → 715、rc=24 → 通）—— 等于 max+1 也不行，得再抬一个 8 的块。
+        regcount = ((max_reg(body) + 1) // 8 + 1) * 8
         cmd = [args.ctxas, "rebuild-cubin", str(cubin), "-o", str(out_cubin),
                "--text", str(text_bin), f"--params={param_arg}", f"--regcount={regcount}"]
         if callees:
