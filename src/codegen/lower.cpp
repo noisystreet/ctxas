@@ -786,6 +786,19 @@ bool has_64bit_type(const std::string& head) {
            head.find(".b64") != std::string::npos || head.find(".f64") != std::string::npos;
 }
 
+// device call 的 callee 的 vreg / 谓词的 key（`%f<k>_r1` → key `f<k>_r`）—— 见
+// device_call_abi.cpp 里每个 callee 一个前缀（`f1_`、`f2_` …）。
+bool is_callee_key(const std::string& key) {
+    if (key.size() < 3 || key[0] != 'f') {
+        return false;
+    }
+    std::size_t i = 1;
+    while (i < key.size() && key[i] >= '0' && key[i] <= '9') {
+        ++i;
+    }
+    return i > 1 && i < key.size() && key[i] == '_';
+}
+
 // 把一个「使用/定义点」并进生命期区间：start 取最早，end 取最晚。
 void Emitter::record_live_range(const std::string& rk, const std::string& key, int index, int bits,
                                 int pinned) {
@@ -803,7 +816,7 @@ void Emitter::record_live_range(const std::string& rk, const std::string& key, i
     // 它们的语句在流尾，但**执行**是在 CALL 之后、caller 的下一条之前 —— 线性扫描看不到这条边，
     // 就会把它们和 caller 的活跃值（例如 out 指针）分到同一个物理号（真机实测：返回后
     // `STG [R4.64]` 越界 → CUDA_ERROR_ILLEGAL_ADDRESS）。从 0 起算 → 区间重叠 → 不同号。
-    if (key.rfind("f_", 0) == 0) {
+    if (is_callee_key(key)) {
         range.start = 0;
     }
     if (stmt_pos_ > range.end) {
@@ -1166,7 +1179,7 @@ bool Emitter::strip_pred_prefix(const std::vector<Token>& t, std::size_t& b, std
 // 不然它和 caller 的 `%p<N>` 会算到同一个 rk（`pred_alloc_` 就是按槽号当 key 的），
 // 两个不同的谓词被当成同一个 → 分到同一个物理谓词 → 互相踩。
 int pred_slot(const std::string& key, int index) {
-    return key.rfind("f_", 0) == 0 ? index + 64 : index;
+    return is_callee_key(key) ? index + 64 : index;
 }
 
 // 收集遍：把谓词的生命期记进 ranges_（key = "p#<槽号>"）+ cfg 的 use/def 事实。

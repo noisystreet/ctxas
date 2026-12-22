@@ -161,6 +161,30 @@ def build_container(work: Path, min_insn: int) -> tuple[Path, int, int]:
         k = max(k * 2, 8)
 
 
+def bump_regcount(cubin: Path, n: int = 32) -> None:
+    """把 `.text.*` 的 `sh_info` 高字节（= `SHI_REGISTERS`，声明用多少寄存器）抬到 n。
+
+    为什么需要：容器（nvcc 的空 kernel）只声明 8 个；我们的 `.text` 是 ctxas 编的，可能用
+    到 R19。driver/硬件按声明的数分配 → 超了就是 `CUDA_ERROR_ILLEGAL_INSTRUCTION`（715，
+    真机实测：`hacc_call_forward` 用 20 个寄存器 → 必炸，而 ≤16 的那些 probe 侥幸能跑）。
+    `rebuild-cubin` 目前不重算这个字段（没做 REGCOUNT 的生成），先在 harness 里补。
+    """
+    d = bytearray(cubin.read_bytes())
+    shoff = struct.unpack_from("<Q", d, 0x28)[0]
+    shent = struct.unpack_from("<H", d, 0x3A)[0]
+    shnum = struct.unpack_from("<H", d, 0x3C)[0]
+    shstr = struct.unpack_from("<H", d, 0x3E)[0]
+    stroff = struct.unpack_from("<Q", d, shoff + shstr * shent + 0x18)[0]
+    for i in range(shnum):
+        o = shoff + i * shent
+        no = struct.unpack_from("<I", d, o)[0]
+        nm = d[stroff + no : d.index(b"\0", stroff + no)].decode()
+        if nm.startswith(".text."):
+            sh_info = struct.unpack_from("<I", d, o + 0x2C)[0]
+            struct.pack_into("<I", d, o + 0x2C, (sh_info & 0x00FFFFFF) | ((n & 0xFF) << 24))
+    cubin.write_bytes(bytes(d))
+
+
 def run_cubin(path: Path, extra_args=None, expected: int = EXPECTED,
               grid=(1, 1, 1), block=(1, 1, 1)) -> str:
     cu = ctypes.CDLL("libcuda.so.1")
@@ -299,6 +323,7 @@ def main() -> int:
 
         # 4b) 探针回读：组装后的参数区必须等于 PTX 算出来的大小。
         #     这一步是旁路的 —— `--params` 是「我们说它该多大」，探针是「文件里真是多大」。
+        bump_regcount(out_cubin)  # 声明够用（见 bump_regcount 的注释）
         probe = subprocess.run([args.ctxas, "patch-cubin", str(out_cubin)],
                                capture_output=True, text=True)
         found = re.search(r"size=(\d+)", probe.stdout)

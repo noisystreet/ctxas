@@ -455,8 +455,23 @@
         判据 `test_lower: check_generic_store_and_mov64`（ST.E 存在 + 它前两条是 mov 的低/高半）。
         hacc 三个 kernel 现在 **2/3 通**：`call_add_scale` ✅ 3、`call_void` ✅ 777；
         剩 `call_forward`（`spike/call/hacc_call_forward.ptx`）卡在**嵌套调用 + 多 `.func`**。
-      **下一步**：① 嵌套调用（callee 里再 call：返回地址 R3 会被踩，要先存）＋多 `.func`；
-        ② 容器多符号 + REGCOUNT；③ ABI 侧形参 >2。
+      - ✅ **多 `.func` + 前向声明 + 嵌套调用**（2026-12-22）—— hacc 三个 kernel **3/3 全通**：
+        `call_add_scale` ✅ 3、`call_void` ✅ 777、`call_forward` ✅ 1。
+        * `collect_funcs` 收**多份**定义；`.func … ;`（前向声明，hacc 的 `forward_use`）跳过。
+        * 每个 callee 一个**独立 vreg 前缀**（`%f1_`、`%f2_` …）—— 原来都叫 `%f_` → 两个 callee
+          的 `%r1` 撞成同一个 vreg（真机 715/quirk）。`is_callee_key()`（lower）跟着改成认
+          `f<数字>_` 这种 key（`%f_` 的老判据会失效）。
+        * 嵌套 callee（体里还有 `call.uni`）：进体先把**自己的返回地址**（R3）抄进自己的槽
+          `%<prefix>q<k>`，`ret` 时从槽里搬 R2（内层 call 会把 R3 改成它自己的）——
+          ptxas -O0 同款。内层 callseq 走同一套 caller 改写（`in_callee` 时 vreg 要按前缀改名）。
+        * **REGCOUNT**：harness 加 `bump_regcount()` —— `.text.*` 的 `sh_info` 高字节
+          (= `SHI_REGISTERS`) 抬到 32。不抬 → 用 20 个寄存器（R0..R19）的 `call_forward`
+          **必炸 715**（容器只声明 8；≤16 的 probe 侥幸能跑）。`rebuild-cubin` 还不重算这个
+          字段（**该做**）。
+        判据 `test_lower: check_device_call_abi_nested`（两条 CALL / 两条 RET；嵌套 callee 的
+        RET 源不是 R3）。
+      **下一步**：① `rebuild-cubin --regcount=N`（别让 harness 手工改 sh_info）；
+        ② 容器多符号（`$k$add2` 那套）；③ ABI 侧形参 >2；④ `hacc` 的更多产物。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

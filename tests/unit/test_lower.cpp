@@ -2237,6 +2237,77 @@ void check_generic_store_and_mov64() {
     CHECK(got[st_at - 1] == hi);  // 高半
 }
 
+// **多 `.func` + 嵌套调用**（hacc 的 `user → forward_use` 那种）+ 前向声明。
+// 判据（形态）：两条 CALL（entry→user、user→forward_use）、两条 RET；**嵌套的那个 callee
+// 的 RET 源不是 R3**（自己的返回地址先存进 `%f1_q*` 槽 —— 内层 call 会把 R3 改成它自己的）。
+void check_device_call_abi_nested() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .func (.param .b32 func_retval0) forward_use(.param .b32 forward_use_param_0)
+;
+.visible .func (.param .b32 func_retval0) user(.param .b32 user_param_0)
+{
+    .reg .b32 %r<5>;
+    ld.param.u32 %r1, [user_param_0];
+    {
+        .param .b32 param0;
+        st.param.b32 [param0+0], %r1;
+        .param .b32 retval0;
+        call.uni (retval0), forward_use, (param0);
+        ld.param.b32 %r2, [retval0+0];
+    }
+    add.s32 %r4, %r2, 1;
+    st.param.b32 [func_retval0+0], %r4;
+    ret;
+}
+.visible .func (.param .b32 func_retval0) forward_use(.param .b32 forward_use_param_0)
+{
+    .reg .b32 %r<3>;
+    ld.param.u32 %r1, [forward_use_param_0];
+    shl.b32 %r2, %r1, 1;
+    st.param.b32 [func_retval0+0], %r2;
+    ret;
+}
+.visible .entry k(.param .u64 p, .param .u32 n)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<2>;
+    ld.param.u64 %rd1, [p];
+    ld.param.u32 %r1, [n];
+    {
+        .param .b32 param0;
+        st.param.b32 [param0+0], %r1;
+        .param .b32 retval0;
+        call.uni (retval0), user, (param0);
+        ld.param.b32 %r2, [retval0+0];
+    }
+    st.global.u32 [%rd1], %r2;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    std::size_t calls = 0;
+    std::size_t rets = 0;
+    std::size_t ret_src_not_r3 = 0;
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        calls += got[i].rfind("CALL.REL.NOINC ", 0) == 0 ? 1 : 0;
+        if (got[i].rfind("RET.REL.NODEC R2, ", 0) != 0) {
+            continue;
+        }
+        ++rets;
+        // RET 前两条 = `mov %pin3, <源>` + `mov %pin4, 0`：源不是 R3 ⇒ 嵌套 callee 的保存槽
+        const std::string& src_line = got[i - 2];
+        ret_src_not_r3 += src_line.find(", R3") == std::string::npos ? 1 : 0;
+    }
+    CHECK(calls == 2);
+    CHECK(rets == 2);
+    CHECK(ret_src_not_r3 == 1);  // 只有嵌套的那个 callee 从保存槽还返回地址
+}
+
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
 void check_global_slots_in_order() {
     const std::string ptx = R"PTX(
@@ -2669,6 +2740,7 @@ int main() {
     check_device_call_abi();
     check_device_call_abi_preds();
     check_generic_store_and_mov64();
+    check_device_call_abi_nested();
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();

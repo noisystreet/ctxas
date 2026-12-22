@@ -14,7 +14,8 @@
 //           ret                          →  mov.b32 %pin3, %pin4 + ret.abi $Lf_entry
 //                                           （R3 的返回地址搬进 R2，再 RET R2 —— 同 ptxas -O0）
 //
-// 只做**一份 `.func` 定义**、`.b32` 形参、≤2 个形参（hacc 的 device call 就这形状）。
+// 多份 `.func` 定义 / 前向声明 / 嵌套调用（`user → forward_use`）都做；每个 callee 仍限
+// ≤2 个形参（hacc 现在就是这个形状）。
 // 别的形态**明确报错**，不猜。
 #include <cstddef>
 #include <initializer_list>
@@ -38,12 +39,20 @@ void emit(std::vector<Tok>& out, int line, std::initializer_list<std::string> pa
     }
 }
 
-// 一个 `.func` 定义：名字、形参名（按声明序）、体 span（`{` … `}`）。
+// 一个 `.func`：名字、形参名（按声明序）、体 span（`{` … `}`）。
+// `is_decl` = 前向声明（`.func … ;`，没有体 —— hacc 会给先声明后定义的函数发一份）。
+// `nested` = 体里还有 `call.uni`（`user → forward_use` 那种，要保存自己的返回地址）。
 struct FuncDef {
     std::string name;
     std::vector<std::string> params;
     std::size_t open = 0;
     std::size_t close = 0;
+    std::size_t end = 0;  // 这坨 `.func` 的最后一个 token（`;` 或 `}`）
+    bool is_decl = false;
+    bool nested = false;
+    std::string prefix;  // 这个 callee 的 vreg 前缀（`f1_`、`f2_` …）：**每个 callee 各一份**，
+                         // 不然两个 callee 的 `%r1` 都变成 `%f_r1` → 撞成同一个 vreg
+    int ret_slot = 0;    // nested 才有：自己的返回地址存进 `%f_q<ret_slot>`
 };
 
 // 找 `.func` 的体：`{` 的下标 → `out.open`；配对 `}` → `out.close`。
@@ -86,12 +95,36 @@ void collect_params(const std::vector<Tok>& t, std::size_t j, FuncDef& out) {
     }
 }
 
-// `.func` 之后：可选 `(retval…)` 组 → 函数名 → 形参组 → `{`…`}`。
+// 若 `j` 正指着 `(` 组就跳过它（返回 true）—— `.func` 头里各组是**可选**的。
+bool skip_paren_at(const std::vector<Tok>& t, std::size_t& j) {
+    if (j >= t.size() || t[j].text != "(") {
+        return false;
+    }
+    j = close_paren(t, j) + 1;
+    return true;
+}
+
+// `.func` 头之后：找 `{`…`}`（定义）或 `;`（前向声明）。
+bool parse_body(const std::vector<Tok>& t, std::size_t j, FuncDef& out) {
+    while (j < t.size() && t[j].text != "{" && t[j].text != ";") {
+        ++j;
+    }
+    if (j < t.size() && t[j].text == ";") {
+        out.is_decl = true;  // 前向声明：只有原型，没有体
+        out.end = j;
+        return true;
+    }
+    if (!open_brace(t, j, out)) {
+        return false;
+    }
+    out.end = out.close;
+    return true;
+}
+
+// `.func` 之后：可选 `(retval…)` 组 → 函数名 → 可选形参组 → 体。
 bool parse_func(const std::vector<Tok>& t, std::size_t i, FuncDef& out) {
     std::size_t j = i + 1;
-    if (j < t.size() && t[j].text == "(") {
-        j = close_paren(t, j) + 1;  // 跳过返回值组
-    }
+    skip_paren_at(t, j);  // 可选的返回值组
     if (j >= t.size() || !is_identifier(t[j].text)) {
         return false;
     }
@@ -101,21 +134,34 @@ bool parse_func(const std::vector<Tok>& t, std::size_t i, FuncDef& out) {
         collect_params(t, j, out);
         j = close_paren(t, j) + 1;
     }
-    while (j < t.size() && t[j].text != "{") {
-        ++j;
-    }
-    return open_brace(t, j, out);
+    return parse_body(t, j, out);
 }
 
-// `%r7` → `%f_r7`（callee 的寄存器加前缀，别和 caller 撞）；`@%p1` 是**一个** token，@ 留着。
-std::string rename_reg(const std::string& s) {
-    if (s.empty()) {
+// 体里还有 `call.uni`（嵌套调用）。
+bool body_has_call(const std::vector<Tok>& t, const FuncDef& f) {
+    for (std::size_t k = f.open + 1; k < f.close; ++k) {
+        if (t[k].text == "call.uni" || t[k].text == "call") {
+            return true;
+        }
+    }
+    return false;
+}
+
+// 嵌套 callee 存自己返回地址的槽（`%<prefix>q<k>`）。
+std::string ret_slot_name(const FuncDef& f) {
+    return "%" + f.prefix + "q" + std::to_string(f.ret_slot);
+}
+
+// `%r7` + 前缀 `f1_` → `%f1_r7`（callee 的寄存器加前缀，别和 caller、也别和别的 callee 撞）；
+// `@%p1` 是**一个** token，@ 留着。prefix 为空 = 不改名。
+std::string rename_reg(const std::string& s, const std::string& prefix) {
+    if (s.empty() || prefix.empty()) {
         return s;
     }
     if (s[0] == '@') {
-        return "@" + rename_reg(s.substr(1));
+        return "@" + rename_reg(s.substr(1), prefix);
     }
-    return s[0] == '%' ? "%f_" + s.substr(1) : s;
+    return s[0] == '%' ? "%" + prefix + s.substr(1) : s;
 }
 
 // `[` … `]` 里的名字（`+` 两边没空格时 lexer 会把 `param0+0` 并成一个 token）。
@@ -158,7 +204,8 @@ bool callee_ld_param(const std::vector<Tok>& t, std::size_t& i, const FuncDef& f
         if (f.params[k] != pname) {
             continue;
         }
-        emit(out, t[i].line, {"mov.b32", rename_reg(t[i + 1].text), ",", pin_for_param(k), ";"});
+        emit(out, t[i].line,
+             {"mov.b32", rename_reg(t[i + 1].text, f.prefix), ",", pin_for_param(k), ";"});
         i += 6;
         return true;
     }
@@ -166,12 +213,13 @@ bool callee_ld_param(const std::vector<Tok>& t, std::size_t& i, const FuncDef& f
 }
 
 // `st.param.b32 [ func_retval0 ] , %src` → `mov.b32 %pin1 , %src'`（吃 7 个 token）。
-bool callee_st_retval(const std::vector<Tok>& t, std::size_t& i, std::vector<Tok>& out) {
+bool callee_st_retval(const std::vector<Tok>& t, std::size_t& i, const FuncDef& f,
+                      std::vector<Tok>& out) {
     if (t[i].text.rfind("st.param.", 0) != 0 || i + 6 >= t.size() || t[i + 1].text != "[" ||
         bracket_name(t[i + 2].text) != "func_retval0") {
         return false;
     }
-    emit(out, t[i].line, {"mov.b32", "%pin1", ",", rename_reg(t[i + 5].text), ";"});
+    emit(out, t[i].line, {"mov.b32", "%pin1", ",", rename_reg(t[i + 5].text, f.prefix), ";"});
     i += 6;
     return true;
 }
@@ -181,24 +229,44 @@ bool callee_st_retval(const std::vector<Tok>& t, std::size_t& i, std::vector<Tok
 // **R3 必须先清零**：真机实测（2026-12-22，4060/sm_89）—— 只做 `mov %pin3, %pin4` 就 RET
 // 会 trap（compute-sanitizer：Invalid PC at RET）；补上 `mov.b32 %pin4, 0`（= ptxas -O0 的
 // `MOV R3, 0x0`）之后跑通。顺序不能反：先把 R3 抄进 R2，再清 R3。
-bool callee_ret(const std::vector<Tok>& t, std::size_t& i, std::vector<Tok>& out) {
+bool callee_ret(const std::vector<Tok>& t, std::size_t& i, const FuncDef& f,
+                std::vector<Tok>& out) {
     if (t[i].text != "ret") {
         return false;
     }
-    emit(out, t[i].line, {"mov.b32", "%pin3", ",", "%pin4", ";"});
+    // 嵌套 callee：自己的返回地址在 `%f_q<k>`（进体时从 R3 抄的）；普通 callee 直接读 R3。
+    emit(out, t[i].line,
+         {"mov.b32", "%pin3", ",", f.nested ? ret_slot_name(f) : std::string("%pin4"), ";"});
     emit(out, t[i].line, {"mov.b32", "%pin4", ",", "0", ";"});
     emit(out, t[i].line, {"ret.abi", kEntryLabel, ";"});
     return true;
 }
 
+// 前置声明：nested callee 的体里也要改 callseq（定义在下面 caller 侧）。
+bool rewrite_stmt(const std::vector<Tok>& in, std::size_t& i, const std::vector<FuncDef>& funcs,
+                  std::vector<Tok>& out, std::string& error, const std::string& prefix = "");
+
 // 把 callee 的体抄出来（改写成 ABI 形态），前面挂 `$Lf_<名字>:` 标签。
-void emit_callee(const std::vector<Tok>& t, const FuncDef& f, std::vector<Tok>& out, int line) {
+// `nested` 的 callee（体里还有 `call.uni`）：先把**自己的返回地址**（R3）抄进自己的槽
+// `%f_q<k>` —— 内层 call 会把 R3 改成它自己的返回地址（ptxas -O0 也是这个套路：内层用
+// 另一个寄存器，返回前再搬进 R2）。体里的 callseq 用同一套 caller 改写。
+void emit_callee(const std::vector<Tok>& t, const FuncDef& f, const std::vector<FuncDef>& funcs,
+                 std::vector<Tok>& out, int line) {
     emit(out, line, {std::string("$Lf_") + f.name + ":"});
+    if (f.nested) {
+        emit(out, line, {".reg", ".b32", ret_slot_name(f), ";"});
+        emit(out, line, {"mov.b32", ret_slot_name(f), ",", "%pin4", ";"});
+    }
     for (std::size_t i = f.open + 1; i < f.close; ++i) {
-        if (callee_ld_param(t, i, f, out) || callee_st_retval(t, i, out) || callee_ret(t, i, out)) {
+        if (callee_ld_param(t, i, f, out) || callee_st_retval(t, i, f, out) ||
+            callee_ret(t, i, f, out)) {
             continue;
         }
-        out.push_back(Tok{rename_reg(t[i].text), t[i].line});
+        std::string ignored;
+        if (f.nested && rewrite_stmt(t, i, funcs, out, ignored, f.prefix)) {
+            continue;
+        }
+        out.push_back(Tok{rename_reg(t[i].text, f.prefix), t[i].line});
     }
 }
 
@@ -206,7 +274,7 @@ void emit_callee(const std::vector<Tok>& t, const FuncDef& f, std::vector<Tok>& 
 
 // `st.param.b32 [ paramK+0 ] , X ;` → `mov.b32 %pin(2K+1) , X ;`（吃 7 个 token）。
 bool caller_st_param(const std::vector<Tok>& in, std::size_t& i, std::vector<Tok>& out,
-                     std::string& error) {
+                     std::string& error, const std::string& prefix) {
     if (in[i].text.rfind("st.param.", 0) != 0 || i + 6 >= in.size() || in[i + 1].text != "[") {
         return false;
     }
@@ -215,26 +283,50 @@ bool caller_st_param(const std::vector<Tok>& in, std::size_t& i, std::vector<Tok
         error = "device call ABI：不支持的 st.param 目标 " + in[i + 2].text;
         return false;
     }
-    emit(out, in[i].line,
-         {"mov.b32", "%pin" + std::to_string(2 * idx + 1), ",", in[i + 5].text, ";"});
+    // 嵌套调用时这几个 token 来自 **callee 的体**：vreg 要按那个 callee 的前缀改名
+    // （不然会撞 entry 的同名 vreg —— 例如 entry 的 `%r1` = tid 被当成 user 的形参）。
+    const std::string value = rename_reg(in[i + 5].text, prefix);
+    emit(out, in[i].line, {"mov.b32", "%pin" + std::to_string(2 * idx + 1), ",", value, ";"});
     i += 6;
     return true;
 }
 
-// `call.uni (retval0) , <callee> , (…) ;` → `mov.u32 %pin4 , 0 ;` + `call.abi $Lf_<callee> ;`。
-bool caller_call(const std::vector<Tok>& in, std::size_t& i, const FuncDef& f,
+// `call.uni` 之后 callee 名的下标：返回组 `( retval0 ) ,` 是**可选**的
+// （void 调用写作 `call.uni callee, (…)` —— hacc 的 `setv(...)` 就是）。
+std::size_t call_name_at(const std::vector<Tok>& in, std::size_t i) {
+    std::size_t k = i + 1;
+    if (k < in.size() && in[k].text == "(") {
+        k = close_paren(in, k) + 1;
+        if (k < in.size() && in[k].text == ",") {
+            ++k;
+        }
+    }
+    return k;
+}
+
+// `call.uni (retval0) , <callee> , (…) ;` → `retaddr.abi %pin4 ;` + `call.abi $Lf_<callee> ;`。
+bool caller_call(const std::vector<Tok>& in, std::size_t& i, const std::vector<FuncDef>& funcs,
                  std::vector<Tok>& out, std::string& error) {
     const std::string& head = in[i].text;
     if (head != "call.uni" && head != "call") {
         return false;
     }
-    const std::size_t name_at = close_paren(in, i + 1) + 2;  // 跳过返回组 + 逗号
-    if (name_at >= in.size() || in[name_at].text != f.name) {
-        error = "device call ABI：只做了 " + f.name + " 的调用点";
+    const std::size_t name_at = call_name_at(in, i);
+    if (name_at >= in.size()) {
+        error = "device call ABI：call.uni 后面没有 callee 名";
+        return false;
+    }
+    const std::string& callee = in[name_at].text;
+    bool known = false;
+    for (const FuncDef& g : funcs) {
+        known = known || g.name == callee;
+    }
+    if (!known) {
+        error = "device call ABI：callee `" + callee + "` 没有 .func 定义";
         return false;
     }
     emit(out, in[i].line, {"retaddr.abi", "%pin4", ";"});
-    emit(out, in[i].line, {"call.abi", std::string("$Lf_") + f.name, ";"});
+    emit(out, in[i].line, {"call.abi", std::string("$Lf_") + callee, ";"});
     std::size_t j = name_at;
     while (j < in.size() && in[j].text != ";") {
         ++j;  // 实参组整块丢掉
@@ -244,27 +336,29 @@ bool caller_call(const std::vector<Tok>& in, std::size_t& i, const FuncDef& f,
 }
 
 // `ld.param.<t> %d , [ retval0 ]` → `mov.b32 %d , %pin1 ;`（吃 7 个 token）。
-bool caller_ld_retval(const std::vector<Tok>& in, std::size_t& i, std::vector<Tok>& out) {
+bool caller_ld_retval(const std::vector<Tok>& in, std::size_t& i, std::vector<Tok>& out,
+                      const std::string& prefix) {
     if (in[i].text.rfind("ld.param.", 0) != 0 || i + 6 >= in.size() ||
         bracket_name(in[i + 4].text) != "retval0") {
         return false;
     }
-    emit(out, in[i].line, {"mov.b32", in[i + 1].text, ",", "%pin1", ";"});
+    const std::string dst = rename_reg(in[i + 1].text, prefix);
+    emit(out, in[i].line, {"mov.b32", dst, ",", "%pin1", ";"});
     i += 6;
     return true;
 }
 
 // entry 里的一条语句：三种改写之一，命中返回 true。
-bool rewrite_stmt(const std::vector<Tok>& in, std::size_t& i, const FuncDef& f,
-                  std::vector<Tok>& out, std::string& error) {
-    return caller_st_param(in, i, out, error) || caller_call(in, i, f, out, error) ||
-           caller_ld_retval(in, i, out);
+bool rewrite_stmt(const std::vector<Tok>& in, std::size_t& i, const std::vector<FuncDef>& funcs,
+                  std::vector<Tok>& out, std::string& error, const std::string& prefix) {
+    return caller_st_param(in, i, out, error, prefix) || caller_call(in, i, funcs, out, error) ||
+           caller_ld_retval(in, i, out, prefix);
 }
 
 // `{` / `}`：entry 头那个 `{` 之后补 `$Lf_entry:` 标签 + `%pin<5>` 声明；entry 尾那个
 // `}` **之前**把 callee 的体发出去（lower 只扫 entry 的体）。
-bool handle_brace(const Tok& tk, int& depth, const FuncDef& f, const std::vector<Tok>& in,
-                  std::vector<Tok>& out) {
+bool handle_brace(const Tok& tk, int& depth, const std::vector<FuncDef>& funcs,
+                  const std::vector<Tok>& in, std::vector<Tok>& out) {
     if (tk.text == "{") {
         if (depth++ != 0) {
             return false;
@@ -278,13 +372,17 @@ bool handle_brace(const Tok& tk, int& depth, const FuncDef& f, const std::vector
         return false;
     }
     if (--depth == 0) {
-        emit_callee(in, f, out, tk.line);
+        for (const FuncDef& f : funcs) {
+            emit_callee(in, f, funcs, out, tk.line);
+        }
     }
     return false;
 }
 
-// 收集 `.func` 定义：只支持一份、≤2 个形参。
+// 收集 `.func` **定义**（前向声明跳过）：可以多份（hacc 一份 PTX 里常有 4~5 个）；
+// 每个定义仍只支持 ≤2 个形参；体里有 `call.uni` 的标 `nested` 并给一个返回地址槽号。
 bool collect_funcs(const std::vector<Tok>& in, std::vector<FuncDef>& funcs, std::string& error) {
+    int slots = 0;
     for (std::size_t i = 0; i < in.size(); ++i) {
         if (in[i].text != ".func") {
             continue;
@@ -294,15 +392,18 @@ bool collect_funcs(const std::vector<Tok>& in, std::vector<FuncDef>& funcs, std:
             error = "device call ABI：.func 解析不了";
             return false;
         }
+        i = f.end;
+        if (f.is_decl) {
+            continue;
+        }
         if (f.params.size() > 2) {
             error = "device call ABI：只做了 ≤2 个形参（" + f.name + "）";
             return false;
         }
+        f.prefix = "f" + std::to_string(funcs.size() + 1) + "_";
+        f.nested = body_has_call(in, f);
+        f.ret_slot = f.nested ? ++slots : 0;
         funcs.push_back(f);
-    }
-    if (funcs.size() > 1) {
-        error = "device call ABI：只做了一份 .func 定义（见 " + funcs[0].name + "）";
-        return false;
     }
     return true;
 }
@@ -316,16 +417,18 @@ std::vector<Tok> resolve_device_calls(const std::vector<Tok>& in, std::string& e
     if (!collect_funcs(in, funcs, error) || funcs.empty()) {
         return in;  // 没有 `.func` → 不是 device call
     }
-    const FuncDef& f = funcs[0];
     std::vector<Tok> out;
-    out.reserve(in.size() + 32);
+    out.reserve(in.size() + 64);
     int depth = 0;
     for (std::size_t i = 0; i < in.size(); ++i) {
-        if (in[i].text == ".func") {
-            i = f.close;  // 定义整块跳过（体在 entry 尾重发）
+        if (in[i].text == ".func") {  // 定义/声明整块跳过（体在 entry 尾重发）
+            FuncDef one;
+            if (parse_func(in, i, one)) {
+                i = one.end;
+            }
             continue;
         }
-        if (handle_brace(in[i], depth, f, in, out) || rewrite_stmt(in, i, f, out, error)) {
+        if (handle_brace(in[i], depth, funcs, in, out) || rewrite_stmt(in, i, funcs, out, error)) {
             continue;
         }
         out.push_back(in[i]);

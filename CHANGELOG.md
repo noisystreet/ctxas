@@ -7,6 +7,12 @@
 
 ### Added
 
+- **多 `.func` + 前向声明 + 嵌套调用**（2026-12-22）—— hacc 三个 device-call kernel **3/3 通**
+  （`call_add_scale` 3 / `call_void` 777 / `call_forward` 1）。每个 callee 一份 vreg 前缀
+  （`%f1_`…，原来撞成同一个 `%f_`）；嵌套 callee 先把返回地址存自己的槽再调内层；
+  harness 加 `bump_regcount()`（`.text` 的 `SHI_REGISTERS` 抬到 32 —— 20 个寄存器的
+  `call_forward` 不抬必炸 715）。判据 `check_device_call_abi_nested`。
+
 - **generic store `st.u32` → `ST.E`（0x7985）+ `mov.b64` 拆两条**（2026-12-22）——
   同一条 PTX 里 `st.u32` vs `st.global.u32` 实测只差 opcode 1（w1/w2 相同，
   `spike/st-generic/`）。另修：64 位寄存器搬运（`mov.b64` / 64 位形参）原来只搬低半 →
