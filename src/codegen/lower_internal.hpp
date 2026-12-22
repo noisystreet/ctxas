@@ -214,6 +214,13 @@ class Emitter {
                       std::string& why);
     bool emit_mov(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::string& why);
+    // **合成语句**（device call ABI 的预处理会造出来，PTX 里没有）：
+    //   `call.abi <标签>;` → `CALL.REL.NOINC <回填>`（w1 由 resolve_branches 按标签算）；
+    //   `ret.abi <标签>;`  → `RET.REL.NODEC R2, <回填>`（返回地址寄存器固定 R2，同 ptxas -O0）。
+    bool emit_call_abi(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why);
+    bool emit_ret_abi(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                      std::string& why);
     // `ld.const.<t> %x, [<.const 符号>]` → `MOV Rd, c[0x3][offset]`（`.nv.constant3`）。
     bool emit_ld_const(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);

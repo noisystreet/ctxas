@@ -1975,6 +1975,45 @@ void check_pinned_reg() {
     CHECK(others_keep_off_r2);
 }
 
+// device call ABI 的**合成语句**（`call.abi <标签>` / `ret.abi <标签>`）：PTX 里没有，
+// 是 ABI 预处理（还没写）会造出来的。这里直接喂合成语句，钉住：
+//   ① `call.abi` → `CALL.REL.NOINC <imm>`（w1 由标签回填 —— 与 BRA 同一套 `delta*16-16`）；
+//   ② `ret.abi`  → `RET.REL.NODEC R2, <imm>`（返回地址寄存器固定 **R2**，同 ptxas -O0）。
+void check_call_ret_abi() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+$L_k:
+    .reg .b64 %rd<2>;
+    .reg .b32 %pin4;
+    .reg .b32 %r<3>;
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %pin4, 0;
+    call.abi $L_add2;
+    st.global.u32 [%rd1], %r2;
+    ret;
+$L_add2:
+    mov.u32 %r2, 7;
+    ret.abi $L_k;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_call = false;
+    bool saw_ret = false;
+    for (const std::string& line : got) {
+        saw_call = saw_call || line.rfind("CALL.REL.NOINC ", 0) == 0;
+        saw_ret = saw_ret || line.rfind("RET.REL.NODEC R2, ", 0) == 0;
+    }
+    CHECK(saw_call);
+    CHECK(saw_ret);
+}
+
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
 void check_global_slots_in_order() {
     const std::string ptx = R"PTX(
@@ -2403,6 +2442,7 @@ int main() {
     check_global_symbol_address();
     check_ld_const();
     check_pinned_reg();
+    check_call_ret_abi();
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();

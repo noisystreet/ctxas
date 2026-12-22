@@ -1388,6 +1388,40 @@ bool Emitter::emit_bra(const std::vector<Token>& t, std::size_t begin, std::size
     return true;
 }
 
+// `call.abi <标签>;` —— **合成语句**（PTX 里没有；device call ABI 的预处理造出来的）。
+// 发 `CALL.REL.NOINC`；w1（相对目标）= 标签所在指令 −（本条 + 1），由 `resolve_branches` 回填
+// （与 BRA 同一套公式：`delta*16 - 16`）。
+bool Emitter::emit_call_abi(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    if (end - begin < 2) {
+        why = "call.abi 缺标签";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::CallRel;
+    insns.push_back(insn);
+    pending_.emplace_back(insns.size() - 1, t[begin + 1].text);
+    return true;
+}
+
+// `ret.abi <函数标签>;` —— 发 `RET.REL.NODEC`：**返回地址寄存器固定 R2**（与 ptxas -O0 一致：
+// callee 先 `mov.u32 %pin3, %pin4` 把 R3 里的返回地址搬进 R2，再 RET R2）；
+// w1 = 相对「函数头」的偏移，标签就是函数头那条指令（同一个 resolve_branches 公式）。
+bool Emitter::emit_ret_abi(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                           std::string& why) {
+    if (end - begin < 2) {
+        why = "ret.abi 缺函数标签";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::RetRel;
+    insn.src_tail = 2;  // R2
+    insns.push_back(insn);
+    pending_.emplace_back(insns.size() - 1, t[begin + 1].text);
+    cfg_.returns[static_cast<std::size_t>(stmt_pos_)] = true;  // CFG：不落到下一条
+    return true;
+}
+
 // `cvt.rn.f32.s32 %f1, %r1;` / `cvt.rn.f32.u32 %f1, %r1;` → `I2F Rd, Rs`（2026-12-19）。
 // 实测（spike/i2f/）：opcode 0x7306（常量 bank 源是 0x7b06，ctxas 不产）；
 // dst = w0.byte2、**源在 w1**、w0.byte3 恒 0；w2 = 0x00201000 | (signed << 10)。
@@ -1789,18 +1823,31 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
     // 这就是 AGENTS.md 那半句「查表分派」。顺序即优先级：`mul.wide.` 必须在 `mul.` 之前。
     using Fn = bool (Emitter::*)(const std::vector<Token>&, std::size_t, std::size_t, std::string&);
     static const std::pair<const char*, Fn> kHeadTable[] = {
-        {"mul.wide.", &Emitter::emit_mul_wide}, {"mul.lo.", &Emitter::emit_mul_lo},
-        {"mad.", &Emitter::emit_mad},           {"shr.", &Emitter::emit_shr},
-        {"max.", &Emitter::emit_imnmx},         {"min.", &Emitter::emit_imnmx},
-        {"add.", &Emitter::emit_arith},         {"sub.", &Emitter::emit_arith},
+        {"mul.wide.", &Emitter::emit_mul_wide},
+        {"mul.lo.", &Emitter::emit_mul_lo},
+        {"mad.", &Emitter::emit_mad},
+        {"shr.", &Emitter::emit_shr},
+        {"max.", &Emitter::emit_imnmx},
+        {"min.", &Emitter::emit_imnmx},
+        {"add.", &Emitter::emit_arith},
+        {"sub.", &Emitter::emit_arith},
         {"neg.s64", &Emitter::emit_arith},  // 只认 64 位（neg.s32 仍落到「不支持的语句」）
-        {"and.", &Emitter::emit_arith},         {"or.", &Emitter::emit_arith},
-        {"xor.", &Emitter::emit_arith},         {"shl.", &Emitter::emit_arith},
-        {"mul.", &Emitter::emit_arith},         {"fma.", &Emitter::emit_fma},
-        {"abs.", &Emitter::emit_abs},           {"selp.", &Emitter::emit_selp},
-        {"prmt.", &Emitter::emit_prmt},         {"shf.", &Emitter::emit_shf},
-        {"prmt.", &Emitter::emit_prmt},         {"cvt.", &Emitter::emit_cvt},
+        {"and.", &Emitter::emit_arith},
+        {"or.", &Emitter::emit_arith},
+        {"xor.", &Emitter::emit_arith},
+        {"shl.", &Emitter::emit_arith},
+        {"mul.", &Emitter::emit_arith},
+        {"fma.", &Emitter::emit_fma},
+        {"abs.", &Emitter::emit_abs},
+        {"selp.", &Emitter::emit_selp},
+        {"prmt.", &Emitter::emit_prmt},
+        {"shf.", &Emitter::emit_shf},
+        {"prmt.", &Emitter::emit_prmt},
+        {"cvt.", &Emitter::emit_cvt},
         {"mov.pred", &Emitter::emit_mov_pred},
+        // device call ABI 的合成语句（见 `emit_call_abi` 的注释）。
+        {"call.abi", &Emitter::emit_call_abi},
+        {"ret.abi", &Emitter::emit_ret_abi},
     };
     if (pred != 7 && head.rfind("mov.pred", 0) == 0) {
         why = "带谓词的 mov.pred 暂不支持：" + head;

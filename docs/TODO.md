@@ -378,8 +378,14 @@
         全通；golden `call_ret` 两行逐字节对 ptxas（只差 w3）；反向验证：w2 底换成 BRA 的
         0x03800000 → 两行红。⚠️ 坑：新助记符**要加进 `is_control_mnemonic`**（否则
         `parse_insn_body` 根本不走 `parse_control`，报「解析失败」）。
-      **下一步**：`.func` 的体也编（现在 `locate_entry` 只认 `.entry`）+ CALL/RET 的二遍定位
-      + 一段多符号（`$k$add2`）+ 真机 e2e（先「非递归、单参、单返回」那型）。
+      - ✅ **合成语句 + 二遍定位**（2026-12-22）：`call.abi <标签>;` → `CALL.REL.NOINC <回填>`、
+        `ret.abi <标签>;` → `RET.REL.NODEC R2, <回填>`（返回地址寄存器固定 **R2**）—— 都复用
+        `resolve_branches` 的 `pending_`（`delta*16-16`，与 BRA 同一套）。判据
+        `test_lower: check_call_ret_abi`（直接喂合成语句 → 两种指令都要出现）。
+      **下一步**：写 `device_call_abi` 预处理（token 级）—— 把真实 PTX 的 `st.param`/`call.uni`/
+        `ld.param [retval0]`/`ld.param [形参]`/`st.param [func_retval0]`/`ret` 换成这批合成语句
+        + `%pinK`（形参 R0/R2、返回值 R0、返回地址 R3）；再把 `.func` 体接到 `.text` 尾
+        （`locate_entry` 只认 `.entry`）+ 一段多符号（`$k$add2`）+ 真机 e2e。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

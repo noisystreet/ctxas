@@ -7,6 +7,13 @@
 
 ### Added
 
+- **device call ABI 的合成语句 + 二遍定位**（2026-12-22）—— `call.abi <标签>;` →
+  `CALL.REL.NOINC <imm>`、`ret.abi <标签>;` → `RET.REL.NODEC R2, <imm>`（返回地址寄存器固定
+  **R2**，同 ptxas -O0）。w1 复用 `resolve_branches` 的 `pending_`（`delta*16-16`，与 BRA 同一套
+  公式）。挂在 `emit_other` 的 kHeadTable 里（不涨 `emit_stmt` 的 CCN）。判据 `test_lower` 的
+  `check_call_ret_abi`。**还没写**：把真实 PTX（`st.param` / `call.uni` / `ld.param [retval0]`）
+  改写成这批合成语句的 `device_call_abi` 预处理。
+
 - **`CALL.REL.NOINC` / `RET.REL.NODEC` 的编码**（2026-12-22，接 TODO ②）—— `Op::CallRel`
   (0x7944) / `Op::RetRel` (0x7950)：CALL 的 w1 = 相对目标（同 BRA 的 pc+16）、RET 的
   w0.byte3 = 返回地址寄存器、w1 = 相对函数头的偏移，两者 w2 底 = **0x03c00000**（不是 BRA 的
