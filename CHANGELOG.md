@@ -7,6 +7,11 @@
 
 ### Added
 
+- **`lower --labels` + harness 自动算 `--funcs=`**（2026-12-22）—— `lower --labels` 插
+  `# label <名> @0x<偏移>` 注释行（`Lowered::labels` / `Emitter::labels()`）；harness 解析
+  `$Lf_<callee>` 标签 → `--funcs=$k$<名>:0x<off>:0x<size>` + `--self-symtab`（不再手写 offset）。
+  真机 e2e 6 个仍全绿。
+
 - **容器多符号：`rebuild-cubin --funcs=name:offset[:size]`**（2026-12-22）—— `.text.<k>` 里
   再添 FUNC 符号（device call 的 callee；`GLOBAL|FUNC|other=0`、`st_value`=段内偏移，
   与 ptxas 的 `$k$add2` 一致）。验证：`cuobjdump -symbols` 有 `$k$user` /

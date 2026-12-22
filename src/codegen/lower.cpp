@@ -2079,6 +2079,13 @@ bool decl_regs(const std::vector<Token>& tokens, const EntryLoc& loc,
 // `lower_entry` 是公开入口（`ctxas::codegen` 里声明），内部实体都在 lower_detail。
 using namespace lower_detail;  // NOLINT(google-build-using-namespace)
 
+// 把标签表拷进 `Lowered::labels`（`--labels` 用）。抽出来是为了不涨 `lower_entry` 的 CCN。
+void fill_labels(const Emitter& emitter, Lowered& result) {
+    for (const auto& [name, idx] : emitter.labels()) {
+        result.labels.emplace_back(name, idx);
+    }
+}
+
 // device call 的两条路（改的都是 token 流）：先试**内联**（`inline_calls`），内联不了
 // 再试**真 ABI**（`device_call_abi`）；两条都不行就报内联那条错（它更接近「为什么」）。
 // 抽成函数是为了不涨 `lower_entry` 的 CCN。
@@ -2160,6 +2167,7 @@ Lowered lower_entry(const std::vector<Token>& in_tokens) {
         return result;
     }
 
+    fill_labels(emitter, result);
     result.insns = std::move(emitter.insns);
     result.ok = true;
     return result;

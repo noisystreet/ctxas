@@ -161,6 +161,19 @@ def build_container(work: Path, min_insn: int) -> tuple[Path, int, int]:
         k = max(k * 2, 8)
 
 
+def callee_labels(lines: list[str]) -> list[tuple[int, str]]:
+    """`--labels` 的 `# label $Lf_<名> @0x<off>` → [(off, 名字)]（`$Lf_entry` 不算 —— 那是 kernel）。
+
+    名字去掉 `$Lf_` 前缀，`--funcs=` 时再加 `$k$`（ptxas 的 callee 符号长这样）。
+    """
+    out = []
+    for ln in lines:
+        m = re.match(r"# label (\S+) @0x([0-9a-fA-F]+)$", ln.strip())
+        if m and m.group(1).startswith("$Lf_") and m.group(1) != "$Lf_entry":
+            out.append((int(m.group(2), 16), m.group(1)[len("$Lf_") :]))
+    return out
+
+
 def max_reg(sass_lines: list[str]) -> int:
     """SASS 文本里用到的最大寄存器号（R<n>）—— `--regcount` 要 ≥ 它 + 1。
 
@@ -264,13 +277,16 @@ def main() -> int:
         # 2) 得到 SASS 序列：要么走 PTX 前端，要么用脚本里手写的那份
         if args.ptx:
             sass_out = work / "from_ptx.sass"
-            r = subprocess.run([args.ctxas, "lower", args.ptx, "-o", str(sass_out)],
+            r = subprocess.run([args.ctxas, "lower", args.ptx, "--labels", "-o", str(sass_out)],
                                capture_output=True, text=True)
             print("ctxas lower:", (r.stdout + r.stderr).strip())
             if r.returncode != 0:
                 return 1
-            body = [ln for ln in sass_out.read_text(encoding="utf-8").splitlines() if ln.strip()]
-            print(f"（来自 PTX 前端，{len(body)} 条）")
+            raw = sass_out.read_text(encoding="utf-8").splitlines()
+            body = [ln for ln in raw if ln.strip() and not ln.lstrip().startswith("#")]
+            # `# label $Lf_<callee> @0x<off>` → 容器里的 FUNC 符号（`--funcs=`，名字 `$k$<callee>`）
+            callees = sorted(callee_labels(raw))
+            print(f"（来自 PTX 前端，{len(body)} 条；callee 标签 {len(callees)} 个）")
         else:
             print("❌ 只支持 --ptx 模式（早期手写 SASS 的路径已废弃：现在 PTX 前端能直接产出）")
             return 1
@@ -304,10 +320,17 @@ def main() -> int:
         # `--regcount`：声明的寄存器数要 ≥ 实际用的（见 max_reg 的注释）—— 不然真机 715。
         # **必须是 8 的倍数**（硬件的分配粒度；实测 20 → 715、24 → 通）。
         regcount = (max_reg(body) + 8) // 8 * 8
-        r = subprocess.run([args.ctxas, "rebuild-cubin", str(cubin), "-o", str(out_cubin),
-                            "--text", str(text_bin), f"--params={param_arg}",
-                            f"--regcount={regcount}"],
-                           capture_output=True, text=True)
+        cmd = [args.ctxas, "rebuild-cubin", str(cubin), "-o", str(out_cubin),
+               "--text", str(text_bin), f"--params={param_arg}", f"--regcount={regcount}"]
+        if callees:
+            # callee 的 FUNC 符号（`--funcs=` 要先 `--self-symtab`：符号表要重建才写得上）
+            specs = []
+            for k, (off, name) in enumerate(callees):
+                nxt = callees[k + 1][0] if k + 1 < len(callees) else 0
+                size = (nxt - off) if nxt else 0  # 最后一个 → 到段尾
+                specs.append(f"$k${name}:0x{off:x}:0x{size:x}")
+            cmd += ["--self-symtab", "--funcs=" + ",".join(specs)]
+        r = subprocess.run(cmd, capture_output=True, text=True)
         if r.returncode != 0:
             print("❌ rebuild-cubin 失败：", (r.stdout + r.stderr).strip())
             return 1

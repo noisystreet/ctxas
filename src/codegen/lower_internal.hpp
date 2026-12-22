@@ -217,6 +217,9 @@ class Emitter {
 
     std::vector<Insn> insns;
 
+    // 标签表（`note_label` 填）：名字 → 指令下标。`--labels` 通过 `Lowered::labels` 露出去。
+    const std::map<std::string, std::size_t>& labels() const { return labels_; }
+
    private:
     bool emit_ld_param(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);

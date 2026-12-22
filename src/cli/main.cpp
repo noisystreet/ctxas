@@ -4,16 +4,18 @@
 //   ctxas --version
 //   ctxas check <file.ptx> [--arch=sm_XY]
 //   ctxas emit-text <spec.sass> -o <out.bin>     （SASS 文本 → .text 字节）
-//   ctxas lower <file.ptx> [-o <out.sass>]      （PTX → SASS 文本；M2 闭环的前端）
+//   ctxas lower <file.ptx> [-o <out.sass>] [--labels]      （PTX → SASS 文本；M2 闭环的前端）
 //   ctxas patch-cubin <in.cubin> [...]          （改写容器里 .nv.info 的参数布局）
 //
 // 退出码约定（与 hacc 的诊断脚本口径一致）：
 //   0 = 通过；1 = 有诊断（PTX 有问题）；2 = 用法/IO 错误。
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <cstdio>
 #include <fstream>
 #include <iterator>
+#include <map>
 #include <optional>
 #include <span>
 #include <string>
@@ -46,7 +48,7 @@ constexpr const char* kUsage =
     "  ctxas --version\n"
     "  ctxas check <file.ptx> [--arch=sm_XY]\n"
     "  ctxas emit-text <spec.sass> -o <out.bin>\n"
-    "  ctxas lower <file.ptx> [-o <out.sass>]\n"
+    "  ctxas lower <file.ptx> [-o <out.sass>] [--labels]\n"
     "  ctxas patch-cubin <in.cubin> [-o <out.cubin>] [--param-size=N] [--kernel=NAME]\n"
     "  ctxas rebuild-cubin <in.cubin> -o <out.cubin> [--text FILE] [--keep-debug]\n"
     "      [--self-symtab] [--sm=N] [--params=8,4] [--regcount=N]\n"
@@ -237,17 +239,28 @@ int run_emit_text(const EmitOptions& opts) {
 struct LowerOptions {
     std::string ptx_path;
     std::string out_path;  // 空 = stdout
+    // `--labels`：在输出里插 `# label <名字> @0x<偏移>` 注释行（emit-text 会跳过 `#`）。
+    // 需要多符号（`rebuild-cubin --funcs=`）时，从这儿拿 callee 的偏移。
+    bool labels = false;
 };
 
 bool parse_lower_args(int argc, char** argv, LowerOptions& out, std::string* error) {
     for (int i = 2; i < argc; ++i) {
         const std::string arg = argv[i];
+        if (arg == "--labels") {
+            out.labels = true;
+            continue;
+        }
         if (arg == "-o") {
             if (i + 1 >= argc) {
                 *error = "-o 需要跟一个输出路径";
                 return false;
             }
             out.out_path = argv[++i];
+            continue;
+        }
+        if (arg == "--labels") {
+            out.labels = true;
             continue;
         }
         if (!arg.empty() && arg[0] == '-') {
@@ -267,6 +280,34 @@ bool parse_lower_args(int argc, char** argv, LowerOptions& out, std::string* err
     return true;
 }
 
+// 把 lower 的结果渲染成文本；`labels` = 在下标处插 `# label <名> @0x<偏移>` 注释行
+// （同一下标多个按名字排；`emit-text` 会跳过 `#` 行）。
+std::string lower_text(const ctxas::codegen::Lowered& lowered, bool labels) {
+    std::map<std::size_t, std::vector<std::string>> by_idx;
+    if (labels) {
+        for (const auto& [name, idx] : lowered.labels) {
+            by_idx[idx].push_back(name);
+        }
+        for (auto& [idx, names] : by_idx) {
+            std::sort(names.begin(), names.end());
+        }
+    }
+    std::string text;
+    for (std::size_t i = 0; i < lowered.insns.size(); ++i) {
+        if (labels && by_idx.count(i) != 0) {
+            for (const std::string& name : by_idx[i]) {
+                char buf[64];
+                std::snprintf(buf, sizeof buf, "# label %s @0x%zx", name.c_str(), i * 16);
+                text += buf;
+                text += '\n';
+            }
+        }
+        text += ctxas::sass::to_string(lowered.insns[i]);
+        text += '\n';
+    }
+    return text;
+}
+
 int run_lower(const LowerOptions& opts) {
     std::vector<ctxas::SourceLine> lines;
     std::string error;
@@ -281,12 +322,7 @@ int run_lower(const LowerOptions& opts) {
         return 1;
     }
 
-    std::string text;
-    for (const ctxas::sass::Insn& insn : lowered.insns) {
-        text += ctxas::sass::to_string(insn);
-        text += '\n';
-    }
-
+    const std::string text = lower_text(lowered, opts.labels);
     if (opts.out_path.empty()) {
         std::fputs(text.c_str(), stdout);
         return 0;

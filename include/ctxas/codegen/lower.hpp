@@ -10,6 +10,7 @@
 #pragma once
 
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "ctxas/ptx/token.hpp"
@@ -19,6 +20,10 @@ namespace ctxas::codegen {
 
 struct Lowered {
     std::vector<sass::Insn> insns;
+    // 标签 → 指令下标（`%pc = index * 16`）。给 `--labels`（CLI）用：container 里要多符号
+    // （`--funcs=`）时得知道 callee 落在 `.text` 的哪个偏移 —— 见 device_call_abi 的
+    // `$Lf_<名字>` 标签。
+    std::vector<std::pair<std::string, std::size_t>> labels;
     bool ok = false;
     std::string error;  // 含行号
 };

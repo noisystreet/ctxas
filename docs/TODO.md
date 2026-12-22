@@ -493,8 +493,15 @@
         调用 kernel **字节完全一样**（都是那 32 / 16 字节的定值）→ 跟 call 无关，**不用动**。
         还没做：`.nv.info` 里 callee 的 `EIATTR_FRAME_SIZE` / REGCOUNT（ptxas 有；driver
         目前不要）；harness 还没自动算 callee 的 offset（得先从 `lower` 拿 label 位置）。
-      **下一步**：① `lower` 打出 label 位置（`# label <名> @0x..`）→ harness 自动
-        `--funcs=`；② ABI 侧 `.b64` 形参；③ `hacc` 的更多产物。
+      - ✅ **`lower --labels` + harness 自动 `--funcs=`**（2026-12-22）：
+        `ctxas lower <ptx> --labels` 在指令之间插 `# label <名> @0x<偏移>` 注释行（`Lowered`
+        加了 `labels`；`Emitter::labels()` 露出来；渲染抽成 `lower_text()`、拷贝抽成
+        `fill_labels()` —— 两处 CCN 回到阈值内）。harness 解析 `$Lf_<callee>` 标签 →
+        `--funcs=$k$<名>:0x<off>:0x<size>`（size = 下一个标签 − 自己，最后一个 0 → 到段尾）
+        + `--self-symtab`。真机：`call_forward` e2e 打出「callee 标签 2 个」并 ✅ 1；
+        6 个 e2e 全绿。
+      **下一步**：① ABI 侧 `.b64` 形参；② `.nv.info` 里 callee 的 frame size；③ `hacc`
+        的更多产物。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址
