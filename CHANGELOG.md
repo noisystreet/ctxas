@@ -7,6 +7,15 @@
 
 ### Added
 
+- **device call 真机 e2e 绿了**（2026-12-22，RTX 4060 / sm_89）—— 两条真机实测的规矩：
+  ① `ret.abi` 前**先清 R3**（`mov.b32 %pin4, 0`，同 ptxas -O0 的 `MOV R3, 0x0`）：不清就 RET
+  trap（sanitizer: Invalid PC at RET）；顺序是先 `R2←R3` 再清 R3。
+  ② callee 的寄存器（`%f_*`）生命期**保守地从 0 起算**（`record_live_range`）—— 线性扫描看不到
+  CALL→callee→返回 这条边，否则 callee 会和 caller 的活跃值（out 指针）撞号 → STG 越界。
+  判据：`check_device_call_abi` 加「RET 前两条」+「STG 指针号不被 callee 写」。
+  e2e：`run_e2e.py --ptx spike/call/abi_probe.ptx --args 1 --expect 2 --min-insn 32`。
+  松口：用到 R0..R9（容器 REGCOUNT=8）照跑，REGCOUNT 是否被硬件执行未验。
+
 - **真机 e2e 第一轮 + `ret.abi` 的 w1 修正**（2026-12-22）—— `ret.abi` 的 w1 直接按
   `-(idx+1)*16` 回填（**指向函数头 pc 0**，同 ptxas；原来走标签会落在 prologue 之后）。
   `spike/e2e-simple/run_e2e.py` 加 `--min-insn N`（容器撑大）并修 `ptx_params` 只看 `.entry`

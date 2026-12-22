@@ -176,12 +176,17 @@ bool callee_st_retval(const std::vector<Tok>& t, std::size_t& i, std::vector<Tok
     return true;
 }
 
-// `ret ;` → `mov.b32 %pin3 , %pin4 ;` + `ret.abi $Lf_entry ;`。
+// `ret ;` → `mov.b32 %pin3, %pin4;` + `mov.b32 %pin4, 0;` + `ret.abi $Lf_entry;`。
+//
+// **R3 必须先清零**：真机实测（2026-12-22，4060/sm_89）—— 只做 `mov %pin3, %pin4` 就 RET
+// 会 trap（compute-sanitizer：Invalid PC at RET）；补上 `mov.b32 %pin4, 0`（= ptxas -O0 的
+// `MOV R3, 0x0`）之后跑通。顺序不能反：先把 R3 抄进 R2，再清 R3。
 bool callee_ret(const std::vector<Tok>& t, std::size_t& i, std::vector<Tok>& out) {
     if (t[i].text != "ret") {
         return false;
     }
     emit(out, t[i].line, {"mov.b32", "%pin3", ",", "%pin4", ";"});
+    emit(out, t[i].line, {"mov.b32", "%pin4", ",", "0", ";"});
     emit(out, t[i].line, {"ret.abi", kEntryLabel, ";"});
     return true;
 }

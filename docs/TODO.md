@@ -413,9 +413,21 @@
         * 顺带发现一个真 bug：callee 的 vreg 与 caller 的**活跃** vreg 撞物理号
           （caller 的 out 指针在 R4/R5，callee 拿 R4/R5 当临时 → 返回后 `STG [R4.64]` 越界）。
           根因：活性分析把 callee 当直线代码的一段，看不到 CALL→callee→返回到下一条的**边**。
-      **下一步**：① 活性：把 CALL/RET 的边给活性分析（或先给 callee 的 vreg 预留号段）；
-        ② 容器侧的多符号（`.text.<k>` 里加 `$k$add2` 的符号 + `.nv.info` 的 frame size +
-        `.nv.callgraph`）—— 真机 e2e 到今天还没绿。
+      - ✅ **真机 e2e 绿了**（2026-12-22，`run_e2e.py --ptx spike/call/abi_probe.ptx --args 1
+        --expect 2 --min-insn 32` → `✅ 数值正确（2）`）。两条**真机实测**的规矩（都带判据）：
+        ① `ret.abi` 前必须 **先清 R3**（`mov.b32 %pin4, 0`）—— 不清就 RET 会 trap
+        （sanitizer：Invalid PC at RET）；顺序是 `R2←R3` 再清 R3。
+        ② callee 的寄存器**不许撞 caller 的活跃值**：`%f_*` 的生命期在 `record_live_range`
+        里**保守地从 0 起算**（线性扫描看不到 CALL→callee→返回 这条边）。不这么做 →
+        返回后 `STG [R4.64]` 越界（ILLEGAL_ADDRESS）。
+        判据：`check_device_call_abi` 补了「RET 前两条 == 清 R3 / R2←R3」+「STG 的指针号
+        不被 EXIT 之后的语句写」。
+        已知松口：此时寄存器用到 R0..R9（容器 REGCOUNT=8），真机照跑 —— REGCOUNT 是否真被
+        硬件执行**未验**；容器侧的多符号（`$k$add2` 符号 / frame size / `.nv.callgraph`）
+        也还没做（真机 e2e 不需要它）。
+      **下一步**：① 跑 `hacc` 的多 callee / 多形参产物（现在只做了 ≤2 形参、一份 `.func`）；
+        ② callee 里的谓词（`%f_p*` 目前与 caller 的谓词**共用一个 rk**）—— 必须分开；
+        ③ 容器多符号 + REGCOUNT。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

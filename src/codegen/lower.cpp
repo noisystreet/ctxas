@@ -799,6 +799,13 @@ void Emitter::record_live_range(const std::string& rk, const std::string& key, i
     if (range.start < 0 || stmt_pos_ < range.start) {
         range.start = stmt_pos_;
     }
+    // device call 的 callee 寄存器（`%f_*`，见 device_call_abi.cpp）**保守地当作从 0 起活跃**：
+    // 它们的语句在流尾，但**执行**是在 CALL 之后、caller 的下一条之前 —— 线性扫描看不到这条边，
+    // 就会把它们和 caller 的活跃值（例如 out 指针）分到同一个物理号（真机实测：返回后
+    // `STG [R4.64]` 越界 → CUDA_ERROR_ILLEGAL_ADDRESS）。从 0 起算 → 区间重叠 → 不同号。
+    if (key.rfind("f_", 0) == 0) {
+        range.start = 0;
+    }
     if (stmt_pos_ > range.end) {
         range.end = stmt_pos_;
     }

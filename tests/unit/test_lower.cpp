@@ -2087,6 +2087,40 @@ $L_a:
     char want[16];
     std::snprintf(want, sizeof want, "0x%zx", (call_at + 1) * 16);
     CHECK(prev.substr(comma + 2) == want);
+
+    // RET 前必须**先清 R3**（`mov.b32 %pin4, 0` → `IMAD.MOV.U32 R3, RZ, RZ, 0x0`）——
+    // 真机实测（2026-12-22，4060/sm_89）：不清就 RET 会 trap（sanitizer: Invalid PC at RET）。
+    // 顺序也钉住：`R2 ← R3` 在清 R3 **之前**（反了就返回 0 → 死循环）。
+    std::size_t ret_at = got.size();
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        if (got[i].rfind("RET.REL.NODEC R2, ", 0) == 0) {
+            ret_at = i;
+            break;
+        }
+    }
+    CHECK(ret_at > 1 && ret_at < got.size());
+    CHECK(got[ret_at - 1] == "IMAD.MOV.U32 R3, RZ, RZ, 0x0");
+    CHECK(got[ret_at - 2] == "IMAD.MOV.U32 R2, RZ, RZ, R3");
+
+    // callee 的寄存器不许撞 caller 的**活跃**值：`STG.E [R<n>.64]` 的指针寄存器不能被
+    // callee（EXIT 之后的那些语句）写过。真机实测：撞了 → STG 越界（ILLEGAL_ADDRESS）。
+    std::size_t exit_at = got.size();
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        if (got[i] == "EXIT") {
+            exit_at = i;
+            break;
+        }
+    }
+    CHECK(exit_at < got.size());
+    const std::size_t lb = got[exit_at - 1].find('[');
+    CHECK(lb != std::string::npos);
+    const std::string ptr = got[exit_at - 1].substr(lb + 1, got[exit_at - 1].find('.') - lb - 1);
+    for (std::size_t i = exit_at + 1; i < got.size(); ++i) {
+        // 「写这个号」= 目的操作数在助记符之后第一段
+        const std::size_t dot = got[i].find(' ');
+        CHECK(got[i].find(ptr + ",") == std::string::npos || dot == 0);
+        CHECK(got[i].rfind("IMAD.MOV.U32 " + ptr + ",", 0) != 0);
+    }
 }
 
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
