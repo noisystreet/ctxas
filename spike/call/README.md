@@ -146,6 +146,11 @@ entry body 里每个 `call.uni` 所在的 callseq 块 `{ … }` **整块换掉**
 所以最小实现可以自定一套与 `-O0` 一致的：**形参 R0/R2、返回值 R0、返回地址 R3**，
 在 lower 侧给这几个位置绑**固定物理寄存器**的 vreg（`RegInfo.base` 固定，别让分配器改）。
 
-**剩下的坑（还没解）**：`allocate_registers` 现在**不认**「固定物理号」的 vreg（按生命期线性扫描）；
-要么加一种「钉死」的 RegInfo（`pinned = true`，扫描时把它从 `used` 里预占），要么把形参/返回值
-走 `reg_of` 的特判（像 `%SPL` = R1 那样）。**下一轮的切入点就是这个**。
+**钉死物理号（2026-12-22 已做）**：`%pin<K>` → **R<K-1>**（`lower.cpp: fixed_phys`，
+与 `%SPL` → R1 同一处特判）；收集遍记 `LiveRange::pinned`（`record_live_range` 带 pinned 参数），
+分配器 `reserve_pinned()` **先把固定号占掉**再扫其余 vreg（`%pin3`=R2 就是 `kFirstReg` 起会发的
+第一个号 → 不预占就会被别的 vreg 抢走）。
+判据：`test_lower` 的 `check_pinned_reg`（① `%pin3` 落在 `IADD3 R2, …`；② 别的 vreg 不碰 R2）。
+反向验证：注释掉 `reserve_pinned` 那一行 → ② 那条断言红（`ld.param` 抢到了 R2）→ 回滚绿。
+⚠️ 第一版只断了①（`%pin1`→R0），注入「不预占」照样绿 —— R0 本来就不在分配池里（`kFirstReg=2`），
+所以判据要挑**池内的号**（R2/R3）才咬得住。

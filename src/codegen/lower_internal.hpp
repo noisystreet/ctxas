@@ -98,6 +98,9 @@ struct LiveRange {
     int start = -1;  // 首次出现（定义或使用）的语句号
     int end = -1;    // 最后一次使用的语句号
     int reg = -1;    // 分配结果（64 位记低位那个）
+    // **钉死的物理号**（`%pinK` → R<K-1>，device call ABI 的形参/返回值/返回地址用）。
+    // `-1` = 走正常分配；否则分配器**先把这个号占掉**，别的 vreg 不许用它。
+    int pinned = -1;
 };
 
 using RangeTable = std::map<std::string, LiveRange>;
@@ -334,7 +337,12 @@ class Emitter {
     // `is_def` = 这条语句**写**这个寄存器。活跃性分析必须分清 def 与 use：
     // 不分的话活跃集会一路回溯到函数开头，所有区间都变成 [0, n-1]，寄存器复用就没了。
     int reg_of(const std::string& tok, std::string& why, bool is_def = false);
-    void record_live_range(const std::string& rk, const std::string& key, int index, int bits);
+    void record_live_range(const std::string& rk, const std::string& key, int index, int bits,
+                           int pinned = -1);
+    // `%pin<K>`（钉死物理号）—— 见定义处。
+    int pin_reg(const std::string& key, int index, bool is_def);
+    // 固定物理号的特例（`%SPL` → R1、`%pin<K>` → R<K-1>）；-1 = 不是特例。
+    int fixed_phys(const std::string& tok, bool is_def);
 
     const std::map<std::string, RegInfo>& regs_;
     const std::vector<Param>& params_;

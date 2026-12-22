@@ -1934,6 +1934,47 @@ void check_ld_const() {
     CHECK(saw_const);
 }
 
+// `%pin<K>` = **钉死的物理寄存器** R<K-1>（device call ABI 的形参 / 返回值 / 返回地址用，
+// 见 spike/call/README.md）。用 `%pin3`（→ **R2**，正是分配器 `kFirstReg` 起会发的第一个号）：
+// 判据两条：① 它真的落在 R2（`IADD3 R2, …`）；② **别的 vreg 不会抢到 R2** ——
+// 没预占的话 `ld.param` 的低半就会拿 R2（`MOV R2, c[0x0][0x160]`）。
+// 只断①抓不到「抢号」那一半（第一版就是这么漏的：注入「不预占」测试照样绿）。
+void check_pinned_reg() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %pin3;
+    .reg .b32 %r<3>;
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, 7;
+    add.u32 %pin3, %r1, 1;
+    st.global.u32 [%rd1], %pin3;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool pin_landed = false;
+    bool others_keep_off_r2 = true;
+    for (const std::string& line : got) {
+        if (line.rfind("IADD3 R2,", 0) == 0) {
+            pin_landed = true;  // `%pin3` → R2
+            continue;
+        }
+        if (line.find(" R2,") != std::string::npos) {
+            others_keep_off_r2 = false;  // 别的 vreg 抢到了 R2
+        }
+    }
+    CHECK(pin_landed);
+    CHECK(others_keep_off_r2);
+}
+
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
 void check_global_slots_in_order() {
     const std::string ptx = R"PTX(
@@ -2361,6 +2402,7 @@ int main() {
     check_global_slots_in_order();
     check_global_symbol_address();
     check_ld_const();
+    check_pinned_reg();
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();

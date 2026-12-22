@@ -371,7 +371,9 @@
         **`--opt-level=0` 才露真约定**（快照 `spike/call/abi_o0-sass.txt`）：形参 **R0 / R2**
         （步长 2）、返回值 **R0**、返回地址 **R3**（调用方 `MOV R3, 0x120` 绝对 in-text 偏移）。
         CALL 自己**不写**寄存器 → 这套约定是**我们自己定的**（与 -O0 一致就行）。
-      - 卡点：`allocate_registers` 不认「钉死物理号」的 vreg（要加 pinned 或像 `%SPL`=R1 那样特判）。
+      - ✅ **钉死物理号**（2026-12-22 已做）：`%pin<K>` → R<K-1>（`fixed_phys` 与 `%SPL`→R1 同处），
+        `LiveRange::pinned` + 分配器 `reserve_pinned()` 先占号；判据 `check_pinned_reg`
+        （① 落 R2；② 别的 vreg 不碰 R2 —— **判据要挑池内的号** R2/R3，R0 不在池里咬不住）。
       **下一步**：先拿「非递归、单参、单返回」的最小 PTX（`add2` 那型）打通，
       再碰递归；判据 golden（CALL/RET 真字节）+ 真机 e2e + 反向验证。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`

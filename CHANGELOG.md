@@ -7,6 +7,13 @@
 
 ### Added
 
+- **钉死物理寄存器的 vreg（`%pin<K>` → R<K-1>）**（2026-12-22）—— device call ABI 的前置
+  （形参 R0/R2、返回值 R0、返回地址 R3 要钉在固定号上）。`lower.cpp: fixed_phys()`（与
+  `%SPL`→R1 同一处特判）+ `LiveRange::pinned` + 分配器 `reserve_pinned()` **先占号**。
+  判据 `test_lower` 的 `check_pinned_reg`（① `%pin3` 落 `IADD3 R2, …`；② 别的 vreg 不碰 R2）；
+  反向验证：注释掉 `reserve_pinned` → ② 红（`ld.param` 抢到 R2）→ 回滚绿。踩坑：第一版用
+  `%pin1`(R0) 只断①，**注入不预占照样绿**（R0 不在分配池里，`kFirstReg=2`）→ 改挑池内的 R2。
+
 - **device call ABI 的字节级 spike**（2026-12-22，`spike/call/abi_probe.py`）—— 为 TODO ② 做的
   规格测量：cubin **只有一个 `.text.k`**（callee 体接在后面、无 `.rel.text.*`）+ 一条
   `$k$add2` FUNC GLOBAL 符号；`CALL.REL.NOINC` opcode **0x7944**（w1 = 相对目标，同 BRA；

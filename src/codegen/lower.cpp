@@ -608,6 +608,21 @@ void release_dead(std::vector<LiveRange*>& active, std::vector<bool>& used, int 
 
 // 线性扫描：按 start 排序，遇死即回收，按需找连续空位。
 // 直线代码（无分支）下这是精确的 —— 没有 CFG，生命期就是区间。
+// 钉死物理号的 vreg（`%pinK`）**先占号**：它们不用扫，也不许别人来抢。
+// （抽出来是为了压 `allocate_registers` 的 CCN —— 加这段后它到 13。）
+void reserve_pinned(const std::vector<LiveRange*>& order, std::vector<bool>& used) {
+    for (LiveRange* range : order) {
+        if (range->pinned < 0) {
+            continue;
+        }
+        range->reg = range->pinned;
+        const int width = (range->bits == 64) ? 2 : 1;
+        for (int i = 0; i < width && range->pinned + i < kMaxReg; ++i) {
+            used[range->pinned + i] = true;
+        }
+    }
+}
+
 bool allocate_registers(RangeTable& ranges, std::string& error) {
     std::vector<LiveRange*> order;
     order.reserve(ranges.size());
@@ -619,8 +634,12 @@ bool allocate_registers(RangeTable& ranges, std::string& error) {
     });
 
     std::vector<bool> used(kMaxReg, false);
+    reserve_pinned(order, used);
     std::vector<LiveRange*> active;
     for (LiveRange* range : order) {
+        if (range->pinned >= 0) {
+            continue;  // 上面已经钉好了
+        }
         release_dead(active, used, range->start);
         const int width = (range->bits == 64) ? 2 : 1;
         const int reg = find_free_run(used, width);
@@ -768,12 +787,15 @@ bool has_64bit_type(const std::string& head) {
 }
 
 // 把一个「使用/定义点」并进生命期区间：start 取最早，end 取最晚。
-void Emitter::record_live_range(const std::string& rk, const std::string& key, int index,
-                                int bits) {
+void Emitter::record_live_range(const std::string& rk, const std::string& key, int index, int bits,
+                                int pinned) {
     LiveRange& range = (*ranges_)[rk];
     range.key = key;
     range.index = index;
     range.bits = bits;
+    if (pinned >= 0) {
+        range.pinned = pinned;
+    }
     if (range.start < 0 || stmt_pos_ < range.start) {
         range.start = stmt_pos_;
     }
@@ -787,13 +809,43 @@ int fallback_reg(const RegInfo& info, int index) {
     return info.base + (info.bits == 64 ? (index - 1) * 2 : (index - 1));
 }
 
-int Emitter::reg_of(const std::string& tok, std::string& why, bool is_def) {
-    // `%SPL` 是 stack pointer 的**别名**（不是虚拟寄存器）—— 对应 **R1**
-    // （prologue 已发 `IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]`，即 stack pointer）。
-    // 实测 ptxas：`mov.u64 %SPL, __local_depot0` + `add.u64 %rd, %SPL, N` →
-    // 地址算出来是 R1 + 偏移（`IADD3 R1, R1, -0x28` 是栈帧分配）。
+// `%pin<K>` = **钉死的物理寄存器** R<K-1>（内部约定，给 device call ABI 的形参 / 返回值 /
+// 返回地址用 —— 见 spike/call/README.md）。不过分配器：收集遍记一个 `pinned` 的生命期区间
+// （分配器**先把这个号占掉**，别的 vreg 不许用），发射遍直接给号。
+// 抽成函数是为了压 `reg_of` 的 CCN（加这个分支后它到 13）。
+int Emitter::pin_reg(const std::string& key, int index, bool is_def) {
+    if (ranges_ != nullptr) {
+        const std::string rk = range_key(key, index);
+        record_live_range(rk, key, index, 32, index - 1);
+        auto& bucket = is_def ? cfg_.defs : cfg_.uses;
+        bucket[static_cast<std::size_t>(stmt_pos_)].insert(rk);
+    }
+    return index - 1;
+}
+
+// **固定物理号**的两个特例（返回 >= 0 = 命中；-1 = 不是特例、走普通 vreg）：
+//   * `%SPL` —— stack pointer 的**别名**（不是虚拟寄存器）→ **R1**
+//     （prologue 已发 `IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]`）。实测 ptxas：
+//     `mov.u64 %SPL, __local_depot0` + `add.u64 %rd, %SPL, N` → 地址 = R1 + 偏移；
+//   * `%pin<K>` → **R<K-1>**（device call ABI 的形参 / 返回值 / 返回地址，见
+//   spike/call/README.md）。
+// 合在一个函数里是为了不让 `reg_of` 的 CCN 超 10。
+int Emitter::fixed_phys(const std::string& tok, bool is_def) {
     if (tok == "%SPL") {
-        return 1;  // R1 = stack pointer（prologue 里已设）
+        return 1;
+    }
+    std::string key;
+    int index = 0;
+    if (tok.rfind("%pin", 0) == 0 && split_vreg(tok, key, index) && index >= 1) {
+        return pin_reg(key, index, is_def);
+    }
+    return -1;
+}
+
+int Emitter::reg_of(const std::string& tok, std::string& why, bool is_def) {
+    const int fixed = fixed_phys(tok, is_def);
+    if (fixed >= 0) {
+        return fixed;
     }
     std::string key;
     int index = 0;
