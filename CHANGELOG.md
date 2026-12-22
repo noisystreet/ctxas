@@ -7,6 +7,20 @@
 
 ### Added
 
+- **全局变量区（`c[0x4]`）落地**（2026-12-22，接 TODO ⑥；规格见 `spike/cubin-global/`）——
+  cubin 侧新增 `src/cubin/globals.cpp`：`.nv.constant4`（每符号 8 字节地址槽）+
+  `.rel.nv.constant4`（重定位，`r_info = sym<<32|2`）+ `.nv.global.init` + `OBJECT GLOBAL` 符号
+  （`writer.cpp: rebuild_symbols` 加符号并回填重定位下标）；CLI 加
+  `rebuild-cubin --globals=name:size:align[:init],…`（`--self-symtab` 被它隐含打开）。
+  编码侧加 `Insn::const_bank`（文本 `c[0x4]` → w1 bit24..31 = **1**，与 `c[0x0]` 同 opcode）。
+  `lower` 支持 `mov.u64 %rd, g_*`（`MOV Rd, c[0x4][槽*8]` + `IMAD.MOV.U32 Rd+1, RZ, RZ,
+  c[0x4][槽*8+4]`；旧用例 `check_global_symbol_rejected` 改成 `check_global_symbol_lowered`）。
+  判据：golden `global_cbank`（2 行 ptxas 实测字节）+ `test_lower` 两个形态断言 + 真机
+  `u32_global_e2e`（`out[0] = g_counter + 1` = 101，容器里没有全局变量）；反向验证两次
+  （bank 字节写 0 → golden 两行 + e2e 红；高半读错槽 → 形态 + e2e 红）。`make check`
+  63 → **64**。**坑**：有全局变量时不能把 `.nv.info` 等四个「可丢段」丢成 SHT_NULL（丢了
+  `cuModuleLoadData` 报 200；无全局时同样丢法没事，根因未查 → `--globals` 时不丢）。
+
 - **全局变量区（`c[0x4]`）的 spike 结论**（2026-12-22，`spike/cubin-global/`）——
   TODO ⑥ 的规格量完了（上一次是「试 115 行后回滚」，这次先量后写）。新增 `probe.py`
   （5 个只差一处的变体 → 段表 / 符号表 / `.nv.info` 逐属性 diff，快照 `probe-output.txt`）+

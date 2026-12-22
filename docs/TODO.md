@@ -131,8 +131,19 @@
       `RegInfo.base` 仍按声明顺序累加（只作未走分配时的兜底起点，不是门槛）。
       **效果：阻塞 2 → 0**（两个产物前进到 `shr.u32` / `cvta.shared.u64`）。
 
-- [ ] **⑥ 全局变量区（`c[0x4]`，首错 6 + `.const` 1）** —— 全局符号做地址
-      （`mov.u64 %rd, g_cnt` / `ld.global.u32 %r, [g_cnt]`）。
+- [x] **⑥ 全局变量区（`c[0x4]`）—— 2026-12-22 落地（`mov` 形态 + 容器 + 编码）**
+      ✅ 做了：cubin 的 `.nv.constant4` / `.rel.nv.constant4` / `.nv.global.init` + `OBJECT
+      GLOBAL` 符号（`cubin/globals.cpp`、`rebuild-cubin --globals=name:size:align[:init]`）、
+      编码 `Insn::const_bank`（`c[0x4]` → w1 bit24..31 = 1）、lower 的 `mov.u64 %rd, g_*`
+      （`MOV Rd, c[0x4][槽*8]` + `IMAD.MOV.U32 Rd+1, …, c[0x4][槽*8+4]`）。
+      判据：golden `global_cbank` + `test_lower` 的 `check_global_symbol_lowered` /
+      `check_global_slots_in_order` + 真机 `u32_global_e2e`（`out[0] = g_counter + 1` = 101）；
+      反向验证两次（bank 字节写 0 → golden + e2e 红；高半读错槽 → 形态 + e2e 红）。
+      ⚠️ 还剩：**符号直接做地址**（`ld.global.u32 %r, [g_cnt]`，5 个产物 / 首错 2）、
+      `.const` 的 `c[0x3]`、`.nv.global`（NOBITS）那一档没做（不带初值的也写进 `.nv.global.init`）。
+      ⚠️ **坑**：有全局变量时不能把那几个「可丢段」丢成 SHT_NULL（丢了 `cuModuleLoadData` 报
+      **200**；无全局时同样丢法没事）—— 根因未查，现在 `--globals` 时按不丢走。
+      下面的旧记录保留：
       **spike 已过（2026-12-22，`spike/cubin-global/`）**：要有 4 个段 ——
       `.nv.constant4`（每符号 8 字节地址槽，按声明序）+ `.rel.nv.constant4`（重定位，
       `r_info = sym<<32|2`）+ `.nv.global.init` / `.nv.global`(NOBITS) 初值区，

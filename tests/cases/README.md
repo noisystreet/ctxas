@@ -38,6 +38,7 @@
 | `min_shr_s32.ptx` | **算术右移**（`shr.s32` → `SHF.R.S32.HI`）：n = 0xFFFFFFF0（= -16）→ -4 → 4294967292 |
 | `min_imnmx_max_s32.ptx` | **有符号 max**（`max.s32 %r, %r, 7` → `IMNMX …, 0x7, !PT`）：n = -4 → 7；按无符号编会得 4294967292、按 min 编会得 -4 |
 | `min_imnmx_max_u32.ptx` | **无符号 max**（`max.u32` → `IMNMX.U32`）：n = 4294967292 → 4294967292；按有符号编会得 7 |
+| `min_global.ptx` | **全局变量做地址**（`c[0x4]`）：`out[0] = g_counter + 1` = 101。`u32_e2e.py` 真机跑（`CTXAS_E2E_GLOBALS=g_counter:4:4:100`）；全局区是 `rebuild-cubin --globals` 现场生成的 |
 | `min_mov_pred.ptx` | **三种 `mov.pred`**（常量假 / 常量真 / 谓词复制）→ 三条 ISETP：n=0 → 1011、n=1 → 11。容器用 `mov_pred_cont.cu`（本用例 17 条 > 默认容器 16 槽） |
 
 ## 刷新正例的方法

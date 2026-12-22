@@ -3,6 +3,7 @@
 // 断言的是**渲染后的文本序列**（不是字节）：这一层的职责是「选哪条指令、用哪个寄存器」，
 // 字节对不对由 `test_sass_encode` 的 golden 管。两层分开测，坏了能立刻分清是哪层。
 #include <cstdio>
+#include <cstdlib>
 #include <string>
 #include <vector>
 
@@ -1814,27 +1815,93 @@ void check_block_statement() {
     CHECK(got[0].find("：{") == std::string::npos);       // 不是「语句头是 `{`」
 }
 
-// 非 shared 符号（g_cnt 等）仍明确报错 —— 不猜。
-void check_global_symbol_rejected() {
+// 全局变量做地址（2026-12-22，`spike/cubin-global/`）—— **以前是明确报错，现在真做**：
+// `mov.u64 %rd, g_cnt` → `MOV Rd, c[0x4][槽*8]` + `IMAD.MOV.U32 Rd+1, RZ, RZ, c[0x4][槽*8+4]`
+// （地址槽按声明顺序；`c[0x4]` 与 `c[0x0]` 同 opcode，只差 w1 的 bank 字节）。
+// 判据要**同时**命中「低半在 c[0x4][0x0]、高半在 c[0x4][0x4]、且是相邻的寄存器对」
+// —— 只断「出现了 c[0x4]」抓不到「高半没发 / 发到同一个寄存器」。
+void check_global_symbol_lowered() {
     const std::string ptx = R"PTX(
 .version 7.0
 .target sm_89
 .address_size 64
 
+.visible .global .align 4 .u32 g_cnt = 7;
+
 .visible .entry k(.param .u64 k_param_0)
 {
-    .reg .b64 %rd<2>;
-    .reg .b32 %r<2>;
-    .global .align 4 .b8 g_cnt[4];
+    .reg .b64 %rd<3>;
+    .reg .b32 %r<3>;
     ld.param.u64 %rd1, [k_param_0];
     mov.u64 %rd2, g_cnt;
+    ld.global.u32 %r1, [%rd2];
     st.global.u32 [%rd1], %r1;
     ret;
 }
 )PTX";
     const std::vector<std::string> got = lower_to_text(ptx);
     CHECK(!got.empty());
-    CHECK(got[0].find("<ERROR>") == 0);
+    CHECK(got[0].find("<ERROR>") != 0);
+    int lo = -1;
+    int hi = -1;
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        if (got[i].find("MOV R") != std::string::npos &&
+            got[i].find("c[0x4][0x0]") != std::string::npos) {
+            lo = static_cast<int>(i);
+        }
+        if (got[i].find("IMAD.MOV.U32") != std::string::npos &&
+            got[i].find("c[0x4][0x4]") != std::string::npos) {
+            hi = static_cast<int>(i);
+        }
+    }
+    CHECK(lo >= 0);       // 低 32 位地址
+    CHECK(hi >= 0);       // 高 32 位地址
+    CHECK(hi == lo + 1);  // 两条相邻（中间插别的就是把高半弄丢了）
+    // 寄存器对：低半的 `R<n>` 与高半的 `R<n+1>`（`IMAD.MOV.U32 R5, RZ, RZ, c[0x4][0x4]`）
+    const std::size_t at = got[static_cast<std::size_t>(lo)].find("MOV R");
+    const int lo_reg = std::atoi(got[static_cast<std::size_t>(lo)].c_str() + at + 5);
+    const std::size_t at2 = got[static_cast<std::size_t>(hi)].find("IMAD.MOV.U32 R");
+    const int hi_reg = std::atoi(got[static_cast<std::size_t>(hi)].c_str() + at2 + 14);
+    CHECK(hi_reg == lo_reg + 1);
+}
+
+// 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
+void check_global_slots_in_order() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .global .align 4 .u32 g_a = 1;
+.visible .global .align 4 .u32 g_b = 2;
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<4>;
+    .reg .b32 %r<3>;
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u64 %rd2, g_a;
+    mov.u64 %rd3, g_b;
+    ld.global.u32 %r1, [%rd2];
+    st.global.u32 [%rd1], %r1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_a = false;
+    bool saw_b = false;
+    for (const std::string& line : got) {
+        if (line.find("c[0x4][0x0]") != std::string::npos) {
+            saw_a = true;
+        }
+        if (line.find("c[0x4][0x8]") != std::string::npos) {
+            saw_b = true;
+        }
+    }
+    CHECK(saw_a);
+    CHECK(saw_b);
 }
 
 }  // namespace
@@ -2221,7 +2288,8 @@ int main() {
         check_shared_lowering(got);
     }
     check_shared_multi_offsets();
-    check_global_symbol_rejected();
+    check_global_symbol_lowered();
+    check_global_slots_in_order();
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();

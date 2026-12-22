@@ -119,6 +119,14 @@ add_test(NAME u32_ldglob_e2e
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_ldglob.ptx" 0 1)
 set_tests_properties(u32_ldglob_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
+# 全局变量（`c[0x4]`）：`out[0] = g_counter + 1` = 101（初值 100 由 --globals 写进
+# `.nv.global.init`）。容器里没有全局变量 —— 全局变量区是 rebuild-cubin 现场生成的。
+add_test(NAME u32_global_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_global.ptx" 0 101)
+set_tests_properties(u32_global_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
+    ENVIRONMENT "CTXAS_E2E_GLOBALS=g_counter:4:4:100")
+
 # 64 位乘法（mul.wide.s32 → IMAD.WIDE）：out[0] = low32(n * 5)，n=7 → 35。
 # 顺带钉住「64 位目的必须偶数对齐」—— 奇数起始的 R5:R6 实测 sync 700。
 add_test(NAME u32_mulwide_e2e

@@ -82,6 +82,19 @@ IMAD.MOV.U32 R3, RZ, RZ, c[0x4][0x4] ;    w0=0xff037624  w1=0x01000100
 4. **判据**：golden 字节行（`MOV … c[0x4][0x0]` / `c[0x4][0x4]`）+ `test_lower` 形态断言 +
    **真机 e2e**（`out[0] = g_cnt`，初值 100）+ 反向验证（bank 字段写 0 → 形态红）。
 
+## 7.5 落地时（2026-12-22）踩到的三条
+
+1. **`c[0x4]` 是「文本」，w1 里的 bank 字节是 1** —— 别把 `4` 直接写进 w1，也别把 `1` 当文本打。
+   `Insn::const_bank` 存**文本的 N**（0 / 4），`encode.cpp: const_bank_field()` 映射成 w1 字节。
+2. **有全局变量时不能把那几个「可丢段」丢成 SHT_NULL**（`.nv.info` / `.debug_frame` /
+   `.nv.callgraph` / `.rel.debug_frame`）：丢了 `cuModuleLoadData` 报 **200**；**无全局变量时
+   同样的丢法照常 load（rc=0）**。逐项试过：单丢一个不行的是 `.nv.callgraph`（占位后 200）、
+   四个一起丢也是 200；保留它们（= `--keep-debug`）就 0。**根因未查** → 现在 `--globals` 时
+   一律不丢（`main.cpp: keep = opts.keep_debug || !opts.globals.empty()`）。
+3. **`rebuild-cubin --globals=name:size:align[:init],…`** 是入口（段由 `cubin/globals.cpp` 合成，
+   `writer.cpp: rebuild_symbols` 加 `OBJECT GLOBAL` 符号并回填 `.rel.nv.constant4` 的下标）。
+   真机判据：`u32_global_e2e`（`out[0] = g_counter + 1` = 101，容器里**没有**全局变量）。
+
 ## 8. 未验 / 记在这
 
 - `.nv.global` 与 `.nv.global.init` **同时**存在时，驱动是否按符号 `st_value` 分别分配 —— 只验了
@@ -89,3 +102,7 @@ IMAD.MOV.U32 R3, RZ, RZ, c[0x4][0x4] ;    w0=0xff037624  w1=0x01000100
 - `.const`（`.nv.constant3`）只需 4 字节数据 + 符号，**没有重定位** —— 从样本看是这样，未上机验。
 - 全局变量**大于一个 32 位槽** / 数组 / 多符号混排下的 `.nv.constant4` 槽顺序规则：样本只覆盖
   1–4 个标量；**「按声明顺序」是我们自己定的**（见 §5 末），不追 ptxas 的实现细节。
+- **`.nv.global`（NOBITS）那一档没产**：ctxas 把「不带初值」的也写进 `.nv.global.init`（补 0）
+  —— e2e 只验过 1 个带初值的变量；多变量 / 不带初值的组合**没上机**。
+- **符号直接做地址**（`ld.global.u32 %r, [g_cnt]`）还没做（要先生成一条地址再访存）。
+- 上面 §7.5 第 2 条（丢段 → 200）的**根因**。

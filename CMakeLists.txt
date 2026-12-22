@@ -47,7 +47,8 @@ add_library(ctxas_core STATIC
     src/cubin/writer.cpp
     src/cubin/symtab.cpp
     src/cubin/note.cpp
-    src/cubin/nv_info.cpp)
+    src/cubin/nv_info.cpp
+    src/cubin/globals.cpp)
 # include/ 是公开 API，src/ 是内部实现（private：消费方看不到 .cpp 的内部头）。
 target_include_directories(ctxas_core
     PUBLIC "${CMAKE_CURRENT_SOURCE_DIR}/include"

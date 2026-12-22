@@ -322,6 +322,10 @@ struct Insn {
     //   访存                     → 内存偏移（字节，原值，不 <<6）
     std::uint32_t imm = 0;
     bool imm_is_const = false;
+    // 常量 bank 的**文本编号**（`c[0xN]` 里的 N）：0 = `c[0x0]`、4 = `c[0x4]`（全局变量地址槽）。
+    // ⚠️ 编码时**不是**直接写进 w1：实测（spike/cubin-global/ §6）`c[0x4]` → w1 bit24..31 = **1**
+    // （`c[0x0]` 是 0）。映射在 `encode.cpp: const_bank_field()`。
+    std::uint8_t const_bank = 0;
     // 第二源是**寄存器**时的寄存器号（>= 0 生效）；与 imm 互斥。
     // 编码上由 opcode 的 bit 11 标记（`SHF.L.U32` 0x7a19 → 0x7219），
     // 此时 word1 直接放寄存器号而不是偏移/立即数。

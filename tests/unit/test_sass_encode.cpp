@@ -138,6 +138,8 @@ const char* const kGoldenFiles[] = {
     "f2i",
     // FRND（`cvt.*.f32.f32`）：与 F2I 同形，w2 的 bit14..15 = 舍入。
     "frnd",
+    // 全局变量地址的 `c[0x4]` 档：与 c[0x0] 同 opcode，只差 w1 的 bank 字节 = 1。
+    "global_cbank",
     // FSETP（`setp.*.f32`）：与 ISETP 同一位域，但比较码 4 位、无 0x70 尾。
     "fsetp",
     // 64 位减法的两半：`-Rb`（低半）/ `~Rb`（高半）—— 同一个 w1 bit31。

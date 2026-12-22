@@ -3,6 +3,7 @@
 #include "cubin/elf_layout.hpp"
 
 #include "ctxas/cubin/cubin_file.hpp"
+#include "ctxas/cubin/globals.hpp"
 #include "ctxas/cubin/note.hpp"
 #include "ctxas/cubin/nv_info.hpp"
 #include "ctxas/cubin/symtab.hpp"
@@ -15,10 +16,53 @@
 namespace ctxas::cubin {
 namespace {
 
-void rebuild_symbols(std::vector<OutSection>& all) {
+// `.rel.nv.constant4` 的 `r_info` 高 32 位 = 符号下标 —— 段生成（`build_global_sections`）
+// 时 symtab 还没建，所以那时先写 0，这里按下标回填（`first_index` = 第一个全局变量符号的下标）。
+void patch_global_relocs(std::vector<OutSection>& all, std::uint32_t first_index) {
+    for (auto& s : all) {
+        if (s.name != ".rel.nv.constant4") {
+            continue;
+        }
+        for (std::size_t at = 0; at + 16 <= s.data.size(); at += 16) {
+            const auto idx = first_index + static_cast<std::uint32_t>(at / 16);
+            for (int k = 0; k < 4; ++k) {
+                s.data[at + 12 + static_cast<std::size_t>(k)] =
+                    static_cast<std::uint8_t>(idx >> (8 * k));
+            }
+        }
+    }
+}
+
+// 全局变量：每个一条 `OBJECT GLOBAL`（`st_value` = `.nv.global.init` 里的段内偏移）。
+void add_global_symbols(std::vector<Symbol>& syms, const std::vector<GlobalVar>& globals,
+                        std::uint16_t init_shndx) {
+    const auto slots = layout_globals(globals);
+    for (std::size_t i = 0; i < globals.size(); ++i) {
+        Symbol g;
+        g.name = globals[i].name;
+        g.bind = Bind::Global;
+        g.type = SymType::Object;
+        g.shndx = init_shndx;
+        g.value = slots[i].data_offset;
+        g.size = globals[i].size;
+        syms.push_back(g);
+    }
+}
+
+bool has_section(const std::vector<OutSection>& sections, const char* name) {
+    return std::any_of(sections.begin(), sections.end(),
+                       [name](const OutSection& s) { return s.name == name; });
+}
+
+void rebuild_symbols(std::vector<OutSection>& all, const std::vector<GlobalVar>& globals) {
     std::vector<Symbol> syms;
+    std::uint32_t n_funcs = 0;     // GLOBAL 里排在全局变量之前的 kernel 符号个数
+    std::uint16_t init_shndx = 0;  // `.nv.global.init` 的段索引
     for (std::size_t i = 0; i < all.size(); ++i) {
         const auto& s = all[i];
+        if (s.name == ".nv.global.init") {
+            init_shndx = static_cast<std::uint16_t>(i + 1);
+        }
         if (s.name == ".shstrtab" || s.name == ".strtab" || s.name == ".symtab") {
             continue;
         }
@@ -40,8 +84,11 @@ void rebuild_symbols(std::vector<OutSection>& all) {
         fn.shndx = sec.shndx;
         fn.size = s.data.size();
         syms.push_back(fn);
+        ++n_funcs;
     }
+    add_global_symbols(syms, globals, init_shndx);
     const auto blob = build_symtab(std::move(syms));
+    patch_global_relocs(all, blob.first_global + n_funcs);
     for (auto& s : all) {
         if (s.name == ".symtab") {
             s.data = blob.symtab;
@@ -117,8 +164,9 @@ void maybe_rebuild_notes(const Header& header, std::vector<OutSection>& all) {
 
 // 包装一层：让 `build()` 的 CCN 不因这个开关增加。
 void maybe_rebuild_symbols(const Header& header, std::vector<OutSection>& all) {
-    if (header.rebuild_symtab) {
-        rebuild_symbols(all);
+    // 有全局变量就**必须**重建 symtab —— 否则没有 `OBJECT GLOBAL` 符号，重定位指不到东西。
+    if (header.rebuild_symtab || !header.globals.empty()) {
+        rebuild_symbols(all, header.globals);
     }
 }
 
@@ -135,9 +183,19 @@ void sync_symtab_info(const std::vector<OutSection>& all, std::vector<std::uint3
 
 }  // namespace
 
+// 入参体检（两处都在 build() 开头；抽出来是因为加了 globals 之后 build() 的 CCN 到 12）：
+//   1. 段数上限（+1 SHT_NULL、+1 .shstrtab）；
+//   2. 有全局变量就必须有 `.nv.global.init`（调用方忘了 build_global_sections() → 宁可不写）。
+bool inputs_ok(const std::vector<OutSection>& sections, const Header& header) {
+    if (sections.size() + 2 > detail::kMaxSections) {
+        return false;
+    }
+    return header.globals.empty() || has_section(sections, ".nv.global.init");
+}
+
 std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
                                                const Header& header) {
-    if (sections.size() + 2 > detail::kMaxSections) {  // +1 SHT_NULL、+1 .shstrtab
+    if (!inputs_ok(sections, header)) {
         return std::nullopt;
     }
     // `.shstrtab` 由本模块补：调用方不该关心名字表。
@@ -147,12 +205,9 @@ std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
     strtab.align = 1;
 
     const auto index = detail::name_index(sections);
-    if (!index) {
-        return std::nullopt;  // 段名重复
-    }
-    const auto refs = detail::resolve_refs(sections, *index);
+    const auto refs = index ? detail::resolve_refs(sections, *index) : std::nullopt;
     if (!refs) {
-        return std::nullopt;  // link_name / info_name 指不到段
+        return std::nullopt;  // 段名重复 / link_name·info_name 指不到段
     }
     const auto& links = refs->links;
     const auto& infos = refs->infos;

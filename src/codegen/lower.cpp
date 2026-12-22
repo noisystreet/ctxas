@@ -284,6 +284,31 @@ std::map<std::string, std::uint32_t> collect_shared_offsets(const std::vector<To
     return out;
 }
 
+// `.global` 变量名 → `c[0x4]` 的**槽号**（0,1,2…）。
+// 形态（hacc 产物）：`.visible .global .align 4 .u32 g_counter = 100;` / `... .u32 g_cnt;`
+// 规则来自 `spike/cubin-global/` §1：**按声明顺序**排，一槽 8 字节（64 位地址）。
+std::map<std::string, std::uint32_t> collect_global_slots(const std::vector<Token>& tokens) {
+    std::map<std::string, std::uint32_t> out;
+    std::uint32_t slot = 0;
+    for (std::size_t i = 0; i < tokens.size(); ++i) {
+        if (tokens[i].text != ".global") {
+            continue;
+        }
+        std::size_t j = i + 1;
+        int align = 1;
+        j = skip_align(tokens, j, tokens.size(), align);
+        if (j + 1 >= tokens.size()) {
+            continue;
+        }
+        const std::string& name = tokens[j + 1].text;  // `.u32` 之后的标识符
+        if (name.empty() || name[0] == '.' || !is_identifier(name)) {
+            continue;  // `.b8 NAME[N]` 这种暂不认（hacc 的 `.global` 都是标量）
+        }
+        out[name] = slot++;
+    }
+    return out;
+}
+
 // local 段的总大小（2026-12-19）—— 扫描 `.local .align N .b8 NAME[SIZE]` 声明，
 // 累加（按 align 对齐），再**向上对齐到 8 的倍数**（实测 ptxas：4→8、12→16、36→40、64→64）。
 // 为什么需要：ptxas 在 kernel 开头发 `IADD3 R1, R1, -<size>, RZ`（栈帧分配）——
@@ -873,6 +898,11 @@ bool Emitter::emit_mov_u64_sym(const std::vector<Token>& t, std::size_t begin, s
         ok = emit_mov_shared(t, begin, it->second, why);
         return true;
     }
+    const auto gv = global_slots_.find(t[begin + 3].text);
+    if (gv != global_slots_.end()) {
+        ok = emit_mov_global(t, begin, gv->second, why);
+        return true;
+    }
     return false;
 }
 
@@ -916,6 +946,34 @@ bool Emitter::emit_mov_shared(const std::vector<Token>& t, std::size_t begin, st
     hi.dst = reg + 1;
     hi.imm = 0;
     hi.imm_is_const = false;
+    insns.push_back(hi);
+    return true;
+}
+
+// `mov.u64 %rd, g_counter` → 地址从 **c[0x4]** 读（`spike/cubin-global/` §6 实测）：
+//   `MOV Rd, c[0x4][槽*8]` + `IMAD.MOV.U32 Rd+1, RZ, RZ, c[0x4][槽*8+4]`
+// 与 `c[0x0]` 那一档**同一个 opcode**，差别只在 w1 的 bank 字节（1 vs 0）。
+// 地址本身由**驱动的重定位**填进 `.nv.constant4`（删掉 `.rel.nv.constant4` 真机 rc=700）。
+bool Emitter::emit_mov_global(const std::vector<Token>& t, std::size_t begin, std::uint32_t slot,
+                              std::string& why) {
+    const int reg = reg_of(t[begin + 1].text, why, true);
+    if (reg < 0) {
+        return false;
+    }
+    const std::uint32_t off = slot * 8;
+    Insn lo;
+    lo.op = Op::MovConst;
+    lo.dst = reg;
+    lo.imm = off;
+    lo.imm_is_const = true;
+    lo.const_bank = 4;  // 文本是 `c[0x4]`（w1 的 bank 字节由 encode 映射成 1）
+    insns.push_back(lo);
+    Insn hi;
+    hi.op = Op::ImadMovConst;
+    hi.dst = reg + 1;
+    hi.imm = off + 4;
+    hi.imm_is_const = true;
+    hi.const_bank = 4;
     insns.push_back(hi);
     return true;
 }
@@ -1820,6 +1878,7 @@ bool alloc_preds_into(RangeTable& ranges, Emitter& emitter, std::string& error) 
 bool collect_pass(const std::vector<Token>& tokens, const EntryLoc& loc, RangeTable& ranges,
                   Emitter& collector, std::string& error) {
     collector.set_shared_offsets(collect_shared_offsets(tokens, loc.body, loc.body_end));
+    collector.set_global_slots(collect_global_slots(tokens));
     collector.set_local_size(collect_local_size(tokens));
     collector.collect_into(&ranges);
     if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, collector, error)) {
@@ -1897,6 +1956,7 @@ Lowered lower_entry(const std::vector<Token>& in_tokens) {
     // 第二遍：按分配结果真正发射。
     Emitter emitter(regs, params);
     emitter.set_shared_offsets(collect_shared_offsets(tokens, loc.body, loc.body_end));
+    emitter.set_global_slots(collect_global_slots(tokens));
     emitter.set_local_size(collect_local_size(tokens));
     // 谓词按生命期分配（池 P0..P5）—— 谓词池只有 6 个，按「一个 %p<N> 占一个全程」
     // 装不下（LLVM 后端会声明 `%p<9>` / `%p<25>`）。复用死掉的号。

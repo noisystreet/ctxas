@@ -37,6 +37,15 @@ struct OutSection {
     std::uint64_t entsize = 0;
 };
 
+// 一个模块级 `.global` 变量（`c[0x4]` 地址槽 + `.nv.global.init` 里的数据）。
+// 规格见 `spike/cubin-global/`；段由 `cubin/globals.cpp` 生成。
+struct GlobalVar {
+    std::string name;
+    std::uint32_t size = 4;   // 字节数（hacc 的产物都是 4）
+    std::uint32_t align = 4;  // 段内对齐
+    std::uint64_t init = 0;   // 初值（按 `size` 小端写；无初值的写 0）
+};
+
 // ELF 头里那些与布局无关、但 driver 会看的字段。
 struct Header {
     // e_flags：sm_89 的 ptxas 产出是 0x6005904（见 spike/m-c-minimal/README.md）。
@@ -57,6 +66,12 @@ struct Header {
     // 非空时用 `build_nv_info` / `build_constant0` 重建 `.nv.info.*` 与 `.nv.constant0.*`。
     // 参数顺序即声明顺序，offset 由两个生成器各自算（规则共享 `param_total_size`）。
     std::vector<KernelParam> params;
+    // 全局变量（`--globals=`）。非空时：
+    //   1. `rebuild_symbols` 额外产 `OBJECT GLOBAL` 符号（并在 `.rel.nv.constant4` 里回填下标）；
+    //   2. 三个段（`.nv.constant4` / `.rel.nv.constant4` / `.nv.global.init`）由**调用方**
+    //      先用 `build_global_sections()` 追加进段列表（build() 不替它加，因为 sh_link 的解析
+    //      发生在传入的段列表上）。
+    std::vector<GlobalVar> globals;
 };
 
 // 组 cubin。

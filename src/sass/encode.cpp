@@ -22,7 +22,13 @@ namespace {
 // 等价说法：低 6 位隐含为 0。
 constexpr std::uint32_t kConstShift = 6;
 constexpr std::uint32_t kConstOffsetMax = 1u << 26;  // 26 位可表示
-constexpr std::uint32_t kNegateBit = 0x80000000u;    // word1 的 bit31（整条指令的 bit 63）
+// w1 的 bit 24..31 是「常量 bank」那一档的编号：实测 `c[0x0]` → 0、`c[0x4]` → **1**
+// （spike/cubin-global/ §6：`MOV R2, c[0x4][0x0]` 与 `MOV R4, c[0x0][0x160]` 同 opcode
+// `0x7a02`，只差这个字节）。其它 bank 没测过 —— `validate_operand` 直接拒。
+std::uint32_t const_bank_field(std::uint8_t bank) {
+    return bank == 4 ? 1u : 0u;
+}
+constexpr std::uint32_t kNegateBit = 0x80000000u;  // word1 的 bit31（整条指令的 bit 63）
 // opcode 的 bit 9：置位表示 word1 是**常量 bank 偏移**（`offset << 6`）。
 // 立即数形态要清掉它：常量 `IADD3 Rd, Ra, c[0x0][0x16c], RZ` = 0x7a10，
 // 而立即数 `IADD3 Rd, Ra, 0x55, RZ` = 0x7810（差 0x200）。
@@ -72,6 +78,10 @@ EncodeError validate_operand(const Insn& insn) {
     }
     // 常量偏移必须 4 字节对齐：编码里低 6 位被丢掉，不对齐的值会被静默截断成别的地址。
     if ((insn.imm & 0x3u) != 0 || insn.imm >= kConstOffsetMax) {
+        return EncodeError::BadConstOffset;
+    }
+    // 只做过 `c[0x0]` 与 `c[0x4]` 两个 bank 的实测 —— 别的一律拒（宁可编不过）。
+    if (insn.const_bank != 0 && insn.const_bank != 4) {
         return EncodeError::BadConstOffset;
     }
     return EncodeError::None;
@@ -264,7 +274,9 @@ std::uint32_t word1_for(const Insn& insn) {
     if (word1_is_reg(insn)) {
         return reg_word1(insn);
     }
-    std::uint32_t word = insn.imm_is_const ? (insn.imm << kConstShift) : insn.imm;
+    std::uint32_t word =
+        insn.imm_is_const ? ((insn.imm << kConstShift) | (const_bank_field(insn.const_bank) << 24))
+                          : insn.imm;
     // `sub` 不换 opcode，而是把第三源取反（实测 bit 63）。
     // `~Rb`（64 位减法高半的 `IADD3.X`）**同一位**：见 spike/sub64/ 的两行 ptxas 样本
     // （`-Rb` → w1=0x80006000、`~Rb` → w1=0x8000000b，都只置 bit31）。
@@ -565,7 +577,8 @@ std::string src_of(const Insn& insn) {
     }
     char buf[32];
     if (insn.imm_is_const) {
-        std::snprintf(buf, sizeof(buf), "c[0x0][0x%x]", insn.imm);
+        std::snprintf(buf, sizeof(buf), "c[0x%x][0x%x]", static_cast<unsigned>(insn.const_bank),
+                      insn.imm);
     } else {
         std::snprintf(buf, sizeof(buf), "0x%x", insn.imm);
     }

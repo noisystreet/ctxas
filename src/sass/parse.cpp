@@ -48,14 +48,28 @@ int parse_reg(const std::string& tok) {
     return value;
 }
 
-// `c[0x0][0x160]` → 偏移。
-bool parse_const(const std::string& tok, std::uint32_t& out) {
-    const std::string prefix = "c[0x0][";
-    if (tok.rfind(prefix, 0) != 0 || tok.back() != ']') {
+// `c[0x0][0x160]` → 偏移；bank 编号也一起回（`c[0x4]` → 1，见 spike/cubin-global/：
+// `MOV Rd, c[0x4][0x0]` 与 `MOV Rd, c[0x0][0x160]` 是同一个 opcode，只差 w1 的高字节）。
+bool parse_const(const std::string& tok, std::uint32_t& out, std::uint8_t& bank) {
+    if (tok.rfind("c[0x", 0) != 0 || tok.back() != ']') {
         return false;
     }
-    const std::string inner = tok.substr(prefix.size(), tok.size() - prefix.size() - 1);
-    return std::sscanf(inner.c_str(), "%x", &out) == 1;
+    const std::size_t close = tok.find("][");
+    if (close == std::string::npos) {
+        return false;
+    }
+    unsigned b = 0;
+    std::uint32_t value = 0;
+    if (std::sscanf(tok.substr(4, close - 4).c_str(), "%x", &b) != 1) {
+        return false;
+    }
+    const std::string inner = tok.substr(close + 2, tok.size() - close - 3);
+    if (std::sscanf(inner.c_str(), "%x", &value) != 1) {
+        return false;
+    }
+    bank = static_cast<std::uint8_t>(b);
+    out = value;
+    return true;
 }
 
 // `UR4` → uniform register 号；不是 UR 返回 -1。
@@ -208,8 +222,10 @@ std::string strip_source_modifier(const std::string& tok, Insn& insn) {
 bool find_source(const std::vector<std::string>& ops, Insn& insn) {
     for (const std::string& tok : ops) {
         std::uint32_t value = 0;
-        if (parse_const(tok, value)) {
+        std::uint8_t bank = 0;
+        if (parse_const(tok, value, bank)) {
             insn.imm = value;
+            insn.const_bank = bank;
             insn.imm_is_const = true;
             return true;
         }
@@ -274,8 +290,9 @@ ParseResult parse_uldc_insn(const std::string& operands) {
         return result;
     }
     std::uint32_t offset = 0;
-    if (!parse_const(ops[1], offset)) {
-        return result;
+    std::uint8_t bank = 0;
+    if (!parse_const(ops[1], offset, bank) || bank != 0) {
+        return result;  // ULDC 只认 c[0x0]（global descriptor 那条路）
     }
     insn.imm = offset;
     insn.imm_is_const = true;
@@ -305,8 +322,10 @@ bool parse_second_source(const std::string& tok, Insn& insn) {
         return true;
     }
     std::uint32_t value = 0;
-    if (parse_const(bare, value)) {
+    std::uint8_t bank = 0;
+    if (parse_const(bare, value, bank)) {
         insn.imm = value;
+        insn.const_bank = bank;
         insn.imm_is_const = true;
         return true;
     }

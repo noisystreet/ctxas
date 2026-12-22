@@ -187,7 +187,15 @@ def main() -> int:
 
         # 坑：**不加 --params**（它会重算 .nv.info，把本来正确的容器改坏）。
         out = work / "out.cubin"
-        r = subprocess.run([ctxas, "rebuild-cubin", str(base), "-o", str(out), "--text", str(text)],
+        # `CTXAS_E2E_GLOBALS=g_counter:4:4:100` → 给 cubin 建全局变量区（`c[0x4]`）。
+        # 为什么走环境变量：位置参数已经排满了（o_offset/block_x/block_y），
+        # 与 `CTXAS_E2E_CONTAINER` 同一套约定。
+        extra = []
+        globals_spec = os.environ.get("CTXAS_E2E_GLOBALS", "")
+        if globals_spec:
+            extra.append(f"--globals={globals_spec}")
+        r = subprocess.run([ctxas, "rebuild-cubin", str(base), "-o", str(out), "--text", str(text),
+                            *extra],
                            capture_output=True, text=True)
         if r.returncode != 0:
             print(f"❌ rebuild-cubin 失败: {r.stderr[:200]}")

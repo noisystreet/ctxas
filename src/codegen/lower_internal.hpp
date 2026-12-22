@@ -137,6 +137,10 @@ class Emitter {
     void set_shared_offsets(std::map<std::string, std::uint32_t> offsets) {
         shared_offsets_ = std::move(offsets);
     }
+    // 全局变量槽位表（`collect_global_slots` 的产物）—— `name` → `c[0x4]` 的槽号。
+    void set_global_slots(std::map<std::string, std::uint32_t> slots) {
+        global_slots_ = std::move(slots);
+    }
     // 谓词分配结果（`allocate_preds` 的产物）—— 由 `lower_entry` 注入。
     void set_pred_alloc(std::map<int, int> alloc) { pred_alloc_ = std::move(alloc); }
     // local 段大小（`collect_local_size` 的产物，已对齐 8）—— 由 `lower_entry` 注入。
@@ -203,6 +207,9 @@ class Emitter {
                       std::string& why);
     bool emit_mov(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::string& why);
+    // `mov.u64 %rd, <全局变量>` → 地址从 `c[0x4]` 的槽里读（spike/cubin-global/ §6）。
+    bool emit_mov_global(const std::vector<Token>& t, std::size_t begin, std::uint32_t slot,
+                         std::string& why);
     bool emit_mov_shared(const std::vector<Token>& t, std::size_t begin, std::uint32_t offset,
                          std::string& why);
     // `mov.u64` 的符号源（%SPL / shared 符号）分派。
@@ -327,6 +334,9 @@ class Emitter {
     // shared 变量名 → 段内偏移（spike/shared-symbol/：按声明顺序累加大小）。
     // 空表 = 没有 `.shared` 声明（或还没扫）—— 此时 `mov.u64 %rd, <符号>` 明确报错。
     std::map<std::string, std::uint32_t> shared_offsets_;
+    // 全局变量名 → `c[0x4]` 里的**槽号**（0,1,2…；地址槽偏移 = 槽号 * 8）。
+    // 依据 `spike/cubin-global/`：槽按**声明顺序**排，每槽 8 字节（64 位地址）。
+    std::map<std::string, std::uint32_t> global_slots_;
     // 谓词分配结果：`%p<N>` 的 N → 物理谓词号（0..5）。空 = 还没分配（走老路径）。
     std::map<int, int> pred_alloc_;
     // local 段总大小（已对齐 8）—— `mov.u64 %SPL, <local 符号>` 发栈帧分配时用。
@@ -353,6 +363,7 @@ bool record_reg_decl(const std::vector<Token>& tokens, std::size_t i,
                      const std::vector<int>& used, std::string& why);
 bool parse_shared_decl(const std::vector<Token>& tokens, std::size_t i, std::size_t end,
                        std::string& name, std::uint32_t& align, std::uint32_t& size);
+std::map<std::string, std::uint32_t> collect_global_slots(const std::vector<Token>& tokens);
 std::map<std::string, std::uint32_t> collect_shared_offsets(const std::vector<Token>& tokens,
                                                             std::size_t begin, std::size_t end);
 std::uint32_t collect_local_size(const std::vector<Token>& tokens);
