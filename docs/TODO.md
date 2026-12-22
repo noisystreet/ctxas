@@ -470,8 +470,12 @@
           字段（**该做**）。
         判据 `test_lower: check_device_call_abi_nested`（两条 CALL / 两条 RET；嵌套 callee 的
         RET 源不是 R3）。
-      **下一步**：① `rebuild-cubin --regcount=N`（别让 harness 手工改 sh_info）；
-        ② 容器多符号（`$k$add2` 那套）；③ ABI 侧形参 >2；④ `hacc` 的更多产物。
+      - ✅ **`rebuild-cubin --regcount=N`**（2026-12-22）—— `.text.*` 的 `sh_info` 高字节
+        （= `SHI_REGISTERS`）写成 N；0/不给 = 不动。harness 改成 `max_reg(sass)+1` **向上取整
+        到 8 的倍数**再传（删掉手工改字节的 `bump_regcount`）。
+        ⚠️ **N 必须是 8 的倍数**（硬件分配粒度）：实测 `call_forward`（用到 R19）
+        rc=20 → 仍 715、rc=24 → 通。这条也写进了 CLI 的注释。
+      **下一步**：① 容器多符号（`$k$add2` 那套）；② ABI 侧形参 >2；③ `hacc` 的更多产物。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

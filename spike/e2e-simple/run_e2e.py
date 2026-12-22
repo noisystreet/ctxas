@@ -161,28 +161,16 @@ def build_container(work: Path, min_insn: int) -> tuple[Path, int, int]:
         k = max(k * 2, 8)
 
 
-def bump_regcount(cubin: Path, n: int = 32) -> None:
-    """把 `.text.*` 的 `sh_info` 高字节（= `SHI_REGISTERS`，声明用多少寄存器）抬到 n。
+def max_reg(sass_lines: list[str]) -> int:
+    """SASS 文本里用到的最大寄存器号（R<n>）—— `--regcount` 要 ≥ 它 + 1。
 
-    为什么需要：容器（nvcc 的空 kernel）只声明 8 个；我们的 `.text` 是 ctxas 编的，可能用
-    到 R19。driver/硬件按声明的数分配 → 超了就是 `CUDA_ERROR_ILLEGAL_INSTRUCTION`（715，
-    真机实测：`hacc_call_forward` 用 20 个寄存器 → 必炸，而 ≤16 的那些 probe 侥幸能跑）。
-    `rebuild-cubin` 目前不重算这个字段（没做 REGCOUNT 的生成），先在 harness 里补。
+    容器（nvcc 的空 kernel）只声明 8 个；我们的 `.text` 用到 R19 时 driver 按声明分配 →
+    `CUDA_ERROR_ILLEGAL_INSTRUCTION`（715，真机实测 `hacc_call_forward` 必炸）。所以
+    `rebuild-cubin` 要给 `--regcount`，别让声明小于实际；而且**要向上取整到 8 的倍数**
+    （硬件的分配粒度：实测 20 → 715、24 → 通）。
     """
-    d = bytearray(cubin.read_bytes())
-    shoff = struct.unpack_from("<Q", d, 0x28)[0]
-    shent = struct.unpack_from("<H", d, 0x3A)[0]
-    shnum = struct.unpack_from("<H", d, 0x3C)[0]
-    shstr = struct.unpack_from("<H", d, 0x3E)[0]
-    stroff = struct.unpack_from("<Q", d, shoff + shstr * shent + 0x18)[0]
-    for i in range(shnum):
-        o = shoff + i * shent
-        no = struct.unpack_from("<I", d, o)[0]
-        nm = d[stroff + no : d.index(b"\0", stroff + no)].decode()
-        if nm.startswith(".text."):
-            sh_info = struct.unpack_from("<I", d, o + 0x2C)[0]
-            struct.pack_into("<I", d, o + 0x2C, (sh_info & 0x00FFFFFF) | ((n & 0xFF) << 24))
-    cubin.write_bytes(bytes(d))
+    seen = [int(m.group(1)) for ln in sass_lines for m in re.finditer(r"\bR(\d+)\b", ln)]
+    return max(seen) if seen else 0
 
 
 def run_cubin(path: Path, extra_args=None, expected: int = EXPECTED,
@@ -313,8 +301,12 @@ def main() -> int:
         # 两者由同一套对齐规则生成（`param_total_size`），不会各算一遍。
         out_cubin = work / "ours.cubin"
         param_arg = ",".join(str(v) for v in param_sizes)
+        # `--regcount`：声明的寄存器数要 ≥ 实际用的（见 max_reg 的注释）—— 不然真机 715。
+        # **必须是 8 的倍数**（硬件的分配粒度；实测 20 → 715、24 → 通）。
+        regcount = (max_reg(body) + 8) // 8 * 8
         r = subprocess.run([args.ctxas, "rebuild-cubin", str(cubin), "-o", str(out_cubin),
-                            "--text", str(text_bin), f"--params={param_arg}"],
+                            "--text", str(text_bin), f"--params={param_arg}",
+                            f"--regcount={regcount}"],
                            capture_output=True, text=True)
         if r.returncode != 0:
             print("❌ rebuild-cubin 失败：", (r.stdout + r.stderr).strip())
@@ -323,7 +315,6 @@ def main() -> int:
 
         # 4b) 探针回读：组装后的参数区必须等于 PTX 算出来的大小。
         #     这一步是旁路的 —— `--params` 是「我们说它该多大」，探针是「文件里真是多大」。
-        bump_regcount(out_cubin)  # 声明够用（见 bump_regcount 的注释）
         probe = subprocess.run([args.ctxas, "patch-cubin", str(out_cubin)],
                                capture_output=True, text=True)
         found = re.search(r"size=(\d+)", probe.stdout)

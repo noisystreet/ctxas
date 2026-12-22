@@ -7,6 +7,11 @@
 
 ### Added
 
+- **`rebuild-cubin --regcount=N`**（2026-12-22）—— 写 `.text.*` 的 `sh_info` 高字节
+  （`SHI_REGISTERS`）；0/不给 = 不动。harness 用 `max_reg(sass)+1` 向上取整到 8 的倍数
+  再传（原来手工改字节的 `bump_regcount` 删了）。**N 必须 8 的倍数**：实测 rc=20 → 715、
+  rc=24 → 通。
+
 - **多 `.func` + 前向声明 + 嵌套调用**（2026-12-22）—— hacc 三个 device-call kernel **3/3 通**
   （`call_add_scale` 3 / `call_void` 777 / `call_forward` 1）。每个 callee 一份 vreg 前缀
   （`%f1_`…，原来撞成同一个 `%f_`）；嵌套 callee 先把返回地址存自己的槽再调内层；

@@ -49,7 +49,8 @@ constexpr const char* kUsage =
     "  ctxas lower <file.ptx> [-o <out.sass>]\n"
     "  ctxas patch-cubin <in.cubin> [-o <out.cubin>] [--param-size=N] [--kernel=NAME]\n"
     "  ctxas rebuild-cubin <in.cubin> -o <out.cubin> [--text FILE] [--keep-debug]\n"
-    "      [--self-symtab] [--sm=N] [--params=8,4] [--globals=name:size:align[:init],...]\n"
+    "      [--self-symtab] [--sm=N] [--params=8,4] [--regcount=N]\n"
+    "      [--globals=name:size:align[:init],...]\n"
     "      [--consts=name:size:align[:init],...]\n"
     "\n"
     "退出码：0 通过 / 1 有诊断 / 2 用法或 IO 错误\n";
@@ -500,6 +501,9 @@ struct RebuildOptions {
     bool keep_debug = false;
     bool self_symtab = false;
     std::uint16_t sm_version = 0;
+    // `--regcount=N`：`.text.*` 的 `sh_info` 高字节（`SHI_REGISTERS` / 声明的寄存器数）
+    // 写成 N。0 = 不改（默认）。
+    std::uint8_t regcount = 0;
     std::vector<ctxas::cubin::KernelParam> params;
     // `--globals=`：全局变量区（`c[0x4]`）。非空时会追加三个段并重建符号表。
     std::vector<ctxas::cubin::GlobalVar> globals;
@@ -564,6 +568,18 @@ bool apply_rebuild_var_list(const std::string& arg, const char* prefix,
     return true;
 }
 
+// `.text.*` 段的 `sh_info` 高字节改成 `regcount`（0 = 不动）。
+void apply_regcount(std::vector<ctxas::cubin::OutSection>& outs, std::uint8_t regcount) {
+    if (regcount == 0) {
+        return;
+    }
+    for (auto& s : outs) {
+        if (s.name.rfind(".text.", 0) == 0) {
+            s.info = (s.info & 0x00FFFFFFu) | (static_cast<std::uint32_t>(regcount) << 24);
+        }
+    }
+}
+
 // 段过滤策略在 cubin::is_droppable_section（注释也搬过去了）。
 
 // 无值开关：`--keep-debug` / `--self-symtab`。命中返回 true。
@@ -587,6 +603,21 @@ bool apply_rebuild_sm(const std::string& arg, RebuildOptions& out) {
         return false;
     }
     out.sm_version = static_cast<std::uint16_t>(std::stoul(*v));
+    return true;
+}
+
+// `--regcount=N`：把 `.text.*` 的 `SHI_REGISTERS`（声明的寄存器数）改成 N。
+// **为什么需要**：容器（nvcc 的空 kernel 等）声明的常常很少（实测 0x08），而 ctxas 编出来的
+// `.text` 可能用到 R19 —— 超了就是 `CUDA_ERROR_ILLEGAL_INSTRUCTION`（真机 715，
+// `hacc_call_forward` 20 个寄存器必炸；≤16 的 probe 侥幸能跑）。
+// 段的 `sh_info`（实测 `.text.k` = `0x08000008`）：**高字节 = 寄存器数**，低 24 位照抄。
+// ⚠️ N 要**向上取整到 8 的倍数**（硬件的分配粒度）：实测 20 → 仍 715、24 → 通。
+bool apply_rebuild_regcount(const std::string& arg, RebuildOptions& out) {
+    const auto v = option_value(arg, "--regcount=");
+    if (!v) {
+        return false;
+    }
+    out.regcount = static_cast<std::uint8_t>(std::stoul(*v));
     return true;
 }
 
@@ -615,7 +646,7 @@ bool apply_rebuild_params(const std::string& arg, RebuildOptions& out) {
 // （`consume_rebuild_arg` 的 CCN 到 11，把这一串挪出来单独一层。）
 bool apply_rebuild_opt(const std::string& arg, RebuildOptions& out, std::string* error) {
     if (apply_rebuild_flag(arg, out) || apply_rebuild_sm(arg, out) ||
-        apply_rebuild_params(arg, out)) {
+        apply_rebuild_params(arg, out) || apply_rebuild_regcount(arg, out)) {
         return true;
     }
     return apply_rebuild_var_list(arg, "--globals=", out.globals, error) ||
@@ -750,6 +781,7 @@ int run_rebuild_cubin(const RebuildOptions& opts) {
     // 所以这里先按「不丢」走：多几百字节，能 load 是硬道理。
     const bool keep = opts.keep_debug || !opts.globals.empty() || !opts.consts.empty();
     auto outs = ctxas::cubin::to_out_sections(raw, sections, keep);
+    apply_regcount(outs, opts.regcount);
     if (!replace_text(opts, outs, &error)) {
         // error 为空 = 已经自己打印过（尺寸不符那类「有诊断」），别再打一行空的。
         if (!error.empty()) {
