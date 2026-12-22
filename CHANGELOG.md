@@ -7,6 +7,11 @@
 
 ### Added
 
+- **`.nv.info` 段头补齐**（2026-12-22）—— 重写内容时把被降成 SHT_NULL 占位的段头补回：
+  `type = 0x70000000`（CUDA_INFO）、`align = 4`；`sh_link` 在占位那一步挂
+  `link_name=".symtab"`（build 里 links 在 maybe_rebuild_symbols 之前算好）。
+  核对：type/link/align 与 container、ptxas 一致。
+
 - **`.b64` 返回值**（2026-12-22）—— `st.param.b64 [func_retval0]` / `ld.param.b64 [retval0]`
   → `mov.b64`（占 R0、R1）。真机 `spike/call-params/p64ret.ptx` → ✅ 4242；判据
   `check_device_call_abi_ret64`。

@@ -124,6 +124,11 @@ void rewrite_module_nv_info(std::vector<OutSection>& all, std::uint32_t first_gl
     for (auto& s : all) {
         if (s.name == ".nv.info") {
             s.data = build_module_nv_info(first_global, callee_syms, regcount);
+            // `to_out_sections`（keep=false）把 `.nv.info` 降成 **SHT_NULL 占位**（type 0 /
+            // 空 data / align 1）—— 内容我们自己写了，类型也得补回去：ptxas 是
+            // **CUDA_INFO = 0x70000000**、align 4（实测 container 与 ptxas 样本一致）。
+            s.type = 0x70000000;
+            s.align = 4;
         }
     }
 }
@@ -386,6 +391,15 @@ bool skip_section(const Section& sec) {
     return sec.type == 0 || sec.name.empty() || sec.name == ".shstrtab";
 }
 
+// 占位段（被降成 SHT_NULL 的那些）也要把 sh_link 记上：`.nv.info` 的 sh_link 在 ptxas 里
+// 指符号表（实测 3）。等 `rewrite_module_nv_info` 补完 type/data 后 link 就对得上。
+// 必须在 `to_out_sections` 里就设 —— `build()` 的 links 在 maybe_rebuild_symbols 之前算好。
+void note_placeholder_link(OutSection& s) {
+    if (s.name == ".nv.info") {
+        s.link_name = ".symtab";
+    }
+}
+
 // 把读出来的段转成 writer 的入参：索引形式的 sh_link 换成段名。
 std::vector<OutSection> to_out_sections(const std::vector<std::uint8_t>& raw,
                                         const std::vector<Section>& secs, bool keep_debug) {
@@ -406,6 +420,7 @@ std::vector<OutSection> to_out_sections(const std::vector<std::uint8_t>& raw,
             // （实测：真删 4 段 -> CUresult=999）。这也是 drop_sections.py 的「清零不删」手法。
             OutSection placeholder;
             placeholder.name = std::string(sec.name);
+            note_placeholder_link(placeholder);
             out.push_back(std::move(placeholder));
             continue;
         }

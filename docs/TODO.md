@@ -524,8 +524,14 @@
         真机：`spike/call-params/p64ret.ptx`（callee 把 `.b64` 形参原样当返回值还回来，
         带分支 → ABI；entry 用返回值当地址写 4242）→ **✅ 4242**。
         判据 `check_device_call_abi_ret64`（callee 写 R0/R1 一对、caller 从 R0/R1 读一对）。
-      **下一步**：① `hacc` 的更多产物；② 容器 `.nv.info` 的 sh_type 现在是 NULL（driver 没
-        抱怨，ptxas 是 CUDA_INFO）—— 待核；③ 嵌套 callee 里带 `.b64` 形参（未验）。
+      - ✅ **`.nv.info` 段头补齐**（2026-12-22）：`to_out_sections(keep=false)` 把 `.nv.info`
+        降成 **SHT_NULL 占位**（type 0 / align 1 / 空 / link 0），重写内容时得把段头也补上：
+        `type = 0x70000000`（CUDA_INFO，ptxas 值）、`align = 4`；`link`（ptxas = 3 → `.symtab`）
+        要在 **占位那一步**就挂 `link_name = ".symtab"`（`build()` 里 links 在
+        `maybe_rebuild_symbols` **之前**算好，事后设 link_name 没用）。
+        核对（`cf_self`）：`.nv.info` type=0x70000000 link=3 align=4 size=60 —— 与 container /
+        ptxas 的段头一致。真机：8 个 e2e 全绿 + 不带 `--self-symtab` 的路径也 ✅ 1。
+      **下一步**：① `hacc` 的更多产物；② 嵌套 callee 里带 `.b64` 形参（未验）。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址
