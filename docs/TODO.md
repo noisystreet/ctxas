@@ -475,7 +475,15 @@
         到 8 的倍数**再传（删掉手工改字节的 `bump_regcount`）。
         ⚠️ **N 必须是 8 的倍数**（硬件分配粒度）：实测 `call_forward`（用到 R19）
         rc=20 → 仍 715、rc=24 → 通。这条也写进了 CLI 的注释。
-      **下一步**：① 容器多符号（`$k$add2` 那套）；② ABI 侧形参 >2；③ `hacc` 的更多产物。
+      - ✅ **ABI 侧形参 >2**（2026-12-22）—— 形参 k → **R(2k)**（R0、R2、R4、R6 …，跳过
+        R1 = SPL 与 R3 = 返回地址）；`.b32`、≤8 个（别的明确报错）。
+        spike `spike/call-params/`：ptxas -O0 对 4 个形参用的是 R0、R2、R3、R4（**它自己挑的**，
+        不是固定 ABI —— `.func` 与调用方同模块，所以没有跨模块的寄存器契约； unsere 那套
+        自洽即可）。
+        真机：`spike/call-params/p4.ptx`（4 个 `.b32` 形参 + 分支）→ **✅ 10**（1+2+3+4）。
+        判据 `test_lower: check_device_call_abi_4params`（第 3/4 个实参进 R4/R6）。
+      **下一步**：① 容器多符号（`$k$add2` 那套 + `.nv.callgraph`）；② ABI 侧 `.b64` 形参；
+        ③ `hacc` 的更多产物。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

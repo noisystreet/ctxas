@@ -7,6 +7,10 @@
 
 ### Added
 
+- **ABI 侧形参 >2**（2026-12-22）—— 形参 k → **R(2k)**（R0/R2/R4/R6…，跳 R1=SPL、R3=返回
+  地址），`.b32`、≤8 个。spike `spike/call-params/`（ptxas -O0 的号是它自己挑的，没有固定
+  ABI）。真机 `p4.ptx`（4 形参 + 分支）→ ✅ 10；判据 `check_device_call_abi_4params`。
+
 - **`rebuild-cubin --regcount=N`**（2026-12-22）—— 写 `.text.*` 的 `sh_info` 高字节
   （`SHI_REGISTERS`）；0/不给 = 不动。harness 用 `max_reg(sass)+1` 向上取整到 8 的倍数
   再传（原来手工改字节的 `bump_regcount` 删了）。**N 必须 8 的倍数**：实测 rc=20 → 715、

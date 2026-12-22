@@ -14,8 +14,8 @@
 //           ret                          →  mov.b32 %pin3, %pin4 + ret.abi $Lf_entry
 //                                           （R3 的返回地址搬进 R2，再 RET R2 —— 同 ptxas -O0）
 //
-// 多份 `.func` 定义 / 前向声明 / 嵌套调用（`user → forward_use`）都做；每个 callee 仍限
-// ≤2 个形参（hacc 现在就是这个形状）。
+// 多份 `.func` 定义 / 前向声明 / 嵌套调用（`user → forward_use`）都做；形参：`.b32`、
+// ≤8 个，位置 **R(2k)**（k=0 → R0、k=1 → R2、k=2 → R4 …；**跳过 R1（SPL）与 R3（返回地址）**）。
 // 别的形态**明确报错**，不猜。
 #include <cstddef>
 #include <initializer_list>
@@ -45,6 +45,7 @@ void emit(std::vector<Tok>& out, int line, std::initializer_list<std::string> pa
 struct FuncDef {
     std::string name;
     std::vector<std::string> params;
+    std::vector<std::string> ptypes;  // 形参类型（`.b32` / `.b64` …）
     std::size_t open = 0;
     std::size_t close = 0;
     std::size_t end = 0;  // 这坨 `.func` 的最后一个 token（`;` 或 `}`）
@@ -90,6 +91,7 @@ void collect_params(const std::vector<Tok>& t, std::size_t j, FuncDef& out) {
     for (std::size_t k = j + 1; k + 2 < end; ++k) {
         if (t[k].text == ".param") {
             out.params.push_back(t[k + 2].text);
+            out.ptypes.push_back(t[k + 1].text);
             k += 2;
         }
     }
@@ -135,6 +137,19 @@ bool parse_func(const std::vector<Tok>& t, std::size_t i, FuncDef& out) {
         j = close_paren(t, j) + 1;
     }
     return parse_body(t, j, out);
+}
+
+// 形参表能不能做：只做 `.b32`、个数 ≤8（ABI 侧形参位置 = R(2k)，见 pin_for_param）。
+bool params_ok(const FuncDef& f) {
+    if (f.params.size() > 8) {
+        return false;
+    }
+    for (const std::string& ty : f.ptypes) {
+        if (ty != ".b32") {
+            return false;
+        }
+    }
+    return true;
 }
 
 // 体里还有 `call.uni`（嵌套调用）。
@@ -396,8 +411,8 @@ bool collect_funcs(const std::vector<Tok>& in, std::vector<FuncDef>& funcs, std:
         if (f.is_decl) {
             continue;
         }
-        if (f.params.size() > 2) {
-            error = "device call ABI：只做了 ≤2 个形参（" + f.name + "）";
+        if (!params_ok(f)) {
+            error = "device call ABI：形参只做了 .b32、≤8 个（" + f.name + "）";
             return false;
         }
         f.prefix = "f" + std::to_string(funcs.size() + 1) + "_";

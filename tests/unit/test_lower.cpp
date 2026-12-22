@@ -2308,6 +2308,73 @@ void check_device_call_abi_nested() {
     CHECK(ret_src_not_r3 == 1);  // 只有嵌套的那个 callee 从保存槽还返回地址
 }
 
+// **形参 > 2**：形参 k → **R(2k)**（R0、R2、R4、R6 …，跳过 R1=SPL 与 R3=返回地址）。
+// 4 个 `.b32` 形参 + 分支（走 ABI 路径）。判据（形态）：调用方把第 3、4 个实参（3、4）
+// 分别放进 **R4**、**R6**；callee 从 R4/R6 读回来。
+void check_device_call_abi_4params() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .func (.param .b32 func_retval0) f(.param .b32 f_param_0, .param .b32 f_param_1, .param .b32 f_param_2, .param .b32 f_param_3)
+{
+    .reg .b32 %r<8>;
+    .reg .pred %p<2>;
+    ld.param.u32 %r1, [f_param_0];
+    ld.param.u32 %r2, [f_param_1];
+    ld.param.u32 %r3, [f_param_2];
+    ld.param.u32 %r4, [f_param_3];
+    add.s32 %r5, %r1, %r2;
+    add.s32 %r6, %r3, %r4;
+    add.s32 %r7, %r5, %r6;
+    setp.lt.u32 %p1, %r7, 100;
+    @%p1 bra $L_a;
+    mov.u32 %r7, 0;
+$L_a:
+    st.param.b32 [func_retval0+0], %r7;
+    ret;
+}
+.visible .entry k(.param .u64 p)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<2>;
+    ld.param.u64 %rd1, [p];
+    {
+        .param .b32 param0;
+        st.param.b32 [param0+0], 1;
+        .param .b32 param1;
+        st.param.b32 [param1+0], 2;
+        .param .b32 param2;
+        st.param.b32 [param2+0], 3;
+        .param .b32 param3;
+        st.param.b32 [param3+0], 4;
+        .param .b32 retval0;
+        call.uni (retval0), f, (param0, param1, param2, param3);
+        ld.param.b32 %r1, [retval0+0];
+    }
+    st.global.u32 [%rd1], %r1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool p2_ok = false;
+    bool p3_ok = false;
+    bool call_ok = false;
+    bool ret_ok = false;
+    for (const std::string& line : got) {
+        p2_ok = p2_ok || line == "IMAD.MOV.U32 R4, RZ, RZ, 0x3";
+        p3_ok = p3_ok || line == "IMAD.MOV.U32 R6, RZ, RZ, 0x4";
+        call_ok = call_ok || line.rfind("CALL.REL.NOINC ", 0) == 0;
+        ret_ok = ret_ok || line.rfind("RET.REL.NODEC R2, ", 0) == 0;
+    }
+    CHECK(p2_ok);  // 第 3 个形参 → R4
+    CHECK(p3_ok);  // 第 4 个形参 → R6
+    CHECK(call_ok);
+    CHECK(ret_ok);
+}
+
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
 void check_global_slots_in_order() {
     const std::string ptx = R"PTX(
@@ -2741,6 +2808,7 @@ int main() {
     check_device_call_abi_preds();
     check_generic_store_and_mov64();
     check_device_call_abi_nested();
+    check_device_call_abi_4params();
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();
