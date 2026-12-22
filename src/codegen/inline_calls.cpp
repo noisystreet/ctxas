@@ -143,12 +143,28 @@ void note_st_param(const std::vector<Tok>& t, std::size_t i, std::size_t close, 
     }
 }
 
+// `call.uni` 之后：跳过**可选**的返回组 `( retval0 ) ,`，返回 callee 名的下标。
+// 返回组是可选的 —— void 调用写作 `call.uni callee , ( args… )`（hacc 的 `setv(...)` 就
+// 是这个形，2026-12-22 实测；早先这里把 `,` 当成了 callee 名 → 报「不支持的调用：`,`」）。
+std::size_t call_name_at(const std::vector<Tok>& t, std::size_t i, std::size_t close,
+                         CallSite& cs) {
+    std::size_t name_at = i + 1;
+    if (name_at >= close || t[name_at].text != "(") {
+        return name_at;
+    }
+    cs.retval = t[i + 2].text;
+    name_at = skip_paren_group(t, name_at) + 1;
+    return (name_at < close && t[name_at].text == ",") ? name_at + 1 : name_at;
+}
+
 // `call.uni (retval) , callee , ( args… )` —— 名字后面还有个逗号（LLVM 的排版）。
 void note_call(const std::vector<Tok>& t, std::size_t i, std::size_t close, CallSite& cs) {
-    cs.retval = t[i + 2].text;
-    const std::size_t after = skip_paren_group(t, i + 1);
-    cs.callee = t[after + 1].text;
-    std::size_t p = after + 2;
+    const std::size_t name_at = call_name_at(t, i, close, cs);
+    if (name_at >= close) {
+        return;
+    }
+    cs.callee = t[name_at].text;
+    std::size_t p = name_at + 1;
     while (p < close && t[p].text == ",") {
         ++p;
     }
@@ -174,7 +190,7 @@ CallSite parse_callseq(const std::vector<Tok>& t, std::size_t open, std::size_t 
     CallSite cs;
     for (std::size_t i = open + 1; i + 2 < close; ++i) {
         const std::string& w = t[i].text;
-        if (w == "st.param.b32") {
+        if (w == "st.param.b32" || w == "st.param.b64") {  // b64：hacc 的 `setv(int*, …)` 用
             note_st_param(t, i, close, cs);
         } else if (w == "call.uni") {
             note_call(t, i, close, cs);

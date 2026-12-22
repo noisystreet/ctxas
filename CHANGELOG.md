@@ -7,6 +7,12 @@
 
 ### Added
 
+- **hacc 真实 device-call 产物第一只跑通**（2026-12-22）—— `hacc/build/tests/e2e_device_call.ptx`
+  的 `call_add_scale` 走 inline 路径端到端 ✅（`--args 1 --expect 3` ⇒ 3）。
+  顺手修 inline 两个洞：`call.uni` 的 **void 形态**（无 `(retval0)` 组，`call_name_at()` 抽出）、
+  `st.param.b64` 也认。另两个 kernel 卡在别处（不是 ABI）：`st.u32`（generic store，ptxas 出
+  `ST.E`）没 lowering；`call_forward` 要嵌套调用 + 多 `.func`。
+
 - **callee 的谓词与 caller 分家**（2026-12-22）—— 谓词分配表按**槽号**当 key，callee 的
   `%f_p*` 原来和 caller 的 `%p<N>` 同槽（分到同一个物理谓词）。`pred_slot()` 给 callee 谓词
   **+64** 槽，生命期同 `%f_*` 的 vreg 保守从 0 起。判据 `check_device_call_abi_preds`

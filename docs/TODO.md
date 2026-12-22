@@ -434,8 +434,20 @@
         args 0 ⇒ 99 ✅。
         另修：`run_e2e.py --min-insn` 的算术链 `x = x*3+1` 被 LLVM 折成一次乘加（k 再大也
         只有 24 条）→ 改成 `x = (x*3+1) ^ (x>>5)` 才真的撑得大（768 字节 / 48 条实测）。
-      **下一步**：① 跑 `hacc` 的真实 device-call 产物（多 callee / 多形参 / 更多指令）；
-        ② 容器多符号 + REGCOUNT（现在是 R0..R10 而容器只声明 8）；③ 形参 >2。
+      - **hacc 真实产物（`hacc/build/tests/e2e_device_call.ptx`，3 个 kernel / 5 个 device
+        函数）**（2026-12-22）：`call_add_scale` 端到端 ✅（inline 路径）——
+        `run_e2e.py --ptx ../hacc/build/tests/e2e_device_call.ptx --args 1 --expect 3` ⇒ 3
+        （`scale3(add2(tid.x,1))` = 3×1）。顺手修 inline 的两个洞：
+        * `call.uni` **void 形态**（没有 `(retval0)` 组，`call.uni setv, (…)`）—— 原来把 `,`
+          当 callee 名 → 报「不支持的调用：`,`」（`call_name_at()` 抽出，CCN 12→ok）；
+        * `st.param.b64` 也认（`setv(int*, …)` 的第一个实参是指针）。
+        剩下两个 kernel 各自卡在别处（**都不是 device-call ABI 的问题**）：
+        * `call_void`：`st.u32`（**generic** store）没有 lowering —— ptxas 给的是 `ST.E`
+          （不是 `STG.E`），要新编码；
+        * `call_forward`：**嵌套调用**（`user → forward_use`，callee 里再 `call.uni`）+
+          多 `.func`（ABI 侧 `collect_funcs` 只收一份）。
+      **下一步**：① `st.u32` → `ST.E`（spike 好 opcode 再落）；② 嵌套调用 / 多 `.func`；
+        ③ 容器多符号 + REGCOUNT；④ 形参 >2（ABI 侧）。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址
