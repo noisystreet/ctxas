@@ -186,6 +186,11 @@ class Emitter {
     }
 
     bool resolve_branches(std::string& why) {
+        // `ret.abi`：w1 指向**函数头（pc 0）**—— 与 ptxas 一致（-O2 的 0xffffff30 从 0xc0 算回
+        // 0x0）。 不能走标签：lower 的 prologue 排在标签前面，标签会落在 pc 0x20 上。
+        for (const std::size_t idx : pending_ret_) {
+            insns[idx].imm = static_cast<std::uint32_t>(-(static_cast<long long>(idx) + 1) * 16);
+        }
         for (const std::size_t idx : pending_abs_) {
             if (idx + 1 >= insns.size() || insns[idx + 1].op != Op::CallRel) {
                 why = "retaddr.abi 后面不是 call.abi";
@@ -354,6 +359,7 @@ class Emitter {
     std::map<std::string, std::size_t> labels_;
     std::vector<std::pair<std::size_t, std::string>> pending_;
     std::vector<std::size_t> pending_abs_;  // 绝对 pc 回填（`retaddr.abi`）
+    std::vector<std::size_t> pending_ret_;  // `ret.abi`：w1 指函数头（pc 0）
     // `is_def` = 这条语句**写**这个寄存器。活跃性分析必须分清 def 与 use：
     // 不分的话活跃集会一路回溯到函数开头，所有区间都变成 [0, n-1]，寄存器复用就没了。
     int reg_of(const std::string& tok, std::string& why, bool is_def = false);

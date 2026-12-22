@@ -397,9 +397,25 @@
         RZ, RZ, <imm>`，imm = `(idx+2)*16`（CALL 的下一条的 pc）由 `resolve_branches` 回填；
         并校验它后面**紧跟** `call.abi`（否则报错，不给静默错值）。判据 `check_device_call_abi`
         的第二段：CALL 前一条的立即数必须 == `(call_index + 1) * 16`。
-      **下一步**：cubin 一段多符号（`rebuild_symbols` 的符号来自 `.text.<名字>` 段 ——
-        callee 现在没有自己的段，`k` 之外没有第二个 Func 符号）
-        + 真机 e2e（`hacc` 的 device call 产物）。
+      - **真机 e2e 第一轮（2026-12-22，RTX 4060 / sm_89）**：`spike/e2e-simple/run_e2e.py`
+        加了 `--min-insn N`（容器 .text 不够就用**运行时**算术链撑大）+ `ptx_params` 只数
+        `.entry` 的参数组（device call 的 PTX 里还有 `.func` 形参和 callseq 的
+        `.param .b32 param0/retval0`，全算进去 `cuLaunchKernel` 直接 CUresult=1）。
+        实测结论（都是真机/驱动给的）：
+        * `ptxas -O0 abi_probe.ptx` 的 cubin 跑通 → 期望值 2 ✅（harness 这条路没问题）。
+        * 我们的 bytes：**CALL 能跑**（RET 换成 EXIT 时不炸，只是没回到 caller）；
+          **炸在 RET**（compute-sanitizer：`Invalid PC at k+0x110`）。
+        * RET 的 w1 必须**指向函数头（pc 0）**：原来走标签 → 标签落在 pc 0x20 → 718。
+          改成直接算 `-(idx+1)*16` 后（`pending_ret_`），718 变成别的错 → 这一项对了。
+        * 还没解掉：把 callee 放到 ptxas 容器里 `$k$add2` 符号的位置（0x1b0，有 callgraph /
+          `.nv.info` 的 frame size / REGCOUNT 10）+ 手工避开寄存器冲突 → 仍然炸
+          （700/715/718 之间跳）。**待查**。
+        * 顺带发现一个真 bug：callee 的 vreg 与 caller 的**活跃** vreg 撞物理号
+          （caller 的 out 指针在 R4/R5，callee 拿 R4/R5 当临时 → 返回后 `STG [R4.64]` 越界）。
+          根因：活性分析把 callee 当直线代码的一段，看不到 CALL→callee→返回到下一条的**边**。
+      **下一步**：① 活性：把 CALL/RET 的边给活性分析（或先给 callee 的 vreg 预留号段）；
+        ② 容器侧的多符号（`.text.<k>` 里加 `$k$add2` 的符号 + `.nv.info` 的 frame size +
+        `.nv.callgraph`）—— 真机 e2e 到今天还没绿。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

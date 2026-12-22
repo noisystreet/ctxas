@@ -1437,11 +1437,12 @@ bool Emitter::emit_ret_abi(const std::vector<Token>& t, std::size_t begin, std::
         why = "ret.abi 缺函数标签";
         return false;
     }
+    (void)t;  // 标签不用了：w1 直接按 pc 0 算（见 resolve_branches 的 pending_ret_）
     Insn insn;
     insn.op = Op::RetRel;
     insn.src_tail = 2;  // R2
     insns.push_back(insn);
-    pending_.emplace_back(insns.size() - 1, t[begin + 1].text);
+    pending_ret_.push_back(insns.size() - 1);
     cfg_.returns[static_cast<std::size_t>(stmt_pos_)] = true;  // CFG：不落到下一条
     return true;
 }

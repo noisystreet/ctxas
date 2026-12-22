@@ -66,6 +66,19 @@ def ptx_params(path: str) -> list[tuple[str, str]]:
     宁可停下，也不要猜一个尺寸把参数区排错。
     """
     text = Path(path).read_text(encoding="utf-8")
+    # **只看 `.entry` 的参数组**：device call 的 PTX 里还有 `.func` 的形参和 callseq 的
+    # `.param .b32 param0` / `retval0` —— 全算进来参数区就多出一截，`cuLaunchKernel` 直接
+    # CUresult=1（参数个数对不上）。
+    e = text.find(".entry")
+    if e >= 0:
+        paren = re.search(r"[(]", text[e:])
+        if paren:
+            start = e + paren.end()
+            depth, end = 1, start
+            while end < len(text) and depth:
+                depth += 1 if text[end] == "(" else (-1 if text[end] == ")" else 0)
+                end += 1
+            text = text[start:end]
     out = []
     for m in re.finditer(r"(?<![\w.])[.]param\s+([.]\w+)\s+([%\w][\w$]*)", text):
         ty, name = m.group(1), m.group(2)
@@ -119,6 +132,31 @@ def find_text_section(cubin: Path) -> tuple[int, int]:
             off, size = struct.unpack_from("<QQ", data, o + 0x18)
             return off, size
     raise SystemExit("找不到 .text.<k> 段")
+
+
+def build_container(work: Path, min_insn: int) -> tuple[Path, int, int]:
+    """产模板容器；`min_insn > 0` 时用一条**运行时**算术链把它撑到 ≥ `min_insn` 条指令。
+
+    为什么用链而不是常量：链的起点是参数 `o`，nvcc 折不掉（常量就被折成一条了）。
+    每次加倍 K 重试，直到足够大 —— 步数是对数级的。
+    """
+    k = 0
+    while True:
+        body = ""
+        if k:
+            chain = "".join("  x = x * 3u + 1u;" + chr(10) for _ in range(k))
+            body = ("  unsigned int x = (unsigned int)o;" + chr(10) + chain +
+                    "  if (x == 0xdeadbeefu) *(unsigned int*)o = x;" + chr(10))
+        src = work / "container.cu"
+        src.write_text('extern "C" __global__ void k(unsigned long long o) {' + chr(10) + body + "}" + chr(10),
+                       encoding="utf-8")
+        cubin = work / "container.cubin"
+        subprocess.run(["nvcc", "-cubin", f"-arch={ARCH}", str(src), "-o", str(cubin)],
+                       check=True, capture_output=True)
+        off, size = find_text_section(cubin)
+        if size // 16 >= min_insn or k > 4096:
+            return cubin, off, size
+        k = max(k * 2, 8)
 
 
 def run_cubin(path: Path, extra_args=None, expected: int = EXPECTED,
@@ -181,6 +219,8 @@ def main() -> int:
     ap.add_argument("--args", nargs="*", type=int, default=[],
                     help="kernel 参数里 out 之后的 u32（按 ABI 顺序）")
     ap.add_argument("--expect", type=int, default=EXPECTED, help="期望写回 out[0] 的值")
+    ap.add_argument("--min-insn", type=int, default=0,
+                    help="容器 .text 至少要有多少条指令（不够就用算术链撑大；device call 的 callee 要地方）")
     ap.add_argument("--grid", nargs=3, type=int, default=[1, 1, 1], help="grid 维度")
     ap.add_argument("--block", nargs=3, type=int, default=[1, 1, 1], help="block 维度")
     args = ap.parse_args()
@@ -200,17 +240,10 @@ def main() -> int:
         param_sizes = [8 if ty.endswith("64") else (2 if ty.endswith("16") else
                        (1 if ty.endswith("8") else 4)) for ty, _ in params]
         expect_size = ptx_param_size(params)
-        src = work / "container.cu"
-        payload = 'extern "C" __global__ void k(unsigned long long o) { }' + chr(10)
-        src.write_text(payload, encoding="utf-8")
         if os.environ.get("E2E_DEBUG"):
             print(f"  [dbg] params={params} param_sizes={param_sizes} expect_size={expect_size}",
                   file=sys.stderr)
-        cubin = work / "container.cubin"
-        subprocess.run(["nvcc", "-cubin", f"-arch={ARCH}", str(src), "-o", str(cubin)],
-                       check=True, capture_output=True)
-
-        off, size = find_text_section(cubin)
+        cubin, off, size = build_container(work, args.min_insn)
         n_insn = size // 16
         print(f"模板 .text: {size} 字节 = {n_insn} 条指令")
 

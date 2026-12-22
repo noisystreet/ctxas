@@ -7,6 +7,12 @@
 
 ### Added
 
+- **真机 e2e 第一轮 + `ret.abi` 的 w1 修正**（2026-12-22）—— `ret.abi` 的 w1 直接按
+  `-(idx+1)*16` 回填（**指向函数头 pc 0**，同 ptxas；原来走标签会落在 prologue 之后）。
+  `spike/e2e-simple/run_e2e.py` 加 `--min-insn N`（容器撑大）并修 `ptx_params` 只看 `.entry`
+  的参数组。真机结论：ptxas 的 cubin 跑通；我们的 **CALL 能跑、RET 炸**（sanitizer:
+  `Invalid PC at k+0x110`）；另发现 callee 与 caller 活跃 vreg 撞物理号的活性 bug。未绿。
+
 - **返回地址的绝对 pc 回填**（2026-12-22）—— 合成语句 `retaddr.abi %pin4;` → `IMAD.MOV.U32 Rd,
   RZ, RZ, <imm>`，imm = `(idx+2)*16`（CALL 的下一条的 pc，同 ptxas -O0 的 `MOV R2, 0x40`），
   由 `resolve_branches` 的 `pending_abs_` 回填；并校验后面紧跟 `call.abi`，否则报错
