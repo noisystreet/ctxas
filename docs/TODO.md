@@ -482,8 +482,19 @@
         自洽即可）。
         真机：`spike/call-params/p4.ptx`（4 个 `.b32` 形参 + 分支）→ **✅ 10**（1+2+3+4）。
         判据 `test_lower: check_device_call_abi_4params`（第 3/4 个实参进 R4/R6）。
-      **下一步**：① 容器多符号（`$k$add2` 那套 + `.nv.callgraph`）；② ABI 侧 `.b64` 形参；
-        ③ `hacc` 的更多产物。
+      - ✅ **容器多符号 `--funcs=name:offset[:size]`**（2026-12-22）：在 `.text.<k>` 里再添
+        **FUNC 符号**（device call 的 callee）。ptxas 的 callee 符号是
+        `GLOBAL|FUNC|other=0` + `st_value` = 段内偏移 + `st_size`（实测 `$k$add2`：
+        0x1b0 / 0x150）；主 kernel 的 `other` 才是 0x10 —— 照抄。
+        验证：`cuobjdump -symbols` 出现 `STT_FUNC STB_GLOBAL STV_DEFAULT $k$user /
+        $k$forward_use`（kernel `k` 仍是 `STO_ENTRY`）；带 `--self-symtab --funcs=…`
+        的 cubin 真机仍 ✅ 1。
+        另查明：`.nv.callgraph` / `.nv.rel.action` 两个段 nvcc 的无调用 kernel 与 ptxas 的
+        调用 kernel **字节完全一样**（都是那 32 / 16 字节的定值）→ 跟 call 无关，**不用动**。
+        还没做：`.nv.info` 里 callee 的 `EIATTR_FRAME_SIZE` / REGCOUNT（ptxas 有；driver
+        目前不要）；harness 还没自动算 callee 的 offset（得先从 `lower` 拿 label 位置）。
+      **下一步**：① `lower` 打出 label 位置（`# label <名> @0x..`）→ harness 自动
+        `--funcs=`；② ABI 侧 `.b64` 形参；③ `hacc` 的更多产物。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

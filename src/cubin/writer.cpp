@@ -95,8 +95,25 @@ bool has_section(const std::vector<OutSection>& sections, const char* name) {
                        [name](const OutSection& s) { return s.name == name; });
 }
 
+// `.text.<k>` 里再添 callee 的 FUNC 符号（`--funcs=`）：`other = 0`（kernel 是 0x10），
+// `st_value` = 段内偏移、`st_size` = 长度（0 → 到段尾）。
+void add_extra_funcs(std::vector<Symbol>& syms, const std::vector<ExtraFunc>& funcs,
+                     std::uint16_t shndx, std::size_t text_size, std::uint32_t& n_funcs) {
+    for (const ExtraFunc& ef : funcs) {
+        Symbol extra;
+        extra.name = ef.name;
+        extra.bind = Bind::Global;
+        extra.type = SymType::Func;
+        extra.shndx = shndx;
+        extra.value = ef.offset;
+        extra.size = ef.size == 0 ? text_size - ef.offset : ef.size;
+        syms.push_back(extra);
+        ++n_funcs;
+    }
+}
+
 void rebuild_symbols(std::vector<OutSection>& all, const std::vector<GlobalVar>& globals,
-                     const std::vector<GlobalVar>& consts) {
+                     const std::vector<GlobalVar>& consts, const std::vector<ExtraFunc>& funcs) {
     std::vector<Symbol> syms;
     std::uint32_t n_funcs = 0;  // GLOBAL 里排在全局变量之前的 kernel 符号个数
     const VarSections sec = var_section_indexes(all);
@@ -124,6 +141,7 @@ void rebuild_symbols(std::vector<OutSection>& all, const std::vector<GlobalVar>&
         fn.size = s.data.size();
         syms.push_back(fn);
         ++n_funcs;
+        add_extra_funcs(syms, funcs, sec.shndx, s.data.size(), n_funcs);
     }
     add_global_symbols(syms, globals, sec);
     add_const_symbols(syms, consts, sec.const3);
@@ -206,7 +224,7 @@ void maybe_rebuild_notes(const Header& header, std::vector<OutSection>& all) {
 void maybe_rebuild_symbols(const Header& header, std::vector<OutSection>& all) {
     // 有全局变量就**必须**重建 symtab —— 否则没有 `OBJECT GLOBAL` 符号，重定位指不到东西。
     if (header.rebuild_symtab || !header.globals.empty() || !header.consts.empty()) {
-        rebuild_symbols(all, header.globals, header.consts);
+        rebuild_symbols(all, header.globals, header.consts, header.funcs);
     }
 }
 

@@ -57,6 +57,17 @@ struct GlobalVar {
     std::uint64_t init = 0;   // 初值（按 `size` 小端写；无初值的写 0）
 };
 
+// 一个额外 **FUNC 符号**（device call 的 callee，见 CLI 的 `--funcs=`）：落在
+// `.text.<k>` 的 `offset` 处、长 `size` 字节（`size = 0` → 到段尾）。
+// 实测（`spike/call/` 的 ptxas 产物）：callee 符号 `$k$add2` 是
+// `bind=GLOBAL | type=FUNC | other=0`，`st_value` = 段内偏移（0x1b0）、`st_size` = 0x150；
+// 主 kernel 的 `other` 才是 0x10。
+struct ExtraFunc {
+    std::string name;
+    std::uint32_t offset = 0;
+    std::uint32_t size = 0;
+};
+
 // ELF 头里那些与布局无关、但 driver 会看的字段。
 struct Header {
     // e_flags：sm_89 的 ptxas 产出是 0x6005904（见 spike/m-c-minimal/README.md）。
@@ -85,6 +96,8 @@ struct Header {
     std::vector<GlobalVar> globals;
     // `.const` 变量（`--consts=`）→ `.nv.constant3` + `OBJECT GLOBAL` 符号（无重定位）。
     std::vector<GlobalVar> consts;
+    // 额外 FUNC 符号（`--funcs=`）—— device call 的 callee。只在 rebuild_symtab 时写。
+    std::vector<ExtraFunc> funcs;
 };
 
 // 组 cubin。

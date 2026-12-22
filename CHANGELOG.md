@@ -7,6 +7,12 @@
 
 ### Added
 
+- **容器多符号：`rebuild-cubin --funcs=name:offset[:size]`**（2026-12-22）—— `.text.<k>` 里
+  再添 FUNC 符号（device call 的 callee；`GLOBAL|FUNC|other=0`、`st_value`=段内偏移，
+  与 ptxas 的 `$k$add2` 一致）。验证：`cuobjdump -symbols` 有 `$k$user` /
+  `$k$forward_use`，`--self-symtab --funcs=…` 的 cubin 真机仍 ✅。
+  另查明 `.nv.callgraph` / `.nv.rel.action` 与 call 无关（nvcc 无调用 kernel 的字节相同）。
+
 - **ABI 侧形参 >2**（2026-12-22）—— 形参 k → **R(2k)**（R0/R2/R4/R6…，跳 R1=SPL、R3=返回
   地址），`.b32`、≤8 个。spike `spike/call-params/`（ptxas -O0 的号是它自己挑的，没有固定
   ABI）。真机 `p4.ptx`（4 形参 + 分支）→ ✅ 10；判据 `check_device_call_abi_4params`。

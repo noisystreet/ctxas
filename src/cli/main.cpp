@@ -50,7 +50,7 @@ constexpr const char* kUsage =
     "  ctxas patch-cubin <in.cubin> [-o <out.cubin>] [--param-size=N] [--kernel=NAME]\n"
     "  ctxas rebuild-cubin <in.cubin> -o <out.cubin> [--text FILE] [--keep-debug]\n"
     "      [--self-symtab] [--sm=N] [--params=8,4] [--regcount=N]\n"
-    "      [--globals=name:size:align[:init],...]\n"
+    "      [--globals=name:size:align[:init],...] [--funcs=name:offset[:size],...]\n"
     "      [--consts=name:size:align[:init],...]\n"
     "\n"
     "退出码：0 通过 / 1 有诊断 / 2 用法或 IO 错误\n";
@@ -509,6 +509,8 @@ struct RebuildOptions {
     std::vector<ctxas::cubin::GlobalVar> globals;
     // `--consts=`：`.const` 变量（`.nv.constant3`，`ld.const` 读它）。语法同 `--globals`。
     std::vector<ctxas::cubin::GlobalVar> consts;
+    // `--funcs=name:offset[:size],...`：`.text.<k>` 里额外的 FUNC 符号（device call 的 callee）。
+    std::vector<ctxas::cubin::ExtraFunc> funcs;
 };
 
 // 一项 `name:size:align[:init]`（`init` 可省 = 0，支持 0x 前缀）。
@@ -538,6 +540,47 @@ bool parse_one_global(const std::string& item, ctxas::cubin::GlobalVar& v, std::
     } catch (const std::exception&) {
         *error = "--globals 的 size / align / init 不是数字：" + item;
         return false;
+    }
+    return true;
+}
+
+// `--funcs=name:offset[:size],...`：`.text.<k>` 里再添 FUNC 符号（device call 的 callee）。
+// 例：`--funcs=$k$add2:0x1b0:0x150`（size 省略 → 到段尾）。ptxas 的 callee 符号就是
+// `GLOBAL|FUNC|other=0` + 段内偏移（实测 `$k$add2`：value 0x1b0、size 0x150）。
+bool apply_rebuild_funcs(const std::string& arg, RebuildOptions& out, std::string* error) {
+    const auto v = option_value(arg, "--funcs=");
+    if (!v) {
+        return false;
+    }
+    out.funcs.clear();
+    std::size_t pos = 0;
+    while (pos < v->size()) {
+        const auto comma = v->find(',', pos);
+        const std::string item =
+            v->substr(pos, comma == std::string::npos ? std::string::npos : comma - pos);
+        const auto c1 = item.find(':');
+        const auto c2 = c1 == std::string::npos ? std::string::npos : item.find(':', c1 + 1);
+        if (c1 == std::string::npos) {
+            *error = "--funcs 每项要 name:offset[:size]，收到：" + item;
+            return false;
+        }
+        try {
+            ctxas::cubin::ExtraFunc ef;
+            ef.name = item.substr(0, c1);
+            ef.offset = static_cast<std::uint32_t>(std::stoul(
+                item.substr(c1 + 1, c2 == std::string::npos ? std::string::npos : c2 - c1 - 1)));
+            ef.size = c2 == std::string::npos
+                          ? 0
+                          : static_cast<std::uint32_t>(std::stoul(item.substr(c2 + 1)));
+            out.funcs.push_back(ef);
+        } catch (const std::exception&) {
+            *error = "--funcs 的 offset / size 不是数字：" + item;
+            return false;
+        }
+        if (comma == std::string::npos) {
+            break;
+        }
+        pos = comma + 1;
     }
     return true;
 }
@@ -650,7 +693,8 @@ bool apply_rebuild_opt(const std::string& arg, RebuildOptions& out, std::string*
         return true;
     }
     return apply_rebuild_var_list(arg, "--globals=", out.globals, error) ||
-           apply_rebuild_var_list(arg, "--consts=", out.consts, error);
+           apply_rebuild_var_list(arg, "--consts=", out.consts, error) ||
+           apply_rebuild_funcs(arg, out, error);
 }
 
 bool is_option(const std::string& arg) {
@@ -796,6 +840,7 @@ int run_rebuild_cubin(const RebuildOptions& opts) {
     header.params = opts.params;
     header.globals = opts.globals;
     header.consts = opts.consts;
+    header.funcs = opts.funcs;
     append_var_sections(outs, opts);
     const auto built = ctxas::cubin::build(std::move(outs), header);
     if (!built) {
