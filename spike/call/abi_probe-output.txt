@@ -1,0 +1,9 @@
+== 段：.text.k 大小 384（callee 在**同一个** .text.k 里）
+== 关键位置的 4 个 word：
+  0x0010 MOV R2, 0x40（返回地址）         w0=0x00027802 w1=0x00000040 w2=0x00000f00 w3=0x000fe200
+  0x0030 CALL.REL.NOINC             w0=0x00007944 w1=0x00000040 w2=0x03c00000 w3=0x000fea00
+  0x00c0 RET.REL.NODEC R2           w0=0x02007950 w1=0xffffff30 w2=0x03c3ffff w3=0x000fec00
+== 符号表（callee 是 FUNC GLOBAL、shndx=`.text.k`、value=段内偏移）：
+  [ 8] k                      value=0x0 size=0x180 shndx=13
+  [ 9] $k$add2                value=0x80 size=0x100 shndx=13
+== 有没有 `.rel.text.*`（call 目标是否走重定位）： False

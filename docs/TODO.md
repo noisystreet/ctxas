@@ -358,9 +358,18 @@
       **覆盖率 49 → 50 / 86**（`e2e_device_call` 通了，17 条指令）。
       真机 `u32_device_call_e2e`（add2(a,b) → n+7=42）；反向验证（形参都绑第 1 个实参）
       → 70 ≠ 42 红 → 回滚绿。make check 61 → **62**；baseline 49 → **50**。
-- [ ] **device call ABI（第 ② 条）没做** —— `vprintf_ok` / `vprintf_args`（外部函数）、
-      `e2e_recursion` / `shapes`（递归）内联救不了。要：`CALL.REL.NOINC` + param bank
-      槽位 + 返回地址寄存器 + `RET.REL.NODEC` + cubin 多 `.text`。剩余项里最大的一件。
+- [ ] **device call ABI（第 ② 条）** —— `vprintf_ok` / `vprintf_args`（外部函数）、
+      `e2e_recursion` / `shapes`（递归）内联救不了。剩余项里最大的一件。
+      **2026-12-22 spike 已过**（`spike/call/` 的 `abi_probe.py`，快照 `abi_probe-output.txt`）：
+      - cubin **只有一个 `.text.k`**（callee 体就接在后面，无 `.rel.text.*`）；
+        多一条符号 **`$k$add2`**（FUNC GLOBAL，`value`=段内偏移）→ 容器要支持「一段多符号」；
+      - `CALL.REL.NOINC`：opcode **0x7944**，**w1 = 相对目标**（自身+16+imm，同 BRA），
+        w2 = 0x03c00000；`RET.REL.NODEC`：opcode **0x7950**，w0.byte3 = 返回地址寄存器，
+        **w1 = 相对函数头的偏移**，w2 = 0x03c3ffff；
+      - 返回地址是**绝对 in-text 偏移**（调用方 `MOV R2, 0x40` 自己装）→ 要二次定位；
+      - 参数仍走 param bank（**`st.param` 一条指令都没发**）、返回值 ptxas 放 R5 —— 约定**没验全**。
+      **下一步**：先拿「非递归、单参、单返回」的最小 PTX（`add2` 那型）打通，
+      再碰递归；判据 golden（CALL/RET 真字节）+ 真机 e2e + 反向验证。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

@@ -28,6 +28,7 @@
 | [`sass-regop`](sass-regop/README.md) | 寄存器源（reg-reg）的 opcode bit11 / bit9 规则 | `python3 gen_regop.py` |
 | [`sass-movreg`](sass-movreg/README.md) | `mov` 寄存器源 = `IMAD.MOV.U32`，**源在 Rc（w2 低字节）** | 见 README |
 | [`sass-fadd`](sass-fadd/README.md) | `FADD`/`FMUL` 的三种形态（const / imm / reg）与 w2 差位 | 见 README |
+| [`call`](call/README.md) | device call：`CALL.REL.NOINC` / `RET.REL.NODEC` 的字节 + cubin 形状（callee 在同 `.text.k`，值 0x7944 / 0x7950） | `python3 abi_probe.py` |
 | [`cvta-fold`](cvta-fold/README.md) | `cvta.to.global.u64` 在 SASS 里**没有指令**（ptxas 折掉）→ 当别名 | `sh probe.sh` |
 
 ## 容器 / 元数据 / 驱动行为

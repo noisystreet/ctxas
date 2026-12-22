@@ -7,6 +7,13 @@
 
 ### Added
 
+- **device call ABI 的字节级 spike**（2026-12-22，`spike/call/abi_probe.py`）—— 为 TODO ② 做的
+  规格测量：cubin **只有一个 `.text.k`**（callee 体接在后面、无 `.rel.text.*`）+ 一条
+  `$k$add2` FUNC GLOBAL 符号；`CALL.REL.NOINC` opcode **0x7944**（w1 = 相对目标，同 BRA；
+  w2=0x03c00000）、`RET.REL.NODEC` opcode **0x7950**（w0.byte3 = 返回地址寄存器，w1 = 相对
+  函数头的偏移，w2=0x03c3ffff）；返回地址是**绝对 in-text 偏移**（调用方 `MOV R2, 0x40` 装）。
+  未验：参数/返回值约定（`st.param` 一条指令都没发、返回值 ptxas 放 R5）。**还没写实现**。
+
 - **全局变量区（`c[0x4]`）落地**（2026-12-22，接 TODO ⑥；规格见 `spike/cubin-global/`）——
   cubin 侧新增 `src/cubin/globals.cpp`：`.nv.constant4`（每符号 8 字节地址槽）+
   `.rel.nv.constant4`（重定位，`r_info = sym<<32|2`）+ `.nv.global.init` + `OBJECT GLOBAL` 符号

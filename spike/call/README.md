@@ -82,3 +82,48 @@ entry body 里每个 `call.uni` 所在的 callseq 块 `{ … }` **整块换掉**
 - **覆盖率 49 → 50 / 86**：`e2e_device_call` 通了（17 条指令）。
   同批另外 3 个（`vprintf_ok` / `vprintf_args` 外部、`e2e_recursion` 递归）仍报错。
 - 第 ② 条（真 device call ABI）**没做** —— 还是剩余项里最大的一件。
+
+## 2026-12-22：要真做第 ② 条（device call ABI）时量到的**字节级**事实
+
+重跑：`python3 abi_probe.py`（快照 `abi_probe-output.txt`）。针 = `probe.ptx`（`add2` + `k`）。
+
+**cubin 的形状（比预想省事）**：
+
+- **只有一个 `.text.k`**（384 字节）—— callee 的体**就放在同一个段里**（从 0x80 起，
+  `k` 的 `EXIT` 在 0x70）。**没有** `.text.add2`，也**没有** `.rel.text.*`。
+- 符号表里多一条 **`$k$add2`**：`STT_FUNC`/`GLOBAL`、`shndx=`.text.k`、`value=0x80`（段内偏移）、
+  `st_size=0x100`。名字带 **`$k$` 前缀**（= `<entry 名>$<func 名>`）。
+- `nvdisasm` 里的 `($k$add2)` / `(k)` 就是在指这两个符号。
+
+**指令编码（四个 word 都打出来了）**：
+
+| 位置 | 文本 | w0 | w1 | w2 | w3 |
+| --- | --- | --- | --- | --- | --- |
+| 0x10 | `MOV R2, 0x40`（**返回地址**） | 0x00027802 | 0x00000040 | 0x00000f00 | 0x000fe200 |
+| 0x30 | `CALL.REL.NOINC ($k$add2)` | 0x00007944 | 0x00000040 | 0x03c00000 | 0x000fea00 |
+| 0xc0 | `RET.REL.NODEC R2 (k)` | 0x02007950 | 0xffffff30 | 0x03c3ffff | 0x000fec00 |
+
+- **CALL**：opcode `0x7944`；**w1 = 相对目标** —— `0x30 + 0x10 + 0x40 = 0x80` =
+  callee 入口（与 BRA 的「自身 + 16 + imm」同一套）；w2 = `0x03c00000`（NOINC 那组标志）。
+- **RET**：opcode `0x7950`；**w0.byte3 = 返回地址寄存器号**（`0x02` = R2）；
+  **w1 = 相对「函数头」的偏移**（`0xc0 + 0x10 + (-0xd0) = 0x0` = `k`）；w2 = `0x03c3ffff`。
+- **返回地址是个绝对 in-text 偏移**（`MOV R2, 0x40` = call 的下一条），由调用方自己装；
+  `RET` 用它跳回。所以 `resolve_branches` 那套相对/绝对重定位要再来一遍（CALL 的相对偏移、
+  `MOV` 的立即数、`RET` 的 w1 都依赖各段的最终 pc）。
+- 参数：仍走 **param bank**（callee 读 `c[0x0][0x168]`）；**`st.param` 一条指令都没发**
+  （参数由调用方与 callee 约定好槽位后**直接读那格**——ptxas 这里是把它折进 ULDC 了）。
+  返回值 ptxas 放 **R5**（`MOV R5, UR4`）—— 这套约定（返回值寄存器 / UR 路径）**没验全**。
+
+**据此的实现清单（下一轮，按依赖顺序）**：
+
+1. `Op::CallRel`（0x7944，w2 固定 `0x03c00000`）与 `Op::RetRel`（0x7950，w2 `0x03c3ffff`）
+   —— `encode/parse/format` + golden 两行（真字节就上表）。
+2. `lower`：`.func` 的体**不要**只当 entry —— 现在的 `locate_entry` 只认 `.entry`。
+   要能「把 callee 的体也编出来，接到 `.text` 尾部」，并把 CALL 的相对偏移/最终 pc 解析到
+   符号 `$k$<name>` 上（类似 `resolve_branches` 的二遍定位）。
+3. `cubin`：给 callee 加一条 `STT_FUNC GLOBAL` 符号（`value` = 段内偏移、`size`、`shndx=.text.k`）
+   —— `writer.cpp` 现在只按 `.text.<k>` 造符号（一条 / 段），要能一条段里**多个**符号。
+4. 参数/返回值约定（param bank 槽位、返回寄存器）—— **最没底的一块**：语料里 `e2e_recursion`
+   与 `shapes` 是**递归**（`vprintf` 是外部符号，还要 `nvcc` 那边有定义）。
+   → 建议先拿「**非递归、单参数、单返回值**」的最小 PTX 打通（`add2` 那型），再碰递归。
+5. 判据：golden（CALL/RET 真字节）+ 真机 e2e（call 后算对）+ 反向验证。
