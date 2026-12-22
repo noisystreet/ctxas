@@ -191,3 +191,22 @@ ptxas 层不成立，已订正。低 arch 上它们被展开成 CAS 循环是**�
 - `chain.size() == 2 && chain[0] == "shared" && chain[1] == "global"` → 只看个数不看顺序
   → `test_check_addr_space` + `cli_check_cp_async_space` 红；恢复 → 绿。
 - 段符号比对整体关掉 → `test_check_addr_space` + `cli_check_ld_space` 红；恢复 → 绿。
+
+---
+
+## 诊断输出：顺序 / 退出码 / 计数
+
+`ctxas check` 一次可能报多条，三条细则都由 `cli_check_diag_order` 钉住：
+
+1. **顺序恒为 R1 → R2 → R3 → R5 → R4 → R6**（`src/cli/main.cpp: run_check` 的 append 顺序）
+   —— **按规则排、不按行号排**。判据用例里 R6 那条在第 57 行、R4 那条在第 94 行，
+   所以「改成按行号排序」或「规则顺序被调换」都会红。
+2. **退出码**：有诊断 → `1`；通过 → `0`；用法 / IO 错误 → `2`。
+3. **汇总行** `ctxas: N 个问题` 打在**所有诊断之后**（最后一行），N = 实际诊断条数。
+
+**判据**：`tests/cases/multi_diag.ptx`（基底 `e2e_cp_async.ptx`，六条规则各注入一处 →
+**10 条**诊断：R1 1 + R2 1 + R3 1 + R5 5 + R4 1 + R6 1）+
+`tests/scripts/check_diag_order.sh`（断行号**序列**逐项相等 + 末行计数）。
+
+**反向验证**（各一次）：① `check_operands` 与 `check_address_spaces` 的调用顺序对调 →
+序列红；② 把汇总行挪到诊断循环之前 → 「末行」断言红。恢复 → 绿。

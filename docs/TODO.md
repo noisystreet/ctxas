@@ -12,13 +12,13 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **54/54**，零 SKIP |
+| `make check` | **63/63**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
 | 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e` / `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
 
-## M0 · PTX 校验（✅ 规则面完成 2026-12-13）
+## M0 · PTX 校验（✅ 规则面完成 2026-12-13，口径收尾 2026-12-22）
 
 - [x] R1 `.extern .func` 未定义却被调用
 - [x] R2 `.target` 与 `--arch` 不一致
@@ -26,8 +26,13 @@
 - [x] R4 操作数个数与位宽 —— 个数表按**基础助记符收「允许集合」**；位宽分访存 / 算术两档
 - [x] R5 架构门槛 —— 13 条，ptxas 当 oracle 实测（`spike/feature-gates/`）
 - [x] R6 地址空间 —— `cp.async` 的空间链 + 段符号 vs 指令空间
-- [ ] 多条诊断时的输出顺序与退出码细则（现状：顺序固定 R1→R2→R3→R5→R4→R6，
-      有诊断就 rc=1 并打 `ctxas: N 个问题`；**还差一条把它钉住的断言**）
+- [x] 多条诊断时的输出顺序与退出码细则（2026-12-22 钉住）—— 顺序固定
+      R1→R2→R3→R5→R4→R6（**按规则、不按行号**：R6 那条的 57 比 R4 的 94 小）；
+      有诊断就 rc=1、汇总行 `ctxas: N 个问题` 在**最后**。判据
+      `tests/cases/multi_diag.ptx`（基底 `e2e_cp_async.ptx`，六条规则各注入一处 → 10 条）
+      + `tests/scripts/check_diag_order.sh`（断行号**序列**逐项相等 + 末行计数），
+      ctest `cli_check_diag_order`。反向验证两次：R4/R6 顺序对调 → 序列红；
+      汇总行挪到诊断之前 → 末行断言红。`make check` 62 → **63**。
 
 > R4/R6 的表来自 `spike/operand-arity/`（99 个 hacc 产物普查 + ptxas 位宽 oracle）。
 > 两条被实测订正的预设：① 「`bar.red` 三操作数」不成立 —— hacc 既产 3 个也产 2 个
@@ -135,9 +140,9 @@
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
-> **覆盖率的量法（2026-12-21 复测，sub.s64 后）**：把 hacc `build/` 下
+> **覆盖率的量法（2026-12-22 复测）**：把 hacc `build/` 下
 > **86 个带 `.entry` 的 kernel** 喂 `ctxas lower`，只看**第一条**错误 ——
-> **47 个能 lower（55%）**。全部自带 `--baseline`。
+> **50 个能 lower（58%）**。全部自带 `--baseline`。
 > （分母已剔掉 13 个没有 `.entry` 的 spike 产物 —— 它们**永远过不了**，`lower_coverage.py`
 > 现在单独报数；老写法 `37/99` 里含 13 个不可能项。）
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
@@ -148,23 +153,30 @@
 > `mov` reg-reg + ⑤ 去声明数门槛 **31 → 31** → `mad.lo.s32` **31 → 31** →
 > `cvt.rn.f32.s32/u32`（I2F）**31 → 34** → `shr.s32/u32`（SHF.R）**34 → 35** →
 > `max/min.s32/u32`（IMNMX）**35 → 36** → `mov.pred` **36 → 37** → `fma.rn.f32` **37 → 38** →
-> `mul.lo.s32` **38 → 39** → `abs`+`selp` **39 → 41** → `prmt`+`shf.wrap` **41 → 43** → F2I **43 → 45**。
+> `mul.lo.s32` **38 → 39** → `abs`+`selp` **39 → 41** → `prmt`+`shf.wrap` **41 → 43** → F2I **43 → 45** →
+> FSETP+`abs.f32` **45 → 46** → `sub.s64` **46 → 47** → `setp.*.s64` **47 → 49** →
+> device call 内联 **49 → 50**。
 > 后六步里前五步是**阻塞下移**（谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、
 > `mov` reg 4→0、mad 5→0），**最后一步是真解锁**：`tests/e2e_incrdecr` +
 > `spike_gaps/incrdecr_e2e`（`cvt.rn.f32.s32`）、`tests/template_device_naming`
 > （`cvt.rn.f32.u32`）。）
-> 当前头号阻塞（**按「基础功能」归类，见上面那一节**）：
-> **`cvta.shared.u64` 4**、**`st.param` 3**（device call 块里 —— 以前假报成「不支持的语句：{」，
-> 2026-12-20 复用 `ptx/statement` 的语句切分后**报错指向块里的真指令**）、
-> **`fma.rn.f32` 3**、**全局符号 3**（→ ⑥）；
-> 以及指令类：`cvt.*` 剩 5（`sN.sN` 2 + `rn.fN.fN` 2 + `uN.uN` 1）、`prmt.b32` 2、
-> `cp.async` 2、`abs.s32` 2、`ld.global.u64` 2、`sqrt.rn.f32` 2、
-> `wmma` 1、`trap` 1、`not.b32` 1。
+> **当前阻塞分布（2026-12-22 复测，`lower_coverage.py --top 40`；36 个卡住的产物）**：
 >
-> **下一步**：**`fma.rn.f32`**（3 —— mov.pred 清掉之后冒出来的新头号）/ **`cvta.shared.u64`**
-> （4，后面全是 `wmma.*`）/ ⑥ cubin 全局区（后面还堵 `atom.global`）/ ④ device call；
-> 指令类里 `cvt.*` 还是块头最大，但**剩下的三种形态是三条不同的指令**
-> （`cvt.sN.sN` 整数扩展、`cvt.rn.f32.f32` 是 f16、`cvt.uN.uN` 截断）—— 不是「把 I2F 放宽一点」。
+> - **结构性**：符号地址 7（`g_cnt` 3 / `g_sum` / `g_counter` / `g_seq` / `.const c_scale`）→ ⑥；
+>   动态 shared 1（`s_dyn` = `.extern .shared`，要 uniform 通路）；device call ABI 4
+>   （`vprintf` 2 + 实参 `paramN` 没 `st.param` 2）；`wmma.load` 4（`.a` 3 + `.c` 1）；
+>   `cp.async` 2。
+> - **单条指令 / 形态**：`ld.global.uN` 2、`cvt.rn.fN.fN` 2、`sqrt.rn.fN` 2，
+>   另 `mul.lo.sN`、`st.shared.fN`、`selp.uN`、`not.bN`、`mov.fN`、`ld.global.nc.f32`、
+>   `cvt.uN.uN`、`lld.param.uN`、`trap`、`bar.warp.sync` 各 1。
+> - **疑似解析缺陷（不是「缺指令」）**：`e2e_sync_red`（立即数被当成虚拟寄存器）、
+>   `e2e_logical_ptr`（`%SP`）—— 先看一眼再定。
+>
+> **下一步顺序**：⑥ cubin 全局区（一次投入解锁 7，且是 `atom.global` 的前置）→
+> ④ device call ABI（4 —— `vprintf` / `recursion` / `shapes`）→ `cp.async`（2，hacc 侧
+> C16 已落地的内建，编不过就是回归面）→ `wmma`（4，成族，要连 `mma` / `store` 一起估）。
+> 指令类里 `cvt.*` 还是块头最大，但**剩下的几种形态是不同的指令**
+> （`cvt.sN.sN` 整数扩展、`cvt.rn.fN.fN` 是 f16、`cvt.uN.uN` 截断）—— 不是「把 I2F 放宽一点」。
 >
 > ⚠️ **`.u32` shared 标量 + 符号名做地址**（2026-12-19）：hacc 产物里有
 > `.shared .align 4 .u32 __shared_A_$_0;`（标量，不是 `.b8` 数组）+ `st.shared.u32 [__shared_A_$_0], %r`
@@ -201,11 +213,13 @@
 > 是 ptxas 实现细节 → 必须实测）；`mov`+`add` 的链整体折成带偏移的 `STS`；
 > **动态 shared（`.extern .shared`）走 uniform register**（`ULDC UR4, c[0x0][0x160]` +
 > `STS [UR4]`），ctxas 现在没有这条路径。
-> **量法已固化成脚本**：`tests/scripts/lower_coverage.py`（ctest `lower_coverage`，基线 22）。
+> **量法已固化成脚本**：`tests/scripts/lower_coverage.py`（ctest `lower_coverage`，
+> 基线 **50** —— 现值以 `tests/CMakeLists.txt` 里的 `--baseline` 为准，别在文档里抄第二份）。
 > 新指令落地后**同步改 CMakeLists 里的 `--baseline` 与本节数字**，否则这条会红 —— 这是故意的。
 
-> ⚠️ **能 lower 的 22 个仍要当心**：`setp.*.s64` / `sub.s64` / `st.global.f64` 等**其它** 64 位
-> 形态仍是明确报错（只做了 `add.s64/u64`）；`add.s64` 现在是真的（进位两半）。
+> ⚠️ **能 lower 的 50 个仍要当心**：**其它** 64 位形态（`mul.lo.s64` / `st.global.f64` /
+> `setp.*.f64`…）仍是明确报错；已做的 64 位只有 `add` / `sub` / `neg` / `shr` / `setp` /
+> `cvt` / `mul.wide`（`add.s64` 是真两半 —— 进位走 P6）。
 
 > ⚠️ **全局符号做地址（`g_counter` 等）没做**（2026-12-19 调研后放弃）：
 > `ld.global.u32 %r2, [g_counter]` / `st.global.u32 [g_counter], %r3` ——

@@ -35,6 +35,7 @@ target_compile_definitions(test_sass_encode PRIVATE
 # ---- CLI 集成 ----
 set(CTXAS_CASES "${CMAKE_CURRENT_SOURCE_DIR}/cases")
 set(CTXAS_CLI_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_cli_diag.sh")
+set(CTXAS_CLI_ORDER_SCRIPT "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check_diag_order.sh")
 
 add_test(NAME cli_version COMMAND ctxas --version)
 set_tests_properties(cli_version PROPERTIES PASS_REGULAR_EXPRESSION "ctxas 0\\.1\\.")
@@ -94,6 +95,16 @@ add_test(NAME cli_check_ld_space
     COMMAND sh "${CTXAS_CLI_SCRIPT}" "$<TARGET_FILE:ctxas>" 1
             "ld\\.global\\.u32 用的是 \\.global 地址空间，而 __shared_A_.+ 声明在 \\.shared 段"
             check "${CTXAS_CASES}/bad_ld_space.ptx")
+
+# 多条诊断时的**输出顺序与计数**（M0 最后一条口径）：`multi_diag.ptx` 一次命中六条规则，
+# 顺序恒为 R1→R2→R3→R5→R4→R6 —— **不是按行号排的**（R6 那条的 57 比 R4 的 94 小），
+# 所以「改成按行号排序」或「规则顺序被调换」都会被这条抓红。
+# 第 3 个参数是期望的**行号序列**（改 multi_diag.ptx 就必须同步改它，这是故意的）。
+add_test(NAME cli_check_diag_order
+    COMMAND sh "${CTXAS_CLI_ORDER_SCRIPT}" "$<TARGET_FILE:ctxas>"
+            "${CTXAS_CASES}/multi_diag.ptx"
+            "105 20 52 57 65 72 74 77 94 57"
+            --arch=sm_89)
 
 # 循环的数值端到端：循环体里的寄存器复用 + **负偏移 BRA** 都要在真机上对。
 # `min_loop.ptx` 出 45（sum 0..9）。修「区间法回收仍活着的 vreg」之前是 0。

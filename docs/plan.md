@@ -311,8 +311,8 @@ ELF 的接受度（这是 S1，还没做）；`ptxas` 在禁网环境下的许�
 > 免得两处各写一份清单再漂移）。
 
 - [x] 建仓决策（§9 Q3）→ **已定：独立 git 仓**；`AGENTS.md` / `CHANGELOG.md` / `Makefile` / CI 齐备
-- [x] M0 的规则表 → `docs/rules.md`（R1/R2 已实现；R3–R6 待做，见 TODO.md）
-- [ ] M1 的 CMake 钩子（`hacc_add_ctxas_test()`）—— **未开工**，是 M0 之后的下一步
+- [x] M0 的规则表 → `docs/rules.md`（**R1–R6 全部已实现**；逐条状态与判据见该文件与 TODO.md）
+- [x] M1 的 CMake 钩子（`hacc_add_ctxas_test()`）—— 已完成（2026-12-12，hacc 侧 5 条）
 - [x] **S1（cubin 容器可自产）** —— 2026-12-09 通过（`spike/cubin-s1/`）
 - [x] **S2（差分定位字段）** —— 2026-12-09（`spike/sass-s2/`）。已定位 opcode / 寄存器 / 立即数 /
       常量偏移 / LOP3 LUT / IADD3 取反位；并发现「共享编码」能显著压缩枚举量

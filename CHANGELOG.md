@@ -7,6 +7,14 @@
 
 ### Added
 
+- **多条诊断的输出顺序与计数钉住了（M0 收尾）**（2026-12-22）—— 新增
+  `tests/cases/multi_diag.ptx`（基底 `e2e_cp_async.ptx`，六条规则各注入一处 → **10 条**诊断）
+  + `tests/scripts/check_diag_order.sh`（断行号**序列**逐项相等 + 末行 `ctxas: N 个问题`），
+  ctest `cli_check_diag_order`。顺序恒为 R1→R2→R3→R5→R4→R6（**按规则、不按行号** ——
+  R6 那条的 57 比 R4 的 94 小，所以「改成按行号排序」或「规则顺序被调换」都会红）。
+  反向验证两次：R4/R6 对调 → 序列红；汇总行挪到诊断之前 → 末行断言红。`make check`
+  62 → **63**。
+
 - **设备调用的 PTX 级内联**（2026-12-21，`spike/call/`）—— `src/codegen/inline_calls.cpp`：
   entry 里每个 `call.uni` 的 callseq 块整块换成 callee 的体（寄存器加 `d<k>` 前缀；
   `ld.param` → `mov`、`st.param [func_retval0]` → `mov` 到调用方 retval 目的地、`ret` 丢掉）。

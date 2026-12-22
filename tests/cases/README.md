@@ -12,6 +12,7 @@
 | `extern_undefined.ptx` | 人工注入 | R1 负例：`.extern .func` 未定义却被调用 |
 | `unknown_mnemonic.ptx` | 人工注入（基底同上） | R3 负例：`shl.b32` → `shll.b32`，期望 1 条「未知指令 shll」 |
 | `gate_too_low.ptx` | 人工注入（基底 `hacc/build/tests/e2e_cp_async.ptx`） | R5 负例：`.target sm_80` → `sm_75`，期望 5 条「需要 .target sm_80 或更高」 |
+| `multi_diag.ptx` | 人工注入（基底同上） | **输出顺序口径**：六条规则各注入一处 → 10 条诊断，顺序恒为 R1→R2→R3→R5→R4→R6（判据 `../scripts/check_diag_order.sh`，期望行号序列写在 `tests/CMakeLists.txt`） |
 
 ## `min_*.ptx`：手写的最小 kernel（**不是**校验规则的正例）
 
