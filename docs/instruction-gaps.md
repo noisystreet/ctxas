@@ -5,8 +5,10 @@
 > 本文件回答「**缺哪些**」；「**能编过几个**」的门禁仍是
 > `tests/scripts/lower_coverage.py --baseline 50` —— 那条才是门禁，本文件**不设基线**
 > （每落地一条指令，这里的数字都会变）。
-> 查语义用 `agent_space/ptx-isa-9.5.md`（PTX ISA 9.5 正文，**工作区文档、不在版本控制**）：
-> 表里的「ISA §」就是它的章节号。
+> 查语义用 **NVIDIA 官方《PTX ISA》9.5**（原文：
+> <https://docs.nvidia.com/cuda/parallel-thread-execution/index.html>）。
+> 本工作区有一份它的 Markdown 全文快照 `agent_space/ptx-isa-9.5.md`（**不在版本控制**，
+> 2026-12-19 抓取）—— 表里的「ISA §」两边**章节号一致**（快照就是官方单页正文转的）。
 
 ## 1. 一句话
 
@@ -26,7 +28,8 @@
 - **产物**：有多少个产物撞上这一类；**处**：共多少处语句（同产物多处重复计）。
 - **首错**：这一类是几个产物的**第一条**错误 —— 就是 `lower_coverage.py` 的阻塞分布，
   「做完这一条能涨多少」看这一列。
-- **ISA §**：`agent_space/ptx-isa-9.5.md` 的章节号（`9.7.x.y` 是 `# 9. Instruction Set` 的子节）。
+- **ISA §**：NVIDIA 官方《PTX ISA》9.5 的章节号（`9.7.x.y` 是 `9.7. Instructions` 的子节）；
+  线上文档与本地快照 `agent_space/ptx-isa-9.5.md` 编号一致，按号即可查。
 - 标**级联**的不是独立缺口：它是「替换语句再扫」的次生报错，修掉前置就消失。
 
 ## 3. 结构性缺口（9 类 / 90 处 / 首错 13）
