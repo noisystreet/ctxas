@@ -5,7 +5,7 @@
 > - **目的**：搞清楚 PTX → SASS → cubin 这条链怎么走通，以及每一步的编码细节。
 >   结论都留在 `spike/`，各带复现脚本与实测输出。
 > - **不用于生产**：没经过真实负载、边界条件、并发、长时间运行的检验。
->   已知缺口与未实现的部分见 `docs/mb-gaps.md`。
+>   已知缺口与未实现的部分见 `docs/instruction-gaps.md` 与 [docs/TODO.md](docs/TODO.md)。
 > - **不保证兼容性**：CLI 参数、`Insn` 结构、golden 表格式、SASS 编码常量
 >   都可能在下一次提交里改掉，不做弃用周期，不提供迁移说明。
 >   依赖它等于接受随时跟着改。
@@ -43,15 +43,16 @@
 | --- | --- | --- |
 | M0 | PTX 解析 + 语义校验 | **规则面完成**：R1–R6（规则表见 docs/rules.md） |
 | M1 | 与 hacc 质量门接线 | **已完成**：4 条产物各一份语义校验 + 1 条负向注入，见 `hacc:tests/CMakeLists.txt` |
-| M2 | cubin 产出（指令选择 / 寄存器分配 / ELF 打包） | 主体跑通，已上机验证（覆盖范围有限，见 `spike/`） |
+| M2 | cubin 产出（指令选择 / 寄存器分配 / ELF 打包 / device call 真 ABI） | 主体跑通，已上机验证（覆盖范围有限，见 `spike/`） |
 | M3 | 借驱动 JIT + 缓存 | 未开工（与 M2 互斥） |
 
 **这里只写粗粒度阶段，不抄「实现了哪几条指令」「哪几条规则」这类细节** ——
 数字和清单会随每次提交漂，抄一份就是漂移源。具体进度以这两处为准：
 
 - 校验规则： [docs/rules.md](docs/rules.md)
-- 指令编码的已解 / 未解： [docs/mb-gaps.md](docs/mb-gaps.md)（已实现哪些 `Op` 看
-  `src/sass/instruction.hpp` 的枚举本身）
+- `lower` 还缺什么： [docs/instruction-gaps.md](docs/instruction-gaps.md)（数字由
+  `tests/scripts/lower_gaps.py` 产出）；已实现哪些 `Op` 看 `src/sass/instruction.hpp`
+  的枚举本身
 
 已核过的事实（都有脚本 + 实测输出，见 [`spike/`](spike/)）：
 
@@ -184,23 +185,18 @@ ctxas/
 │   └── support/check.hpp           极简单测宏（不引框架）
 ├── tools/check_markdown_width.py   文档行宽检查（挂进 check 与 pre-commit）
 ├── spike/                          探针：结论的证据，**刻意入库**（AGENTS 纪律 ⑦/⑧）
-│   ├── ptxas-feasibility/          ptxas 角色 / LLVM 捷径 / cubin 结构
-│   ├── cubin-s1/                   S1：自打包 cubin 的驱动接受度
-│   ├── sass-s2/                    S2：SASS 字段布局差分（opcode/寄存器/立即数/LOP3 LUT）
-│   ├── word3/                      word3 调度字：固定值是否可用（结论：可用）
-│   ├── sass-golden/                ptxas 实测字节 → tests/golden/sass/（单测不调 nvcc）
-│   ├── sass-mem/                   LDG/STG 字段定位（STG 与 LDG 的字段位置不同）
-│   ├── e2e-simple/                 我们编的 .text 塞进真实容器、跑驱动（数值正确）
-│   │                               （`run_e2e.py --ptx` = 完整链路 + 数值断言）
-│   ├── call/                       device call 真 ABI 的规格与 e2e 用例
-│   ├── call-params/                形参 >2 / `.b64` 形参 / `.b64` 返回值 / 嵌套 的 probe
-│   ├── st-generic/                 generic store `st.u32` → `ST.E`（与 STG.E 只差 opcode 1）
-│   ├── sass-regop/                 寄存器源编码 + round-trip 验证（编→nvdisasm 解）
-│   ├── sass-pred/                  ISETP 比较码定位（含「改字节让 nvdisasm 判定」的手法）
-│   ├── mb-branch/                  BRA 的谓词/偏移字段，以及为何要两遍改造
-│   ├── m-c-minimal/                M2-c 的最小容器实验
-│   ├── e2e-if/                     带 if 的 kernel 走完整链路（PTX → cubin → nvdisasm）
-│   └── nv-info/                    .nv.info 格式探查（MAXREG 已定位，其余未解）
+│   ├── README.md                   探针总索引（每个 spike 一行结论 + 复现方式）
+│   ├── ptxas-feasibility/ · cubin-s1/ · m-c-minimal/ · nv-info/
+│   │                               ptxas 角色、驱动接受度、最小容器、`.nv.info` 格式
+│   ├── sass-s2/ · word3/ · sass-golden/ · sass-mem/ · sass-local/ · sass-shared/
+│   │                               SASS 字段布局 / 调度字 / golden 来源 / 各类访存
+│   ├── sass-pred/ · mb-branch/ · sass-regop/ · sass-s2r/ · sass-bar/
+│   │                               谓词、分支两遍改造、寄存器源、S2R、bar
+│   ├── e2e-simple/                 自产 .text 塞进真实容器跑驱动（`run_e2e.py --ptx`）
+│   ├── e2e-if/                     带 if 的 kernel 走完整链路
+│   ├── call/ · call-params/ · st-generic/
+│   │                               device call 真 ABI；形参 >2 / `.b64` / 嵌套；`st.u32`→`ST.E`
+│   └── （其余：instruction-set / feature-gates / operand-arity / cvta-fold / shr … 见索引）
 └── .github/workflows/ci.yml        CI（本仓不依赖 GPU/toolkit，故可跑全套）
 ```
 
@@ -238,7 +234,8 @@ ctxas/
 - [docs/plan.md](docs/plan.md) — 分期（M0–M3）、S1–S3 门禁、风险、开放问题
 - [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) — 模块边界、数据模型、Open Decisions
 - [docs/rules.md](docs/rules.md) — 规则表与反向验证记录
-- [docs/instruction-gaps.md](docs/instruction-gaps.md) — **`lower` 的指令缺口登记**（39 类，含 ISA 章节号）
+- [docs/instruction-gaps.md](docs/instruction-gaps.md) — **`lower` 的指令缺口登记**
+  （缺哪些形态、按 ISA 章节；数字可重跑）
 - [spike/ptxas-feasibility/README.md](spike/ptxas-feasibility/README.md) — ptxas 可行性三条结论
 - [spike/cubin-s1/README.md](spike/cubin-s1/README.md) — S1 结果矩阵 + 最小必需段集
 - [spike/sass-s2/README.md](spike/sass-s2/README.md) — S2 字段布局 + 对 M-a 的判据
@@ -253,7 +250,7 @@ ctxas/
 - [spike/sass-pred/README.md](spike/sass-pred/README.md) — ISETP/谓词字段 + 控制流为何要独立立项
 - [spike/mb-branch/README.md](spike/mb-branch/README.md) — BRA 编码（谓词 / 偏移 / 两遍改造）
 - [spike/e2e-if/README.md](spike/e2e-if/README.md) — 带 if 的 kernel 端到端，含与 ptxas 的形态对照
-- [docs/mb-gaps.md](docs/mb-gaps.md) — 指令编码缺口（setp / f32 / 容器打包等）与已解部分
+- [docs/mb-gaps.md](docs/mb-gaps.md) — M-b 能力盘点（**2026-12-12 的快照**，保留当时的判断与踩坑；别当进度读）
 - [docs/adding-an-instruction.md](docs/adding-an-instruction.md) — **加一条 SASS 指令的检查单**
   （改哪几个文件、怎么验、反向验证怎么做）
 - [spike/nv-info/README.md](spike/nv-info/README.md) — .nv.info 格式（M-c 的前置）
@@ -267,12 +264,3 @@ ctxas/
 **不含 LLVM exception**（与 `hacc` 的 `Apache-2.0 WITH LLVM-exception` 不同）：那条例外是为
 「把本软件嵌进 Object 形式再分发」以及 GPL 混合场景准备的，而本仓**不链、不派生 LLVM 代码**，
 纯 Apache-2.0 更贴实际。若将来并入 hacc、或需要与 LLVM 混合分发，需重新评估。
-
-## 尚未完成
-
-- ~~建仓决策~~：已 `git init` 并推到 `github.com:noisystreet/ctxas`（`main`）。
-- ~~M0 的 R3 / R5 与 M1 接线~~：2026-12-12 完成 —— R3 白名单来自 98 个 hacc 产物的普查，
-  R5 的 13 条门槛全部用 ptxas 实测，M1 在 hacc 侧接了 4 条产物 + 1 条负向注入。
-- **逐条待办以 [docs/TODO.md](docs/TODO.md) 为准**（活清单）：当前在做的是
-  `lower` 的指令覆盖（见 [docs/instruction-gaps.md](docs/instruction-gaps.md)）、
-  多 `.text.*` 的符号/`.nv.info` 下标，以及 `hacc` 更多产物的 e2e。
