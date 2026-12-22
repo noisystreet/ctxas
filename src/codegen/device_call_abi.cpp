@@ -152,16 +152,6 @@ bool params_ok(const FuncDef& f) {
     return true;
 }
 
-// 体里有 `st.param.b64 [func_retval0]` —— 64 位返回值：**还没做**（返回值约定是 R0 一个号）。
-bool body_has_retval64(const std::vector<Tok>& t, const FuncDef& f) {
-    for (std::size_t k = f.open + 1; k < f.close; ++k) {
-        if (t[k].text == "st.param.b64") {
-            return true;
-        }
-    }
-    return false;
-}
-
 // 体里还有 `call.uni`（嵌套调用）。
 bool body_has_call(const std::vector<Tok>& t, const FuncDef& f) {
     for (std::size_t k = f.open + 1; k < f.close; ++k) {
@@ -246,7 +236,10 @@ bool callee_st_retval(const std::vector<Tok>& t, std::size_t& i, const FuncDef& 
         bracket_name(t[i + 2].text) != "func_retval0") {
         return false;
     }
-    emit(out, t[i].line, {"mov.b32", "%pin1", ",", rename_reg(t[i + 5].text, f.prefix), ";"});
+    // `.b64` 返回值：**R0、R1 两个号**（与 `.b64` 形参同一套号）；`mov.b64` 由 lower 拆两条。
+    const bool wide = t[i].text.find("64") != std::string::npos;
+    emit(out, t[i].line,
+         {wide ? "mov.b64" : "mov.b32", "%pin1", ",", rename_reg(t[i + 5].text, f.prefix), ";"});
     i += 6;
     return true;
 }
@@ -373,7 +366,8 @@ bool caller_ld_retval(const std::vector<Tok>& in, std::size_t& i, std::vector<To
         return false;
     }
     const std::string dst = rename_reg(in[i + 1].text, prefix);
-    emit(out, in[i].line, {"mov.b32", dst, ",", "%pin1", ";"});
+    const bool wide = in[i].text.find("64") != std::string::npos;
+    emit(out, in[i].line, {wide ? "mov.b64" : "mov.b32", dst, ",", "%pin1", ";"});
     i += 6;
     return true;
 }
@@ -431,10 +425,6 @@ bool collect_funcs(const std::vector<Tok>& in, std::vector<FuncDef>& funcs, std:
             return false;
         }
         f.prefix = "f" + std::to_string(funcs.size() + 1) + "_";
-        if (body_has_retval64(in, f)) {
-            error = "device call ABI：64 位返回值还没做（" + f.name + "）";
-            return false;
-        }
         f.nested = body_has_call(in, f);
         f.ret_slot = f.nested ? ++slots : 0;
         funcs.push_back(f);

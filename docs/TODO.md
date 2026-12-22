@@ -518,8 +518,14 @@
         k=0x0b / $k$user=0x0c / $k$forward_use=0x0d，`.nv.info` 里引的就是这三个。
         判据 `test_nv_info: test_module_nv_info_matches_ptxas_bytes`（**逐字节**对 ptxas 的
         48 字节样本 + 无 callee 36 字节 + regcount=0 → 24 字节）。
-      **下一步**：① 64 位返回值；② `hacc` 的更多产物；③ 容器 `.nv.info` 的 sh_type 现在
-        是 NULL（driver 没抱怨，但 ptxas 是 CUDA_INFO）—— 待核。
+      - ✅ **`.b64` 返回值**（2026-12-22）—— `st.param.b64 [func_retval0]` / `ld.param.b64
+        [retval0]` → `mov.b64`（占 **R0、R1**，与 `.b64` 形参同一套号）。去掉了那条
+        「64 位返回值还没做」的报错。
+        真机：`spike/call-params/p64ret.ptx`（callee 把 `.b64` 形参原样当返回值还回来，
+        带分支 → ABI；entry 用返回值当地址写 4242）→ **✅ 4242**。
+        判据 `check_device_call_abi_ret64`（callee 写 R0/R1 一对、caller 从 R0/R1 读一对）。
+      **下一步**：① `hacc` 的更多产物；② 容器 `.nv.info` 的 sh_type 现在是 NULL（driver 没
+        抱怨，ptxas 是 CUDA_INFO）—— 待核；③ 嵌套 callee 里带 `.b64` 形参（未验）。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

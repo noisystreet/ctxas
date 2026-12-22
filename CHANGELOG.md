@@ -7,6 +7,10 @@
 
 ### Added
 
+- **`.b64` 返回值**（2026-12-22）—— `st.param.b64 [func_retval0]` / `ld.param.b64 [retval0]`
+  → `mov.b64`（占 R0、R1）。真机 `spike/call-params/p64ret.ptx` → ✅ 4242；判据
+  `check_device_call_abi_ret64`。
+
 - **模块级 `.nv.info` 重写**（2026-12-22）—— `build_module_nv_info()`：每 12 字节一条
   `04 <attr> <size=8> <sym:u32> <value:u32>`（`0x2f` REGCOUNT / `0x11` FRAME_SIZE /
   `0x12` MIN_STACK_SIZE），按重建后的新符号下标写（callee 各一条 FRAME_SIZE）。
