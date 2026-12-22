@@ -25,6 +25,15 @@
   （并补一条 `.reg .b64 %gq1;` 中间声明）→ **覆盖率 50 → 51**（`--baseline` 同步）、
   缺口表 300 → **268 处**；判据 `check_global_symbol_address` + `u32_global_e2e` 改成
   两条路都读（`out[0] = g+g+1` = **201**）；反向验证：关掉改写 → 形态 4 断言 + e2e 红。
+  再续 **`.const`（`c[0x3]`）**：`cubin/globals.cpp` 加 `build_const_sections`（`.nv.constant3`，
+  **无重定位**）+ `--consts=name:size:align[:init]`；`ld.const.*` → `MOV Rd, c[0x3][off]`
+  （`emit_ld_const` + `collect_const_offsets`）；顺带**订正 bank 字段的位域** —— 它是
+  w1 的 **bit22..25 且就是 bank 原值**（早先记的「bit24..31、`c[0x4]`→1」只是可见半截：
+  `1<<24 == 4<<22`；`c[0x3]` = `3<<22` = 0x00c00000，ptxas 的 `FMUL R5, R0, c[0x3][0x0]` 实测）。
+  判据：golden `global_cbank` 多一行 + `check_ld_const` + 真机 `u32_const_e2e`
+  （`--consts=c_scale:4:4:0x41200000` → 10.0f 平方 = 100.0f = 1120403456）；反向验证：
+  bank 3 的字段写 0 → golden + e2e 红（结果 0）。**覆盖率 51 → 52**、`--baseline 52`、
+  缺口表 268 → **267 处**；`make check` 64 → **65**。
 
 - **全局变量区（`c[0x4]`）的 spike 结论**（2026-12-22，`spike/cubin-global/`）——
   TODO ⑥ 的规格量完了（上一次是「试 115 行后回滚」，这次先量后写）。新增 `probe.py`

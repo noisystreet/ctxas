@@ -142,8 +142,13 @@
       ✅ 同轮还做了**符号直接做地址**（`ld/st.global [g_cnt]`）：token 级改写成
       `mov.u64 %gq1, g_ctr; ld ... [%gq1]`（`lower_mem.cpp: resolve_global_addrs`，
       自带 `.reg .b64 %gq1;` 声明）→ **覆盖率 50 → 51**、缺口表 333 → 300 → **268 处**。
-      ⚠️ 还剩：`.const` 的 `c[0x3]`、`.nv.global`（NOBITS）那一档没做（不带初值的也写进
-      `.nv.global.init`）。
+      ✅ 再接 `.const`（2026-12-22 三连）：`.nv.constant3`（**无重定位**）+ `--consts=`；
+      `ld.const.*` → `MOV Rd, c[0x3][off]`；bank 字段的真相是 **w1 bit22..25 = bank 原值**
+      （`c[0x4]` 的 `1<<24` 就是 `4<<22`；`c[0x3]` = `3<<22` = 0x00c00000，ptxas 的
+      `FMUL R5, R0, c[0x3][0x0]` 实测）→ **覆盖率 51 → 52**、缺口表 → **267 处**。
+      判据：golden `global_cbank` 加一行 `MOV R3, c[0x3][0x0]` +
+      `test_lower` 的 `check_ld_const` + 真机 `u32_const_e2e`（10.0f 平方 → 100.0f）。
+      ⚠️ 还剩：`.nv.global`（NOBITS）那一档没做（不带初值的也写进 `.nv.global.init`）。
       ⚠️ **坑**：有全局变量时不能把那几个「可丢段」丢成 SHT_NULL（丢了 `cuModuleLoadData` 报
       **200**；无全局时同样丢法没事）—— 根因未查，现在 `--globals` 时按不丢走。
       下面的旧记录保留：
@@ -164,7 +169,7 @@
 
 > **覆盖率的量法（2026-12-22 复测）**：把 hacc `build/` 下
 > **86 个带 `.entry` 的 kernel** 喂 `ctxas lower`，只看**第一条**错误 ——
-> **51 个能 lower（59%）**。全部自带 `--baseline`。
+> **52 个能 lower（60%）**。全部自带 `--baseline`。
 > （分母已剔掉 13 个没有 `.entry` 的 spike 产物 —— 它们**永远过不了**，`lower_coverage.py`
 > 现在单独报数；老写法 `37/99` 里含 13 个不可能项。）
 > （`cvta.to.global`+`ld.global` 1 → 6 → `mul.wide` 6 → 13 → 64 位算术改成报错 13 → 6 →
@@ -177,7 +182,7 @@
 > `max/min.s32/u32`（IMNMX）**35 → 36** → `mov.pred` **36 → 37** → `fma.rn.f32` **37 → 38** →
 > `mul.lo.s32` **38 → 39** → `abs`+`selp` **39 → 41** → `prmt`+`shf.wrap` **41 → 43** → F2I **43 → 45** →
 > FSETP+`abs.f32` **45 → 46** → `sub.s64` **46 → 47** → `setp.*.s64` **47 → 49** →
-> device call 内联 **49 → 50** → 全局变量区（`c[0x4]`）**50 → 51**。
+> device call 内联 **49 → 50** → 全局变量区（`c[0x4]`）**50 → 51** → `.const`（`c[0x3]`）**51 → 52**。
 > 后六步里前五步是**阻塞下移**（谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、
 > `mov` reg 4→0、mad 5→0），**最后一步是真解锁**：`tests/e2e_incrdecr` +
 > `spike_gaps/incrdecr_e2e`（`cvt.rn.f32.s32`）、`tests/template_device_naming`

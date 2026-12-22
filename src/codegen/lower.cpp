@@ -1879,6 +1879,7 @@ bool collect_pass(const std::vector<Token>& tokens, const EntryLoc& loc, RangeTa
                   Emitter& collector, std::string& error) {
     collector.set_shared_offsets(collect_shared_offsets(tokens, loc.body, loc.body_end));
     collector.set_global_slots(collect_global_slots(tokens));
+    collector.set_const_offsets(collect_const_offsets(tokens));
     collector.set_local_size(collect_local_size(tokens));
     collector.collect_into(&ranges);
     if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, collector, error)) {
@@ -1960,6 +1961,7 @@ Lowered lower_entry(const std::vector<Token>& in_tokens) {
     Emitter emitter(regs, params);
     emitter.set_shared_offsets(collect_shared_offsets(resolved, loc.body, loc.body_end));
     emitter.set_global_slots(collect_global_slots(resolved));
+    emitter.set_const_offsets(collect_const_offsets(resolved));
     emitter.set_local_size(collect_local_size(resolved));
     // 谓词按生命期分配（池 P0..P5）—— 谓词池只有 6 个，按「一个 %p<N> 占一个全程」
     // 装不下（LLVM 后端会声明 `%p<9>` / `%p<25>`）。复用死掉的号。

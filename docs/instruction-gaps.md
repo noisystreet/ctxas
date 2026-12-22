@@ -12,11 +12,11 @@
 
 ## 1. 一句话
 
-85 个真 hacc 产物里 **51 个能 lower（60%）**、**34 个卡住**；这 34 个一共
-**38 类**不支持的形态（**268 处**）：**结构性 8 类**（25 处、首错 7）+
+85 个真 hacc 产物里 **52 个能 lower（61%）**、**33 个卡住**；这 33 个一共
+**37 类**不支持的形态（**267 处**）：**结构性 7 类**（24 处、首错 6）+
 **指令级 30 类**（243 处、首错 27）。
-（2026-12-22 ⑥ 两轮：`mov.u64 %rd, g_*` 落地 → 333 处；「符号直接做地址」落地 →
-268 处、覆盖率 50 → **51**。）
+（2026-12-22 ⑥ 三轮：`mov.u64 %rd, g_*` → 333 处；「符号直接做地址」→ 268 处（50 → 51）；
+`.const` 的 `c[0x3]` → 267 处（51 → **52**）。）
 
 ⚠️ **分母里的一个噪声**：`hacc/build/tests/ctxas_negative_mnemonic.ptx` 是 hacc 的
 **负向测试产物**（`check_ctxas_negative.sh` 把 `ld.param.u64` 改写成 `lld.param.u64`），
@@ -34,11 +34,10 @@
   线上文档与本地快照 `agent_space/ptx-isa-9.5.md` 编号一致，按号即可查。
 - 标**级联**的不是独立缺口：它是「替换语句再扫」的次生报错，修掉前置就消失。
 
-## 3. 结构性缺口（8 类 / 25 处 / 首错 7）
+## 3. 结构性缺口（7 类 / 24 处 / 首错 6）
 
 | 缺口 | 形态（例） | 产物 | 处 | 首错 | 归到哪 |
 | --- | --- | --- | --- | --- | --- |
-| `.const` 符号做地址 | `ld.const.f32 %f2, [c_scale];`（报「未知参数」） | 1 | 1 | 1 | 同上（常量 bank；`ld.const` 归 ISA §9.7.10.8） |
 | 动态 shared（`.extern .shared`） | `mov.u64 %rd6, s_dyn;` | 1 | 1 | 1 | ptxas 走 uniform register（`ULDC UR4, c[0x0][0x160]` + `STS [UR4]`，见 `spike/shared-symbol/`）；ctxas 没有 uniform 通路 |
 | device call ABI：外部函数 | `call.uni (retval0), vprintf, (…)` | 2 | 2 | 2 | **TODO ④**：`CALL.REL.NOINC` + param bank + `RET` + cubin 多 `.text`（ISA §9.7.14.5） |
 | device call ABI：递归 / shapes | 实参 `paramN` 没有 `st.param` 赋值 | 2 | 2 | 2 | 同上 —— PTX 级内联救不了递归 |
@@ -120,7 +119,6 @@ python3 tests/scripts/lower_coverage.py build/ctxas --baseline 50
 | device call ABI：外部函数（vprintf） | +2 | 2 | 与下面那条同一件工程 |
 | device call ABI：递归 / shapes | +2 | 2 | 同上 |
 | `sqrt.rn.f32` | +2 | 2 | 单条（ISA §9.7.3.15） |
-| `.const` 符号做地址 | +1 | 1 | 与上一条同一个容器改动 |
 | `mov.f32` / `ld.global.nc` / `%SP` / `mul.lo.s64` / `trap` | +1 each | 1 | 单条，成本低 |
 
 **建议顺序**：① `.const` 的 `c[0x3]`（容器路子同 ⑥，还没做）→

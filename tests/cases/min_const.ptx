@@ -1,0 +1,28 @@
+//
+// `.const` 变量（`ld.const.f32 %f1, [c_scale]`，2026-12-22）：读 `.nv.constant3` 的初值
+// 10.0f（`--consts=c_scale:4:4:0x41200000`），平方后写回 `out[0]`
+// → 100.0f = **0x42C80000 = 1120403456**。
+// 与 `min_global.ptx` 一对：那一个是 `.global`（c[0x4]，**要重定位**），
+// 这一个是 `.const`（c[0x3]，**没有重定位**，数据直接在 `.nv.constant3` 里）。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .const .align 4 .f32 c_scale;
+
+.visible .entry k(
+	.param .u64 k_param_0,
+	.param .u32 k_param_1
+)
+{
+	.reg .b64 %rd<2>;
+	.reg .b32 %r<2>;
+	.reg .f32 %f<3>;
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.const.f32 %f1, [c_scale];
+	mul.rn.f32 %f2, %f1, %f1;
+	st.global.f32 [%rd1], %f2;
+	ret;
+}

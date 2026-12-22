@@ -1904,6 +1904,36 @@ void check_global_symbol_address() {
     CHECK(saw_stg);
 }
 
+// `.const` 变量（`ld.const.f32 %f1, [c_scale]`）→ `MOV Rd, c[0x3][0]`：
+// `.nv.constant3` 里的偏移（按声明顺序、按 align 对齐），**不是** `c[0x0]` 也不是 `c[0x4]`。
+void check_ld_const() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .const .align 4 .f32 c_scale;
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .f32 %f<3>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.const.f32 %f1, [c_scale];
+    st.global.f32 [%rd1], %f1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_const = false;
+    for (const std::string& line : got) {
+        saw_const = saw_const || line.find("c[0x3][0x0]") != std::string::npos;
+    }
+    CHECK(saw_const);
+}
+
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
 void check_global_slots_in_order() {
     const std::string ptx = R"PTX(
@@ -2330,6 +2360,7 @@ int main() {
     check_global_symbol_lowered();
     check_global_slots_in_order();
     check_global_symbol_address();
+    check_ld_const();
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();

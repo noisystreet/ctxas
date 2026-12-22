@@ -137,6 +137,10 @@ class Emitter {
     void set_shared_offsets(std::map<std::string, std::uint32_t> offsets) {
         shared_offsets_ = std::move(offsets);
     }
+    // `.const` 变量的段内偏移表（`collect_const_offsets` 的产物）。
+    void set_const_offsets(std::map<std::string, std::uint32_t> offs) {
+        const_offsets_ = std::move(offs);
+    }
     // 全局变量槽位表（`collect_global_slots` 的产物）—— `name` → `c[0x4]` 的槽号。
     void set_global_slots(std::map<std::string, std::uint32_t> slots) {
         global_slots_ = std::move(slots);
@@ -207,6 +211,9 @@ class Emitter {
                       std::string& why);
     bool emit_mov(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::string& why);
+    // `ld.const.<t> %x, [<.const 符号>]` → `MOV Rd, c[0x3][offset]`（`.nv.constant3`）。
+    bool emit_ld_const(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why);
     // `mov.u64 %rd, <全局变量>` → 地址从 `c[0x4]` 的槽里读（spike/cubin-global/ §6）。
     bool emit_mov_global(const std::vector<Token>& t, std::size_t begin, std::uint32_t slot,
                          std::string& why);
@@ -337,6 +344,8 @@ class Emitter {
     // 全局变量名 → `c[0x4]` 里的**槽号**（0,1,2…；地址槽偏移 = 槽号 * 8）。
     // 依据 `spike/cubin-global/`：槽按**声明顺序**排，每槽 8 字节（64 位地址）。
     std::map<std::string, std::uint32_t> global_slots_;
+    // `.const` 变量名 → `.nv.constant3` 里的字节偏移（`ld.const` 读 c[0x3] 用它）。
+    std::map<std::string, std::uint32_t> const_offsets_;
     // 谓词分配结果：`%p<N>` 的 N → 物理谓词号（0..5）。空 = 还没分配（走老路径）。
     std::map<int, int> pred_alloc_;
     // local 段总大小（已对齐 8）—— `mov.u64 %SPL, <local 符号>` 发栈帧分配时用。
@@ -398,6 +407,8 @@ int fallback_reg(const RegInfo& info, int index);
 bool parse_addr_tok(const std::string& tok, std::string& reg_tok, std::uint32_t& offset);
 // 「全局符号直接做地址」的访存 → token 级改写成 `mov.u64 %gq1, <sym>; ld ... [%gq1];`。
 std::vector<Token> resolve_global_addrs(const std::vector<Token>& in);
+// `.const` 变量名 → `.nv.constant3` 里的字节偏移（按声明顺序、按 align 对齐）。
+std::map<std::string, std::uint32_t> collect_const_offsets(const std::vector<Token>& tokens);
 int vec_lanes(const std::string& type);
 bool collect_vec_regs(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                       std::vector<std::string>& dsts, std::size_t& close);

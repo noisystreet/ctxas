@@ -129,6 +129,14 @@ add_test(NAME u32_global_e2e
 set_tests_properties(u32_global_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
     ENVIRONMENT "CTXAS_E2E_GLOBALS=g_counter:4:4:100")
 
+# `.const` 变量（`c[0x3]`）：`out[0] = bits(c_scale * c_scale)`，初值 10.0f → 100.0f
+# = 0x42C80000 = 1120403456。`.nv.constant3` 由 `--consts=` 现场生成（**没有重定位**）。
+add_test(NAME u32_const_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_const.ptx" 0 1120403456)
+set_tests_properties(u32_const_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
+    ENVIRONMENT "CTXAS_E2E_CONSTS=c_scale:4:4:0x41200000")
+
 # 64 位乘法（mul.wide.s32 → IMAD.WIDE）：out[0] = low32(n * 5)，n=7 → 35。
 # 顺带钉住「64 位目的必须偶数对齐」—— 奇数起始的 R5:R6 实测 sync 700。
 add_test(NAME u32_mulwide_e2e
@@ -149,7 +157,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 51)
+            $<TARGET_FILE:ctxas> --baseline 52)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。

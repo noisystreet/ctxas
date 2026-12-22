@@ -452,9 +452,8 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
     // 前缀 → 处理函数（**加一条 = 加一行**；`ld.param.v*` 必须排在兜底的 `emit_ld_param` 前）。
     using Fn = bool (Emitter::*)(const std::vector<Token>&, std::size_t, std::size_t, std::string&);
     static const std::pair<const char*, Fn> kTable[] = {
-        {"ld.global.", &Emitter::emit_ld_global},
-        {"ld.shared.", &Emitter::emit_ld_shared},
-        {"ld.local.", &Emitter::emit_ld_local},
+        {"ld.const.", &Emitter::emit_ld_const},      {"ld.global.", &Emitter::emit_ld_global},
+        {"ld.shared.", &Emitter::emit_ld_shared},    {"ld.local.", &Emitter::emit_ld_local},
         {"ld.param.v", &Emitter::emit_ld_param_vec},
     };
     for (const auto& [prefix, fn] : kTable) {
@@ -498,6 +497,61 @@ bool Emitter::emit_ld_global(const std::vector<Token>& t, std::size_t begin, std
         return false;
     }
     insn.imm = offset;
+    insns.push_back(insn);
+    return true;
+}
+
+// `.const` 变量名 → `.nv.constant3` 里的字节偏移（按声明顺序、按 align 对齐）。
+// 形态：`.visible .const .align 4 .f32 c_scale;`（hacc 的 `e2e_const_mem`）。
+std::map<std::string, std::uint32_t> collect_const_offsets(const std::vector<Token>& tokens) {
+    std::map<std::string, std::uint32_t> out;
+    std::uint32_t offset = 0;
+    for (std::size_t i = 0; i + 3 < tokens.size(); ++i) {
+        if (tokens[i].text != ".const") {
+            continue;
+        }
+        std::size_t j = i + 1;
+        int align = 1;
+        j = skip_align(tokens, j, tokens.size(), align);
+        const std::string& name = tokens[j + 1].text;  // 类型之后的标识符
+        if (name.empty() || name[0] == '.' || !is_identifier(name)) {
+            continue;
+        }
+        if (align > 1 && (offset % static_cast<std::uint32_t>(align)) != 0) {
+            offset +=
+                static_cast<std::uint32_t>(align) - (offset % static_cast<std::uint32_t>(align));
+        }
+        out[name] = offset;
+        offset += 4;  // hacc 的 `.const` 都是 4 字节标量
+    }
+    return out;
+}
+
+// `ld.const.f32 %f2, [c_scale]` → `MOV Rd, c[0x3][offset]`。
+// 依据 `spike/cubin-global/` §1：`.const` 落在 `.nv.constant3`（无重定位）；bank 字段
+// 就是 3<<22（`encode.cpp: const_bank_field`）—— 实测 ptxas 的 `FMUL R5, R0, c[0x3][0x0]`
+// 的 w1 = 0x00c00000。ptxas 会把 `ld.const` 折进算术语（我们不折，先装寄存器）。
+bool Emitter::emit_ld_const(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why) {
+    const std::string& head = t[begin].text;
+    if (end - begin < 6 || t[begin + 3].text != "[" || t[begin + 5].text != "]") {
+        why = "ld.const 形态不认识：" + head;
+        return false;
+    }
+    const auto it = const_offsets_.find(t[begin + 4].text);
+    if (it == const_offsets_.end()) {
+        why = "ld.const 的符号不认识：" + t[begin + 4].text;
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::MovConst;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.imm = it->second;
+    insn.imm_is_const = true;
+    insn.const_bank = 3;
     insns.push_back(insn);
     return true;
 }

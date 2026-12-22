@@ -72,6 +72,8 @@ struct Header {
     //      先用 `build_global_sections()` 追加进段列表（build() 不替它加，因为 sh_link 的解析
     //      发生在传入的段列表上）。
     std::vector<GlobalVar> globals;
+    // `.const` 变量（`--consts=`）→ `.nv.constant3` + `OBJECT GLOBAL` 符号（无重定位）。
+    std::vector<GlobalVar> consts;
 };
 
 // 组 cubin。

@@ -50,6 +50,7 @@ constexpr const char* kUsage =
     "  ctxas patch-cubin <in.cubin> [-o <out.cubin>] [--param-size=N] [--kernel=NAME]\n"
     "  ctxas rebuild-cubin <in.cubin> -o <out.cubin> [--text FILE] [--keep-debug]\n"
     "      [--self-symtab] [--sm=N] [--params=8,4] [--globals=name:size:align[:init],...]\n"
+    "      [--consts=name:size:align[:init],...]\n"
     "\n"
     "退出码：0 通过 / 1 有诊断 / 2 用法或 IO 错误\n";
 
@@ -502,6 +503,8 @@ struct RebuildOptions {
     std::vector<ctxas::cubin::KernelParam> params;
     // `--globals=`：全局变量区（`c[0x4]`）。非空时会追加三个段并重建符号表。
     std::vector<ctxas::cubin::GlobalVar> globals;
+    // `--consts=`：`.const` 变量（`.nv.constant3`，`ld.const` 读它）。语法同 `--globals`。
+    std::vector<ctxas::cubin::GlobalVar> consts;
 };
 
 // 一项 `name:size:align[:init]`（`init` 可省 = 0，支持 0x 前缀）。
@@ -532,13 +535,15 @@ bool parse_one_global(const std::string& item, ctxas::cubin::GlobalVar& v, std::
     return true;
 }
 
-// `--globals=g_counter:4:4:100,g_cnt:4:4`（逗号分隔）。命中返回 true。
-bool apply_rebuild_globals(const std::string& arg, RebuildOptions& out, std::string* error) {
-    const auto v = option_value(arg, "--globals=");
+// `--globals=` / `--consts=` 共用：`name:size:align[:init]` 逗号分隔的一串。
+// 命中前缀返回 true（`out` 被填好）。
+bool apply_rebuild_var_list(const std::string& arg, const char* prefix,
+                            std::vector<ctxas::cubin::GlobalVar>& out, std::string* error) {
+    const auto v = option_value(arg, prefix);
     if (!v) {
         return false;
     }
-    out.globals.clear();
+    out.clear();
     std::size_t pos = 0;
     while (pos <= v->size() && !v->empty()) {
         const auto comma = v->find(',', pos);
@@ -547,7 +552,7 @@ bool apply_rebuild_globals(const std::string& arg, RebuildOptions& out, std::str
         if (!parse_one_global(v->substr(pos, len), gv, error)) {
             return false;
         }
-        out.globals.push_back(std::move(gv));
+        out.push_back(std::move(gv));
         if (comma == std::string::npos) {
             break;
         }
@@ -610,10 +615,8 @@ bool apply_rebuild_opt(const std::string& arg, RebuildOptions& out, std::string*
         apply_rebuild_params(arg, out)) {
         return true;
     }
-    if (arg.rfind("--globals=", 0) == 0) {
-        return apply_rebuild_globals(arg, out, error);
-    }
-    return false;
+    return apply_rebuild_var_list(arg, "--globals=", out.globals, error) ||
+           apply_rebuild_var_list(arg, "--consts=", out.consts, error);
 }
 
 bool is_option(const std::string& arg) {
@@ -695,6 +698,9 @@ bool replace_text(const RebuildOptions& opts, std::vector<ctxas::cubin::OutSecti
 // `.nv.constant4` 在 `.nv.constant0.<k>` 之前，`.nv.global.init` 在最后）。
 void append_global_sections(std::vector<ctxas::cubin::OutSection>& outs,
                             const std::vector<ctxas::cubin::GlobalVar>& globals) {
+    if (globals.empty()) {
+        return;
+    }
     auto extra = ctxas::cubin::build_global_sections(globals);
     std::size_t at = outs.size();
     for (std::size_t i = 0; i < outs.size(); ++i) {
@@ -710,6 +716,14 @@ void append_global_sections(std::vector<ctxas::cubin::OutSection>& outs,
             outs.insert(outs.begin() + static_cast<std::ptrdiff_t>(at), std::move(sec));
             ++at;
         }
+    }
+}
+
+// 变量区（全局 / 常量）的段：必须在 build() 之前进 outs（sh_link 的解析发生在传入的列表上）。
+void append_var_sections(std::vector<ctxas::cubin::OutSection>& outs, const RebuildOptions& opts) {
+    append_global_sections(outs, opts.globals);
+    for (auto& sec : ctxas::cubin::build_const_sections(opts.consts)) {
+        outs.push_back(std::move(sec));
     }
 }
 
@@ -731,7 +745,7 @@ int run_rebuild_cubin(const RebuildOptions& opts) {
     // `.nv.callgraph` / `.rel.debug_frame`）—— 实测：丢了 `cuModuleLoadData` 报 **200**
     // （无全局变量时同样丢法是 0）。根因未查清（见 spike/cubin-global/README.md §8），
     // 所以这里先按「不丢」走：多几百字节，能 load 是硬道理。
-    const bool keep = opts.keep_debug || !opts.globals.empty();
+    const bool keep = opts.keep_debug || !opts.globals.empty() || !opts.consts.empty();
     auto outs = ctxas::cubin::to_out_sections(raw, sections, keep);
     if (!replace_text(opts, outs, &error)) {
         // error 为空 = 已经自己打印过（尺寸不符那类「有诊断」），别再打一行空的。
@@ -746,10 +760,8 @@ int run_rebuild_cubin(const RebuildOptions& opts) {
     header.sm_version = opts.sm_version;
     header.params = opts.params;
     header.globals = opts.globals;
-    if (!opts.globals.empty()) {
-        // 段必须在 build() 之前进 outs（sh_link 的解析发生在传入的段列表上）。
-        append_global_sections(outs, opts.globals);
-    }
+    header.consts = opts.consts;
+    append_var_sections(outs, opts);
     const auto built = ctxas::cubin::build(std::move(outs), header);
     if (!built) {
         std::fprintf(stderr, "ctxas: 组装失败（段名重复或 link 指不到）\n");

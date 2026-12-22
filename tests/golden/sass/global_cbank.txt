@@ -5,3 +5,6 @@
 #   spike/cubin-global 的 global.cubin —— `MOV R2, c[0x4][0x0]` / `IMAD.MOV.U32 R3, RZ, RZ, c[0x4][0x4]`
 MOV R2, c[0x4][0x0]	027a020000000001000f000000c00f00
 IMAD.MOV.U32 R3, RZ, RZ, c[0x4][0x4]	247603ff00010001ff008e0700c00f00
+# `.const` 的 c[0x3]（bank 字段就在 w1 的 bit22..25：3<<22 = 0x00c00000）——
+# 实测 ptxas 的 `FMUL R5, R0, c[0x3][0x0]` w1=0x00c00000，同一个字段（见 encode.cpp）。
+MOV R3, c[0x3][0x0]	027a03000000c000000f000000c00f00

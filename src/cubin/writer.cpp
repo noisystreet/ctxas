@@ -34,6 +34,22 @@ void patch_global_relocs(std::vector<OutSection>& all, std::uint32_t first_index
 }
 
 // 全局变量：每个一条 `OBJECT GLOBAL`（`st_value` = `.nv.global.init` 里的段内偏移）。
+// `.const` 变量：一条 `OBJECT GLOBAL` 指到 `.nv.constant3`（`st_value` = 段内偏移）。
+void add_const_symbols(std::vector<Symbol>& syms, const std::vector<GlobalVar>& consts,
+                       std::uint16_t const_shndx) {
+    const auto slots = layout_globals(consts);
+    for (std::size_t i = 0; i < consts.size(); ++i) {
+        Symbol c;
+        c.name = consts[i].name;
+        c.bind = Bind::Global;
+        c.type = SymType::Object;
+        c.shndx = const_shndx;
+        c.value = slots[i].data_offset;
+        c.size = consts[i].size;
+        syms.push_back(c);
+    }
+}
+
 void add_global_symbols(std::vector<Symbol>& syms, const std::vector<GlobalVar>& globals,
                         std::uint16_t init_shndx) {
     const auto slots = layout_globals(globals);
@@ -54,15 +70,28 @@ bool has_section(const std::vector<OutSection>& sections, const char* name) {
                        [name](const OutSection& s) { return s.name == name; });
 }
 
-void rebuild_symbols(std::vector<OutSection>& all, const std::vector<GlobalVar>& globals) {
+// 变量区的段索引（1-based）：`first` = `.nv.global.init`、`second` = `.nv.constant3`。
+// （抽出来是因为往 rebuild_symbols 里塞两个 if 会把它的 CCN 顶到 11。）
+std::pair<std::uint16_t, std::uint16_t> var_section_indexes(const std::vector<OutSection>& all) {
+    std::pair<std::uint16_t, std::uint16_t> out{0, 0};
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        if (all[i].name == ".nv.global.init") {
+            out.first = static_cast<std::uint16_t>(i + 1);
+        }
+        if (all[i].name == ".nv.constant3") {
+            out.second = static_cast<std::uint16_t>(i + 1);
+        }
+    }
+    return out;
+}
+
+void rebuild_symbols(std::vector<OutSection>& all, const std::vector<GlobalVar>& globals,
+                     const std::vector<GlobalVar>& consts) {
     std::vector<Symbol> syms;
-    std::uint32_t n_funcs = 0;     // GLOBAL 里排在全局变量之前的 kernel 符号个数
-    std::uint16_t init_shndx = 0;  // `.nv.global.init` 的段索引
+    std::uint32_t n_funcs = 0;  // GLOBAL 里排在全局变量之前的 kernel 符号个数
+    const auto [init_shndx, const_shndx] = var_section_indexes(all);
     for (std::size_t i = 0; i < all.size(); ++i) {
         const auto& s = all[i];
-        if (s.name == ".nv.global.init") {
-            init_shndx = static_cast<std::uint16_t>(i + 1);
-        }
         if (s.name == ".shstrtab" || s.name == ".strtab" || s.name == ".symtab") {
             continue;
         }
@@ -87,6 +116,7 @@ void rebuild_symbols(std::vector<OutSection>& all, const std::vector<GlobalVar>&
         ++n_funcs;
     }
     add_global_symbols(syms, globals, init_shndx);
+    add_const_symbols(syms, consts, const_shndx);
     const auto blob = build_symtab(std::move(syms));
     patch_global_relocs(all, blob.first_global + n_funcs);
     for (auto& s : all) {
@@ -165,8 +195,8 @@ void maybe_rebuild_notes(const Header& header, std::vector<OutSection>& all) {
 // 包装一层：让 `build()` 的 CCN 不因这个开关增加。
 void maybe_rebuild_symbols(const Header& header, std::vector<OutSection>& all) {
     // 有全局变量就**必须**重建 symtab —— 否则没有 `OBJECT GLOBAL` 符号，重定位指不到东西。
-    if (header.rebuild_symtab || !header.globals.empty()) {
-        rebuild_symbols(all, header.globals);
+    if (header.rebuild_symtab || !header.globals.empty() || !header.consts.empty()) {
+        rebuild_symbols(all, header.globals, header.consts);
     }
 }
 
@@ -188,6 +218,9 @@ void sync_symtab_info(const std::vector<OutSection>& all, std::vector<std::uint3
 //   2. 有全局变量就必须有 `.nv.global.init`（调用方忘了 build_global_sections() → 宁可不写）。
 bool inputs_ok(const std::vector<OutSection>& sections, const Header& header) {
     if (sections.size() + 2 > detail::kMaxSections) {
+        return false;
+    }
+    if (!header.consts.empty() && !has_section(sections, ".nv.constant3")) {
         return false;
     }
     return header.globals.empty() || has_section(sections, ".nv.global.init");

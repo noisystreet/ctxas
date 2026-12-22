@@ -102,4 +102,25 @@ std::vector<OutSection> build_global_sections(const std::vector<GlobalVar>& vars
     return out;
 }
 
+std::vector<OutSection> build_const_sections(const std::vector<GlobalVar>& vars) {
+    if (vars.empty()) {
+        return {};
+    }
+    const std::vector<GlobalSlot> slots = layout_globals(vars);
+    std::uint32_t align_max = 1;
+    for (const GlobalVar& v : vars) {
+        align_max = v.align > align_max ? v.align : align_max;
+    }
+    OutSection sec;
+    sec.name = ".nv.constant3";
+    sec.type = kProgBits;
+    sec.flags = kFlagAlloc;
+    sec.align = align_max;
+    sec.data.assign(slots.back().data_offset + vars.back().size, 0);
+    for (std::size_t i = 0; i < vars.size(); ++i) {
+        write_init(sec.data, slots[i].data_offset, vars[i]);
+    }
+    return {std::move(sec)};
+}
+
 }  // namespace ctxas::cubin

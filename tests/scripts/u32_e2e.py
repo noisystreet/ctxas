@@ -194,6 +194,9 @@ def main() -> int:
         globals_spec = os.environ.get("CTXAS_E2E_GLOBALS", "")
         if globals_spec:
             extra.append(f"--globals={globals_spec}")
+        consts_spec = os.environ.get("CTXAS_E2E_CONSTS", "")
+        if consts_spec:
+            extra.append(f"--consts={consts_spec}")
         r = subprocess.run([ctxas, "rebuild-cubin", str(base), "-o", str(out), "--text", str(text),
                             *extra],
                            capture_output=True, text=True)

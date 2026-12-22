@@ -36,4 +36,9 @@ std::vector<GlobalSlot> layout_globals(const std::vector<GlobalVar>& vars);
 // 由 `writer.cpp: rebuild_symbols()` 回填（它知道每个符号的下标）。
 std::vector<OutSection> build_global_sections(const std::vector<GlobalVar>& vars);
 
+// `.const` 变量（`ld.const.f32 %f, [c_scale]`）→ **一个**段 `.nv.constant3`（PROGBITS，
+// flags 0x2）+ 每个变量一条 `OBJECT GLOBAL` 符号。**没有重定位**（常量按编译期偏移直接读）；
+// 排布与全局变量同一套（`layout_globals`：按声明顺序累加、按 align 对齐）。
+std::vector<OutSection> build_const_sections(const std::vector<GlobalVar>& vars);
+
 }  // namespace ctxas::cubin

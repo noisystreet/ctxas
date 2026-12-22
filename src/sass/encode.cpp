@@ -22,11 +22,16 @@ namespace {
 // 等价说法：低 6 位隐含为 0。
 constexpr std::uint32_t kConstShift = 6;
 constexpr std::uint32_t kConstOffsetMax = 1u << 26;  // 26 位可表示
-// w1 的 bit 24..31 是「常量 bank」那一档的编号：实测 `c[0x0]` → 0、`c[0x4]` → **1**
-// （spike/cubin-global/ §6：`MOV R2, c[0x4][0x0]` 与 `MOV R4, c[0x0][0x160]` 同 opcode
-// `0x7a02`，只差这个字节）。其它 bank 没测过 —— `validate_operand` 直接拒。
+// w1 的 **bit 22..25** 是常量 bank 的编号（就是 bank 原值，不折）：
+//   `c[0x0]` → 0；`c[0x4]` → `4 << 22` = 0x01000000（spike/cubin-global/ §6：
+//   `MOV R2, c[0x4][0x0]` 与 `MOV R4, c[0x0][0x160]` 同 opcode 0x7a02，只差这个字段）；
+//   `c[0x3]` → `3 << 22` = 0x00c00000（2026-12-22 实测：ptxas 的
+//   `FMUL R5, R0, c[0x3][0x0]` w1=0x00c00000 —— 两处**同一个字段**，早先写的
+//   「w1 bit24..31」只是它的可见半截）。
+// 别的 bank 没测过 —— `validate_operand` 直接拒。
+constexpr std::uint32_t kConstBankShift = 22;
 std::uint32_t const_bank_field(std::uint8_t bank) {
-    return bank == 4 ? 1u : 0u;
+    return static_cast<std::uint32_t>(bank) << kConstBankShift;
 }
 constexpr std::uint32_t kNegateBit = 0x80000000u;  // word1 的 bit31（整条指令的 bit 63）
 // opcode 的 bit 9：置位表示 word1 是**常量 bank 偏移**（`offset << 6`）。
@@ -80,8 +85,8 @@ EncodeError validate_operand(const Insn& insn) {
     if ((insn.imm & 0x3u) != 0 || insn.imm >= kConstOffsetMax) {
         return EncodeError::BadConstOffset;
     }
-    // 只做过 `c[0x0]` 与 `c[0x4]` 两个 bank 的实测 —— 别的一律拒（宁可编不过）。
-    if (insn.const_bank != 0 && insn.const_bank != 4) {
+    // 只做过 `c[0x0]` / `c[0x3]` / `c[0x4]` 三个 bank 的实测 —— 别的一律拒（宁可编不过）。
+    if (insn.const_bank != 0 && insn.const_bank != 3 && insn.const_bank != 4) {
         return EncodeError::BadConstOffset;
     }
     return EncodeError::None;
@@ -274,9 +279,9 @@ std::uint32_t word1_for(const Insn& insn) {
     if (word1_is_reg(insn)) {
         return reg_word1(insn);
     }
-    std::uint32_t word =
-        insn.imm_is_const ? ((insn.imm << kConstShift) | (const_bank_field(insn.const_bank) << 24))
-                          : insn.imm;
+    std::uint32_t word = insn.imm_is_const
+                             ? ((insn.imm << kConstShift) | const_bank_field(insn.const_bank))
+                             : insn.imm;
     // `sub` 不换 opcode，而是把第三源取反（实测 bit 63）。
     // `~Rb`（64 位减法高半的 `IADD3.X`）**同一位**：见 spike/sub64/ 的两行 ptxas 样本
     // （`-Rb` → w1=0x80006000、`~Rb` → w1=0x8000000b，都只置 bit31）。

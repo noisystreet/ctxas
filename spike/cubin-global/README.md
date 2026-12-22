@@ -91,7 +91,12 @@ IMAD.MOV.U32 R3, RZ, RZ, c[0x4][0x4] ;    w0=0xff037624  w1=0x01000100
    同样的丢法照常 load（rc=0）**。逐项试过：单丢一个不行的是 `.nv.callgraph`（占位后 200）、
    四个一起丢也是 200；保留它们（= `--keep-debug`）就 0。**根因未查** → 现在 `--globals` 时
    一律不丢（`main.cpp: keep = opts.keep_debug || !opts.globals.empty()`）。
-3. **`rebuild-cubin --globals=name:size:align[:init],…`** 是入口（段由 `cubin/globals.cpp` 合成，
+3. **bank 字段的位域订正（2026-12-22 下午）**：它其实是 w1 的 **bit22..25、值就是 bank 原值**。
+   早先记的「bit24..31，`c[0x4]` → 1」只看到了半截（`1<<24 == 4<<22`）。证据：ptxas 的
+   `FMUL R5, R0, c[0x3][0x0]` w1 = **0x00c00000** = `3 << 22`（同一条产品 `e2e_const_mem`）。
+   `.const` 走 **`.nv.constant3`**（PROGBITS，flags 0x2），**没有重定位**（数据直接在段里，
+   `OBJECT GLOBAL` 符号指向它）。
+4. **`rebuild-cubin --globals=name:size:align[:init],…`** 是入口（段由 `cubin/globals.cpp` 合成，
    `writer.cpp: rebuild_symbols` 加 `OBJECT GLOBAL` 符号并回填 `.rel.nv.constant4` 的下标）。
    真机判据：`u32_global_e2e`（`out[0] = g_counter + 1` = 101，容器里**没有**全局变量）。
 
