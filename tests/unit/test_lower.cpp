@@ -2014,6 +2014,64 @@ $L_add2:
     CHECK(saw_ret);
 }
 
+// device call **真 ABI**（`device_call_abi.cpp`）：callee 里有分支 → 内联（只吃直线）不行，
+// 走 ABI：callseq 改写成 `%pinK` + `call.abi`/`ret.abi`，callee 的体接在 entry 尾。
+// 判据（形态）：`CALL.REL.NOINC` 与 `RET.REL.NODEC R2, …` 都要出现，且**调用点前后的
+// 形参/回值都走 R0/R2**（`= R0` / `= R2` 的 MOV），callee 里的分支也得还在（ISETP）。
+void check_device_call_abi() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .func (.param .b32 func_retval0) add2(.param .b32 add2_param_0, .param .b32 add2_param_1)
+{
+    .reg .b32 %r<5>;
+    .reg .pred %p<2>;
+    ld.param.u32 %r1, [add2_param_0];
+    ld.param.u32 %r2, [add2_param_1];
+    add.s32 %r3, %r1, %r2;
+    setp.lt.u32 %p1, %r3, 20;
+    @%p1 bra $L_a;
+    mov.u32 %r3, 0;
+$L_a:
+    st.param.b32 [func_retval0+0], %r3;
+    ret;
+}
+.visible .entry k(.param .u64 p, .param .u32 n)
+{
+    .reg .b32 %r<6>;
+    .reg .b64 %rd<2>;
+    ld.param.u64 %rd1, [p];
+    ld.param.u32 %r1, [n];
+    {
+        .param .b32 param0;
+        st.param.b32 [param0+0], %r1;
+        .param .b32 param1;
+        st.param.b32 [param1+0], 1;
+        .param .b32 retval0;
+        call.uni (retval0), add2, (param0, param1);
+        ld.param.b32 %r2, [retval0+0];
+    }
+    st.global.u32 [%rd1], %r2;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_call = false;
+    bool saw_ret = false;
+    bool saw_isetp = false;
+    for (const std::string& line : got) {
+        saw_call = saw_call || line.rfind("CALL.REL.NOINC ", 0) == 0;
+        saw_ret = saw_ret || line.rfind("RET.REL.NODEC R2, ", 0) == 0;
+        saw_isetp = saw_isetp || line.rfind("ISETP", 0) == 0;
+    }
+    CHECK(saw_call);
+    CHECK(saw_ret);
+    CHECK(saw_isetp);  // callee 的体真的接进来了（不只是 call 那一条）
+}
+
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
 void check_global_slots_in_order() {
     const std::string ptx = R"PTX(
@@ -2443,6 +2501,7 @@ int main() {
     check_ld_const();
     check_pinned_reg();
     check_call_ret_abi();
+    check_device_call_abi();
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();

@@ -382,10 +382,19 @@
         `ret.abi <标签>;` → `RET.REL.NODEC R2, <回填>`（返回地址寄存器固定 **R2**）—— 都复用
         `resolve_branches` 的 `pending_`（`delta*16-16`，与 BRA 同一套）。判据
         `test_lower: check_call_ret_abi`（直接喂合成语句 → 两种指令都要出现）。
-      **下一步**：写 `device_call_abi` 预处理（token 级）—— 把真实 PTX 的 `st.param`/`call.uni`/
-        `ld.param [retval0]`/`ld.param [形参]`/`st.param [func_retval0]`/`ret` 换成这批合成语句
-        + `%pinK`（形参 R0/R2、返回值 R0、返回地址 R3）；再把 `.func` 体接到 `.text` 尾
-        （`locate_entry` 只认 `.entry`）+ 一段多符号（`$k$add2`）+ 真机 e2e。
+      - ✅ **`device_call_abi` 预处理**（2026-12-22，`src/codegen/device_call_abi.cpp`）：
+        `st.param [paramK]` → `mov.b32 %pin(2K+1)`；`call.uni (retval0), f, ()` →
+        `mov.u32 %pin4, 0` + `call.abi $Lf_f`；`ld.param [retval0]` → `mov.b32 %d, %pin1`；
+        callee 的 `ld.param [形参]` → `mov.b32 %fr, %pin(2k+1)`、`st.param [func_retval0]` →
+        `mov.b32 %pin1, %fr`、`ret` → `mov.b32 %pin3, %pin4` + `ret.abi $Lf_entry`
+        （R3 → R2 再 RET R2）。callee 的体插在 entry 的 `}` **之前**（lower 只扫 entry 的体），
+        寄存器加 `f_` 前缀防撞（`@%p1` 是单个 token，@ 要留着）。
+        选路：`resolve_calls`（lower.cpp）—— 先试内联，内联报错才试 ABI；两条都不行 →
+        两条原因一起报（只看内联那条会误判「只能内联」）。
+        判据 `test_lower: check_device_call_abi`（callee 带分支 → 内联拒 → ABI 接手）。
+        限制：一份 `.func`、≤2 个 `.b32` 形参；callee 里的**标签不改名**（重名会撞）。
+      **下一步**：cubin 一段多符号（callee 的标签落在 `.text` 里，`k` 之外还有 `$k$add2`）
+        + 真机 e2e（`hacc` 的 device call 产物）。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

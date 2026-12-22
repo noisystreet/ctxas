@@ -31,6 +31,8 @@ inline constexpr std::uint32_t kParamBase = 0x160;
 // 设备调用内联（PTX 级预处理，`src/codegen/inline_calls.cpp`）：把 `call.uni` 的 callee 体
 // 抄进调用点（callseq 块整块换掉）。`error` 非空 = 内联不了（外部函数 / 递归 / 有分支的 callee）。
 std::vector<Token> inline_device_calls(const std::vector<Token>& tokens, std::string& error);
+// device call 的**真 ABI**（内联不了时走这条）：改写成 `%pinK` + `call.abi`/`ret.abi` 合成语句。
+std::vector<Token> resolve_device_calls(const std::vector<Token>& tokens, std::string& error);
 
 Lowered lower_entry(const std::vector<Token>& tokens);
 

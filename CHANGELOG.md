@@ -7,6 +7,12 @@
 
 ### Added
 
+- **`device_call_abi` 预处理**（2026-12-22，`src/codegen/device_call_abi.cpp`）—— device call
+  的真 ABI：callseq 改写成 `%pinK`（形参 R0/R2、返回值 R0、返回地址 R3）+ `call.abi`/`ret.abi`，
+  callee 的体接在 entry 的 `}` 之前（寄存器加 `f_` 前缀）。选路 `resolve_calls`：先内联，
+  内联报错才试 ABI，两条都不行把两条原因一起报。判据 `test_lower: check_device_call_abi`。
+  限制：一份 `.func`、≤2 个 `.b32` 形参、callee 标签不改名。
+
 - **device call ABI 的合成语句 + 二遍定位**（2026-12-22）—— `call.abi <标签>;` →
   `CALL.REL.NOINC <imm>`、`ret.abi <标签>;` → `RET.REL.NODEC R2, <imm>`（返回地址寄存器固定
   **R2**，同 ptxas -O0）。w1 复用 `resolve_branches` 的 `pending_`（`delta*16-16`，与 BRA 同一套

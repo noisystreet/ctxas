@@ -2013,14 +2013,32 @@ bool decl_regs(const std::vector<Token>& tokens, const EntryLoc& loc,
 // `lower_entry` 是公开入口（`ctxas::codegen` 里声明），内部实体都在 lower_detail。
 using namespace lower_detail;  // NOLINT(google-build-using-namespace)
 
+// device call 的两条路（改的都是 token 流）：先试**内联**（`inline_calls`），内联不了
+// 再试**真 ABI**（`device_call_abi`）；两条都不行就报内联那条错（它更接近「为什么」）。
+// 抽成函数是为了不涨 `lower_entry` 的 CCN。
+std::vector<Token> resolve_calls(const std::vector<Token>& in, std::string& error) {
+    std::string inline_error;
+    std::vector<Token> out = inline_device_calls(in, inline_error);
+    if (inline_error.empty()) {
+        return out;
+    }
+    std::string abi_error;
+    std::vector<Token> abi = resolve_device_calls(in, abi_error);
+    if (abi_error.empty()) {
+        return abi;
+    }
+    // 两条都不行：把两条原因都带上（只看内联那条容易误判「只能内联」）。
+    error = inline_error + "；ABI 也不行：" + abi_error;
+    return in;
+}
+
 Lowered lower_entry(const std::vector<Token>& in_tokens) {
     Lowered result;
 
-    // 设备调用先内联（改的是 token 流；没有 `call.uni` 时原样返回）。
-    std::string inline_error;
-    const std::vector<Token> tokens = inline_device_calls(in_tokens, inline_error);
-    if (!inline_error.empty()) {
-        result.error = inline_error;
+    std::string call_error;
+    const std::vector<Token> tokens = resolve_calls(in_tokens, call_error);
+    if (!call_error.empty()) {
+        result.error = call_error;
         return result;
     }
 
