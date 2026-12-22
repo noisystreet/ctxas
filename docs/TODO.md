@@ -374,8 +374,12 @@
       - ✅ **钉死物理号**（2026-12-22 已做）：`%pin<K>` → R<K-1>（`fixed_phys` 与 `%SPL`→R1 同处），
         `LiveRange::pinned` + 分配器 `reserve_pinned()` 先占号；判据 `check_pinned_reg`
         （① 落 R2；② 别的 vreg 不碰 R2 —— **判据要挑池内的号** R2/R3，R0 不在池里咬不住）。
-      **下一步**：先拿「非递归、单参、单返回」的最小 PTX（`add2` 那型）打通，
-      再碰递归；判据 golden（CALL/RET 真字节）+ 真机 e2e + 反向验证。
+      - ✅ **编码**（2026-12-22）：`Op::CallRel`(0x7944) / `Op::RetRel`(0x7950)，encode+parse+format
+        全通；golden `call_ret` 两行逐字节对 ptxas（只差 w3）；反向验证：w2 底换成 BRA 的
+        0x03800000 → 两行红。⚠️ 坑：新助记符**要加进 `is_control_mnemonic`**（否则
+        `parse_insn_body` 根本不走 `parse_control`，报「解析失败」）。
+      **下一步**：`.func` 的体也编（现在 `locate_entry` 只认 `.entry`）+ CALL/RET 的二遍定位
+      + 一段多符号（`$k$add2`）+ 真机 e2e（先「非递归、单参、单返回」那型）。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

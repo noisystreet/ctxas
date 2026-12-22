@@ -140,6 +140,8 @@ const char* const kGoldenFiles[] = {
     "frnd",
     // 全局变量地址的 `c[0x4]` 档：与 c[0x0] 同 opcode，只差 w1 的 bank 字节 = 1。
     "global_cbank",
+    // device call ABI：CALL.REL.NOINC（0x7944）/ RET.REL.NODEC（0x7950），w2 底 0x03c00000。
+    "call_ret",
     // FSETP（`setp.*.f32`）：与 ISETP 同一位域，但比较码 4 位、无 0x70 尾。
     "fsetp",
     // 64 位减法的两半：`-Rb`（低半）/ `~Rb`（高半）—— 同一个 w1 bit31。

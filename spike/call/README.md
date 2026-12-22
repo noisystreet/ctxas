@@ -154,3 +154,10 @@ entry body 里每个 `call.uni` 所在的 callseq 块 `{ … }` **整块换掉**
 反向验证：注释掉 `reserve_pinned` 那一行 → ② 那条断言红（`ld.param` 抢到了 R2）→ 回滚绿。
 ⚠️ 第一版只断了①（`%pin1`→R0），注入「不预占」照样绿 —— R0 本来就不在分配池里（`kFirstReg=2`），
 所以判据要挑**池内的号**（R2/R3）才咬得住。
+
+**编码已落地（2026-12-22）**：`Op::CallRel`(0x7944) / `Op::RetRel`(0x7950)—— encode/parse/format
+全通，golden `tests/golden/sass/call_ret.txt` 两行逐字节对 ptxas（只有 w3 换成 ctxas 的
+kControlWord）。文本形态是我们自己定的（数字偏移，不带 `($k$add2)` 那种符号）：
+`CALL.REL.NOINC <imm>` / `RET.REL.NODEC R<n>, <imm>`。
+⚠️ 坑：新助记符得加进 `parse.cpp` 的 `is_control_mnemonic`，不然 `parse_insn_body` 不会走
+`parse_control`，直接「解析失败」。

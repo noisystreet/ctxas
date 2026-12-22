@@ -720,17 +720,27 @@ bool is_mem_mnemonic(const std::string& m) {
            m.rfind("LDS", 0) == 0 || m.rfind("STL", 0) == 0 || m.rfind("LDL", 0) == 0;
 }
 
+// 控制类（走 `parse_control`）：BRA / ISETP / FSETP + device call 的 CALL / RET。
 bool is_control_mnemonic(const std::string& m) {
-    return m == "BRA" || m.rfind("ISETP", 0) == 0 || m.rfind("FSETP", 0) == 0;
+    return m == "BRA" || m.rfind("ISETP", 0) == 0 || m.rfind("FSETP", 0) == 0 ||
+           m == "CALL.REL.NOINC" || m == "RET.REL.NODEC";
 }
 
 ParseResult parse_bra(const std::string& operands);
+ParseResult parse_call(const std::string& operands);
+ParseResult parse_ret(const std::string& operands);
 ParseResult parse_isetp(const std::string& mnemonic, const std::string& operands);
 
 // 控制类（BRA / ISETP）合一个入口，省 parse_insn_body 的分派分支。
 ParseResult parse_control(const std::string& mnemonic, const std::string& operands) {
     if (mnemonic == "BRA") {
         return parse_bra(operands);
+    }
+    if (mnemonic == "CALL.REL.NOINC") {
+        return parse_call(operands);
+    }
+    if (mnemonic == "RET.REL.NODEC") {
+        return parse_ret(operands);
     }
     return parse_isetp(mnemonic, operands);
 }
@@ -804,6 +814,42 @@ ParseResult parse_bra(const std::string& operands) {
     } else {
         result.branch_target = operands;
     }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
+// `CALL.REL.NOINC <imm>`：imm 是「相对 pc+16」的有符号偏移（同 BRA 的那套）。
+ParseResult parse_call(const std::string& operands) {
+    ParseResult result;
+    if (operands.empty()) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::CallRel;
+    insn.imm = static_cast<std::uint32_t>(std::strtol(operands.c_str(), nullptr, 0));
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
+// `RET.REL.NODEC R<n>, <imm>`：w0.byte3 = 返回地址寄存器；imm 相对函数头（同 pc+16）。
+// ptxas 的文本尾巴 `(k)` 这种符号注释它们不产 —— 我们只认数字形态。
+ParseResult parse_ret(const std::string& operands) {
+    ParseResult result;
+    const std::size_t comma = operands.find(',');
+    if (comma == std::string::npos) {
+        return result;
+    }
+    const int reg = parse_reg(operands.substr(0, comma));
+    if (reg < 0) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::RetRel;
+    insn.src_tail = reg;
+    insn.imm =
+        static_cast<std::uint32_t>(std::strtol(operands.substr(comma + 1).c_str(), nullptr, 0));
     result.insn = insn;
     result.ok = true;
     return result;

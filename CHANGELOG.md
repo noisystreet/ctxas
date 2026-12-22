@@ -7,6 +7,14 @@
 
 ### Added
 
+- **`CALL.REL.NOINC` / `RET.REL.NODEC` 的编码**（2026-12-22，接 TODO ②）—— `Op::CallRel`
+  (0x7944) / `Op::RetRel` (0x7950)：CALL 的 w1 = 相对目标（同 BRA 的 pc+16）、RET 的
+  w0.byte3 = 返回地址寄存器、w1 = 相对函数头的偏移，两者 w2 底 = **0x03c00000**（不是 BRA 的
+  0x03800000，负偏移补 0x3ffff）。encode + parse（`CALL.REL.NOINC <imm>` /
+  `RET.REL.NODEC Rn, <imm>`）+ to_string 都加了，挂进 `parse_control`（`is_control_mnemonic`
+  要认这两个助记符，否则解析不到）。判据：golden `call_ret`（两行，逐字节对 ptxas 的
+  `abi_probe` 实测，只差 w3 调度字）；反向验证：把 w2 底换成 BRA 那个 → 两行红。
+
 - **钉死物理寄存器的 vreg（`%pin<K>` → R<K-1>）**（2026-12-22）—— device call ABI 的前置
   （形参 R0/R2、返回值 R0、返回地址 R3 要钉在固定号上）。`lower.cpp: fixed_phys()`（与
   `%SPL`→R1 同一处特判）+ `LiveRange::pinned` + 分配器 `reserve_pinned()` **先占号**。

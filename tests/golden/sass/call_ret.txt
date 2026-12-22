@@ -1,0 +1,9 @@
+# device call ABI 的两条：`CALL.REL.NOINC`（0x7944）与 `RET.REL.NODEC`（0x7950）——
+# 2026-12-22 实测（spike/call/ 的 abi_probe.py：ptxas 的 `CALL.REL.NOINC ($k$add2)` 在 0x30、
+# `RET.REL.NODEC R2 (k)` 在 0xc0）。只有 w3 调度字换成 ctxas 的 kControlWord，其余逐字节相同。
+#   CALL：w1 = 相对目标（自身+16+imm，0x40 → 0x30+0x10+0x40 = 0x80 = callee 入口）；
+#         w2 = 0x03c00000（**不是** BRA 的 0x03800000）；
+#   RET ：w0.byte3 = 返回地址寄存器（R2 → 0x02007950）；w1 = 相对函数头的偏移（-0xd0）；
+#         w2 = 0x03c00000 | 负偏移的 0x3ffff = 0x03c3ffff。
+CALL.REL.NOINC 64	44790000400000000000c00300c00f00
+RET.REL.NODEC R2, -208	5079000230ffffffffffc30300c00f00

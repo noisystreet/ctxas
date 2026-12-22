@@ -20,6 +20,8 @@ namespace {
 
 // 常量 bank 偏移在 word1 里是「字节偏移 << 6」（实测 0x28 → 0x0a00），
 // 等价说法：低 6 位隐含为 0。
+// CALL.REL.NOINC / RET.REL.NODEC 的 word2 底（实测 0x03c00000；BRA 是 0x03800000）。
+constexpr std::uint32_t kCallWord2 = 0x03c00000;
 constexpr std::uint32_t kConstShift = 6;
 constexpr std::uint32_t kConstOffsetMax = 1u << 26;  // 26 位可表示
 // w1 的 **bit 22..25** 是常量 bank 的编号（就是 bank 原值，不折）：
@@ -142,6 +144,16 @@ std::uint32_t w0_shfr(const Insn& insn) {
 // 返回 true = 已处理（`out` 是结果）；false = 交给寄存器型的通用路径。
 // word0 的「特殊 op」——**表驱动**（加一条 = 加一行）。
 // 单源类（I2F / SHF.R）与 Uldc64 / S2R 共用 w0_dst_only（byte3 恒 0）。
+// CALL 的 w0 = opcode（目标在 w1）；RET 的 w0 = opcode | (返回地址寄存器 << 24)。
+// 实测（spike/call/）：`RET.REL.NODEC R2` → 0x02007950。
+std::uint32_t w0_call(const Insn& insn) {
+    return static_cast<std::uint32_t>(insn.op);
+}
+
+std::uint32_t w0_ret(const Insn& insn) {
+    return static_cast<std::uint32_t>(insn.op) | (static_cast<std::uint32_t>(insn.src_tail) << 24);
+}
+
 std::uint32_t w0_barsync(const Insn& insn) {
     // w0 就是 opcode（0x00007b1d）—— barrier 编号在 w1（见 word1_for）。
     return static_cast<std::uint32_t>(insn.op);
@@ -168,12 +180,13 @@ bool word0_special(const Insn& insn, std::uint32_t& out) {
         Fn fn;
     };
     static constexpr Entry kTable[] = {
-        {Op::Uldc64, w0_dst_only}, {Op::S2R, w0_dst_only},   {Op::I2F, w0_dst_only},
-        {Op::Iabs, w0_dst_only},   {Op::ShfRImm, w0_shfr},   {Op::ShfRReg, w0_shfr},
-        {Op::BarSync, w0_barsync}, {Op::IsetpReg, w0_isetp}, {Op::IsetpImm, w0_isetp},
-        {Op::FsetpReg, w0_isetp},  {Op::FsetpImm, w0_isetp}, {Op::StgE, w0_mem},
-        {Op::LdgE, w0_mem},        {Op::StsE, w0_mem},       {Op::LdsE, w0_mem},
-        {Op::StlE, w0_mem},        {Op::LdlE, w0_mem},
+        {Op::CallRel, w0_call},   {Op::RetRel, w0_ret},     {Op::Uldc64, w0_dst_only},
+        {Op::S2R, w0_dst_only},   {Op::I2F, w0_dst_only},   {Op::Iabs, w0_dst_only},
+        {Op::ShfRImm, w0_shfr},   {Op::ShfRReg, w0_shfr},   {Op::BarSync, w0_barsync},
+        {Op::IsetpReg, w0_isetp}, {Op::IsetpImm, w0_isetp}, {Op::FsetpReg, w0_isetp},
+        {Op::FsetpImm, w0_isetp}, {Op::StgE, w0_mem},       {Op::LdgE, w0_mem},
+        {Op::StsE, w0_mem},       {Op::LdsE, w0_mem},       {Op::StlE, w0_mem},
+        {Op::LdlE, w0_mem},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -264,9 +277,10 @@ std::uint32_t word1_for(const Insn& insn) {
         Fn fn;
     };
     static constexpr Entry kTable[] = {
-        {Op::S2R, w1_zero},    {Op::BarSync, w1_barsync}, {Op::Bra, w1_imm_raw},
-        {Op::StgE, mem_word1}, {Op::LdgE, mem_word1},     {Op::StsE, mem_word1},
-        {Op::LdsE, mem_word1}, {Op::StlE, mem_word1},     {Op::LdlE, mem_word1},
+        {Op::S2R, w1_zero},        {Op::BarSync, w1_barsync}, {Op::Bra, w1_imm_raw},
+        {Op::CallRel, w1_imm_raw}, {Op::RetRel, w1_imm_raw},  {Op::StgE, mem_word1},
+        {Op::LdgE, mem_word1},     {Op::StsE, mem_word1},     {Op::LdsE, mem_word1},
+        {Op::StlE, mem_word1},     {Op::LdlE, mem_word1},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -547,6 +561,11 @@ std::uint32_t word2_for(const Insn& insn) {
     if (has_no_operands(insn.op)) {
         // NOP 的 word2 实测是 0（word3 也恰好等于 kControlWord）；EXIT 与 BRA 同值。
         return insn.op == Op::Nop ? 0x00000000u : kExitBraWord2;
+    }
+    // CALL / RET 的 word2 底是 0x03c00000（不是 BRA/EXIT 的 0x03800000）+ 负偏移补 0x3ffff。
+    if (insn.op == Op::CallRel || insn.op == Op::RetRel) {
+        const bool neg = static_cast<std::int32_t>(insn.imm) < 0;
+        return kCallWord2 | (neg ? 0x3ffffu : 0u);
     }
     // BRA 的 word2 与 EXIT 实测同值。放在这一层而不是 word2_of_reg 里，
     // 是因为后者的 switch 已经贴着 ccn 阈值了。
@@ -962,6 +981,21 @@ std::string format_imnmx(const Insn& insn) {
 
 // to_string 的「特殊 op」分支（BarSync / S2R / ISETP / Bra / ULDC / I2F / 浮点）。
 // 抽出来压 `to_string` 的 CCN（加 I2F 后它就要越 10 的上限了）。
+// `CALL.REL.NOINC <imm>` / `RET.REL.NODEC R<n>, <imm>` —— 偏移都是「相对 pc+16」的有符号数
+// （CALL 指 callee、RET 指函数头），所以直接印数字，不印 ptxas 那种 `($k$add2)` 符号。
+std::string format_call(const Insn& insn) {
+    char buf[48];
+    std::snprintf(buf, sizeof(buf), "CALL.REL.NOINC %d", static_cast<std::int32_t>(insn.imm));
+    return buf;
+}
+
+std::string format_ret(const Insn& insn) {
+    char buf[64];
+    std::snprintf(buf, sizeof(buf), "RET.REL.NODEC R%d, %d", insn.src_tail,
+                  static_cast<std::int32_t>(insn.imm));
+    return buf;
+}
+
 std::string format_barsync(const Insn& insn) {
     return "BAR.SYNC.DEFER_BLOCKING 0x" + std::to_string(insn.imm);
 }
@@ -986,6 +1020,8 @@ bool to_string_special(const Insn& insn, std::string& out) {
         {Op::FsetpReg, format_fsetp},
         {Op::FsetpImm, format_fsetp},
         {Op::Bra, format_bra},
+        {Op::CallRel, format_call},
+        {Op::RetRel, format_ret},
         {Op::Uldc64, format_uldc},
         {Op::F2I, format_f2i},
         {Op::FRND, format_frnd},

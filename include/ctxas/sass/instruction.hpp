@@ -90,7 +90,13 @@ enum class Op : std::uint16_t {
     BarSync = 0x7b1d,       // BAR.SYNC.DEFER_BLOCKING N
     Uldc64 = 0x7ab9,        // ULDC.64 URn, c[0][off]（global memory descriptor）
     Nop = 0x7918,           // NOP（填充用）
-    Bra = 0x0947,           // BRA（谓词号 + 取反位在 opcode 高 4 位，见 spike/mb-branch）
+    Bra = 0x0947,
+    // device call ABI（2026-12-22 实测，spike/call/）：`CALL.REL.NOINC` 与 `RET.REL.NODEC`。
+    //   CALL：w0 = opcode；**w1 = 相对目标**（自身+16+imm，同 BRA）；w2 = 0x03c00000（负偏移补 0x3ffff）。
+    //   RET ：w0 = opcode | (返回地址寄存器 << 24)（实测 R2 → 0x02007950）；w1 = 相对**函数头**的
+    //         偏移（同一套 pc+16 公式）；w2 = 0x03c00000 | 负偏移 0x3ffff（实测 0x03c3ffff）。
+    CallRel = 0x7944,
+    RetRel = 0x7950,           // BRA（谓词号 + 取反位在 opcode 高 4 位，见 spike/mb-branch）
     // FADD / FMUL：与 ImadMov 同一套「立即数 vs 常量 bank 差 bit 9」规则。
     // 实测三种形态（spike/sass-fadd），w3 恒为 0x000fca00：
     //   FADD R5, R5, c[0x0][0x16c]  0x05057621 0x00005b00 0x00000000 0x000fca00
