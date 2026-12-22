@@ -2070,6 +2070,23 @@ $L_a:
     CHECK(saw_call);
     CHECK(saw_ret);
     CHECK(saw_isetp);  // callee 的体真的接进来了（不只是 call 那一条）
+
+    // 返回地址 = **绝对 in-text 偏移** = CALL 的下一条的 pc（ptxas -O0 就是 `MOV R2, 0x40`）。
+    // 它在 CALL 的前一条（`retaddr.abi %pin4` → IMAD.MOV.U32 R3, RZ, RZ, <imm>）。
+    std::size_t call_at = got.size();
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        if (got[i].rfind("CALL.REL.NOINC ", 0) == 0) {
+            call_at = i;
+            break;
+        }
+    }
+    CHECK(call_at > 0 && call_at < got.size());
+    const std::string& prev = got[call_at - 1];
+    const std::size_t comma = prev.rfind(", ");
+    CHECK(comma != std::string::npos);
+    char want[16];
+    std::snprintf(want, sizeof want, "0x%zx", (call_at + 1) * 16);
+    CHECK(prev.substr(comma + 2) == want);
 }
 
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。

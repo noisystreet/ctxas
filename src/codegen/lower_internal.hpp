@@ -186,6 +186,14 @@ class Emitter {
     }
 
     bool resolve_branches(std::string& why) {
+        for (const std::size_t idx : pending_abs_) {
+            if (idx + 1 >= insns.size() || insns[idx + 1].op != Op::CallRel) {
+                why = "retaddr.abi 后面不是 call.abi";
+                return false;
+            }
+            // 绝对偏移：CALL 的下一条（idx 是 MOV、idx+1 是 CALL）→ (idx + 2) * 16。
+            insns[idx].imm = static_cast<std::uint32_t>((idx + 2) * 16);
+        }
         for (const auto& [idx, target] : pending_) {
             const auto it = labels_.find(target);
             if (it == labels_.end()) {
@@ -216,7 +224,11 @@ class Emitter {
                   std::string& why);
     // **合成语句**（device call ABI 的预处理会造出来，PTX 里没有）：
     //   `call.abi <标签>;` → `CALL.REL.NOINC <回填>`（w1 由 resolve_branches 按标签算）；
-    //   `ret.abi <标签>;`  → `RET.REL.NODEC R2, <回填>`（返回地址寄存器固定 R2，同 ptxas -O0）。
+    //   `ret.abi <标签>;`  → `RET.REL.NODEC R2, <回填>`（返回地址寄存器固定 R2，同 ptxas -O0）；
+    //   `retaddr.abi %pin4;` → 返回地址 = **绝对 in-text 偏移**（CALL 的下一条），
+    //     由 `resolve_branches` 回填成 `(idx + 2) * 16` —— 约定它后面紧跟着 `call.abi`。
+    bool emit_retaddr(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                      std::string& why);
     bool emit_call_abi(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
     bool emit_ret_abi(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -341,6 +353,7 @@ class Emitter {
 
     std::map<std::string, std::size_t> labels_;
     std::vector<std::pair<std::size_t, std::string>> pending_;
+    std::vector<std::size_t> pending_abs_;  // 绝对 pc 回填（`retaddr.abi`）
     // `is_def` = 这条语句**写**这个寄存器。活跃性分析必须分清 def 与 use：
     // 不分的话活跃集会一路回溯到函数开头，所有区间都变成 [0, n-1]，寄存器复用就没了。
     int reg_of(const std::string& tok, std::string& why, bool is_def = false);

@@ -7,6 +7,12 @@
 
 ### Added
 
+- **返回地址的绝对 pc 回填**（2026-12-22）—— 合成语句 `retaddr.abi %pin4;` → `IMAD.MOV.U32 Rd,
+  RZ, RZ, <imm>`，imm = `(idx+2)*16`（CALL 的下一条的 pc，同 ptxas -O0 的 `MOV R2, 0x40`），
+  由 `resolve_branches` 的 `pending_abs_` 回填；并校验后面紧跟 `call.abi`，否则报错
+  （不给静默错值）。`device_call_abi` 现在发 `retaddr.abi` 而不是 `mov.u32 %pin4, 0`。
+  判据：`check_device_call_abi` 第二段断言「CALL 前一条的立即数 == (call_index+1)*16」。
+
 - **`device_call_abi` 预处理**（2026-12-22，`src/codegen/device_call_abi.cpp`）—— device call
   的真 ABI：callseq 改写成 `%pinK`（形参 R0/R2、返回值 R0、返回地址 R3）+ `call.abi`/`ret.abi`，
   callee 的体接在 entry 的 `}` 之前（寄存器加 `f_` 前缀）。选路 `resolve_calls`：先内联，

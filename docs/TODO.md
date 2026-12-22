@@ -393,7 +393,12 @@
         两条原因一起报（只看内联那条会误判「只能内联」）。
         判据 `test_lower: check_device_call_abi`（callee 带分支 → 内联拒 → ABI 接手）。
         限制：一份 `.func`、≤2 个 `.b32` 形参；callee 里的**标签不改名**（重名会撞）。
-      **下一步**：cubin 一段多符号（callee 的标签落在 `.text` 里，`k` 之外还有 `$k$add2`）
+      - ✅ **返回地址的绝对 pc 回填**（2026-12-22）：`retaddr.abi %pin4;` → `IMAD.MOV.U32 Rd,
+        RZ, RZ, <imm>`，imm = `(idx+2)*16`（CALL 的下一条的 pc）由 `resolve_branches` 回填；
+        并校验它后面**紧跟** `call.abi`（否则报错，不给静默错值）。判据 `check_device_call_abi`
+        的第二段：CALL 前一条的立即数必须 == `(call_index + 1) * 16`。
+      **下一步**：cubin 一段多符号（`rebuild_symbols` 的符号来自 `.text.<名字>` 段 ——
+        callee 现在没有自己的段，`k` 之外没有第二个 Func 符号）
         + 真机 e2e（`hacc` 的 device call 产物）。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的

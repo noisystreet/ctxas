@@ -5,7 +5,8 @@
 // **函数头**（= entry 头）。这里把真实 PTX 的 callseq 改写成 lower 认得的一组语句：
 //
 //   caller：st.param.b32 [paramK+0], X  →  mov.b32 %pin(2K+1), X       （R0 / R2 / …）
-//           call.uni (retval0), f, (…)  →  mov.u32 %pin4, 0（返回地址占位）+ call.abi $Lf_f
+//           call.uni (retval0), f, (…)  →  retaddr.abi %pin4（返回地址=call 的下一条）
+//                                          + call.abi $Lf_f
 //           ld.param.b32 %d, [retval0]   →  mov.b32 %d, %pin1          （返回值 = R0）
 //   callee（体抄进 entry 的 `}` 之前，挂 `$Lf_<名字>:` 标签；寄存器加 `f_` 前缀防撞）：
 //           ld.param.u32 %r, [<形参>]    →  mov.b32 %fr, %pin(2k+1)
@@ -227,7 +228,7 @@ bool caller_call(const std::vector<Tok>& in, std::size_t& i, const FuncDef& f,
         error = "device call ABI：只做了 " + f.name + " 的调用点";
         return false;
     }
-    emit(out, in[i].line, {"mov.u32", "%pin4", ",", "0", ";"});
+    emit(out, in[i].line, {"retaddr.abi", "%pin4", ";"});
     emit(out, in[i].line, {"call.abi", std::string("$Lf_") + f.name, ";"});
     std::size_t j = name_at;
     while (j < in.size() && in[j].text != ";") {

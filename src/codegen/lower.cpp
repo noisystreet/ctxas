@@ -1404,6 +1404,30 @@ bool Emitter::emit_call_abi(const std::vector<Token>& t, std::size_t begin, std:
     return true;
 }
 
+// `retaddr.abi %pin4;` —— **合成语句**：把返回地址（**绝对 in-text 偏移** = CALL 的下一条）
+// 装进 Rd（`IMAD.MOV.U32 Rd, RZ, RZ, <imm>`），imm 由 `resolve_branches` 回填。
+// 依据 spike/call/README.md：ptxas -O0 自己就是 `MOV R2, 0x40`（call 的下一条），
+// 返回地址**不是** CALL 硬件给的 —— 得调用方自己装。
+bool Emitter::emit_retaddr(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                           std::string& why) {
+    if (end - begin < 2) {
+        why = "retaddr.abi 缺目的寄存器";
+        return false;
+    }
+    const int reg = reg_of(t[begin + 1].text, why, true);
+    if (reg < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::ImadMovImm;
+    insn.dst = reg;
+    insn.imm = 0;  // 占位；resolve_branches 回填绝对偏移
+    insn.imm_is_const = false;
+    insns.push_back(insn);
+    pending_abs_.push_back(insns.size() - 1);
+    return true;
+}
+
 // `ret.abi <函数标签>;` —— 发 `RET.REL.NODEC`：**返回地址寄存器固定 R2**（与 ptxas -O0 一致：
 // callee 先 `mov.u32 %pin3, %pin4` 把 R3 里的返回地址搬进 R2，再 RET R2）；
 // w1 = 相对「函数头」的偏移，标签就是函数头那条指令（同一个 resolve_branches 公式）。
@@ -1848,6 +1872,7 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
         // device call ABI 的合成语句（见 `emit_call_abi` 的注释）。
         {"call.abi", &Emitter::emit_call_abi},
         {"ret.abi", &Emitter::emit_ret_abi},
+        {"retaddr.abi", &Emitter::emit_retaddr},
     };
     if (pred != 7 && head.rfind("mov.pred", 0) == 0) {
         why = "带谓词的 mov.pred 暂不支持：" + head;
