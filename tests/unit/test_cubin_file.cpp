@@ -11,6 +11,7 @@
 #include <vector>
 
 #include "ctxas/cubin/cubin_file.hpp"
+#include "ctxas/cubin/globals.hpp"
 #include "support/check.hpp"
 
 namespace {
@@ -165,6 +166,36 @@ void test_build_constant0() {
     }
 }
 
+// 全局变量区的段：**有初值**的进 `.nv.global.init`（PROGBITS，字节在文件里），
+// **没初值**的进 `.nv.global`（**NOBITS**，只有 `nobits_size`、`data` 空）——
+// ptxas 就是这么分的（`spike/cubin-global/` §1：`atomic_incdec` 两个段都在）。
+// 两个游标各走各的：`g_a`(有初值) 与 `g_b`(无初值) 的 data_offset 都是 0，
+// 但 c[0x4] 的槽仍按**声明顺序**（0 / 8）。
+void test_global_sections_split() {
+    using cubin::GlobalVar;
+    GlobalVar a;
+    a.name = "g_a";
+    a.has_init = true;
+    a.init = 7;
+    GlobalVar b;
+    b.name = "g_b";
+    const std::vector<cubin::OutSection> secs = cubin::build_global_sections({a, b});
+    CHECK(secs.size() == 4);
+    // [2] = .nv.global.init（4 字节，值 7）、[3] = .nv.global（NOBITS，size 4）
+    CHECK(secs[2].name == ".nv.global.init");
+    CHECK(secs[2].data.size() == 4);
+    CHECK(secs[2].data[0] == 7);
+    CHECK(secs[3].name == ".nv.global");
+    CHECK(secs[3].type == 8);  // SHT_NOBITS
+    CHECK(secs[3].data.empty());
+    CHECK(secs[3].nobits_size == 4);
+    // 两个槽仍按声明顺序：0 与 8
+    CHECK(cubin::layout_globals({a, b})[1].cbank_offset == 8);
+    // 全都有初值 → 不产 NOBITS 段；全都无初值 → 不产 .init 段
+    CHECK(cubin::build_global_sections({a}).size() == 3);
+    CHECK(cubin::build_global_sections({b})[2].name == ".nv.global");
+}
+
 void test_sections_on_non_elf() {
     const std::vector<std::uint8_t> garbage{0x00, 0x01, 0x02, 0x03};
     CHECK(cubin::sections(garbage).empty());
@@ -183,6 +214,7 @@ int main() {
     test_ambiguous_entry_is_nullopt();
     test_offset_mismatch_is_rejected();
     test_build_constant0();
+    test_global_sections_split();
     test_sections_on_non_elf();
     return ctxas::test::summary("test_cubin_file");
 }

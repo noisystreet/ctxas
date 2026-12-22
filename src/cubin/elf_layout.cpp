@@ -74,7 +74,8 @@ std::vector<std::uint64_t> layout_offsets(const std::vector<OutSection>& secs) {
     for (std::size_t i = 0; i < secs.size(); ++i) {
         cur = align_up(cur, std::max<std::uint64_t>(secs[i].align, 1));
         off[i] = cur;
-        cur = align_up(cur + secs[i].data.size(), 1);
+        // NOBITS（`nobits_size != 0`）在文件里不占字节 —— 只给 sh_offset，不推游标。
+        cur = align_up(cur + (secs[i].nobits_size != 0 ? 0 : secs[i].data.size()), 1);
     }
     return off;
 }

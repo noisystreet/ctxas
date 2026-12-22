@@ -35,7 +35,15 @@ struct OutSection {
     std::string info_name;
     // sh_entsize。`.symtab` 是 24、`.rel.*` 是 16 —— 写 0 会让 driver 无法遍历符号表。
     std::uint64_t entsize = 0;
+    // **NOBITS 段**（`type = 8`，如 `.nv.global`）的 sh_size：文件里不占字节（`data` 为空），
+    // 但段头要写 size。0 = 按 `data.size()` 算（普通段）。
+    std::uint64_t nobits_size = 0;
 };
+
+// 段头的 sh_size：NOBITS 用 `nobits_size`，其余用 `data.size()`。
+inline std::uint64_t out_section_size(const OutSection& s) {
+    return s.nobits_size != 0 ? s.nobits_size : static_cast<std::uint64_t>(s.data.size());
+}
 
 // 一个模块级 `.global` 变量（`c[0x4]` 地址槽 + `.nv.global.init` 里的数据）。
 // 规格见 `spike/cubin-global/`；段由 `cubin/globals.cpp` 生成。
@@ -43,6 +51,9 @@ struct GlobalVar {
     std::string name;
     std::uint32_t size = 4;   // 字节数（hacc 的产物都是 4）
     std::uint32_t align = 4;  // 段内对齐
+    // 有初值吗？有 → `.nv.global.init`（PROGBITS，存字节）；没有 → `.nv.global`（**NOBITS**）。
+    // ptxas 就是这么分的（`atomic_incdec` 两个段都在）——见 `spike/cubin-global/` §1。
+    bool has_init = false;
     std::uint64_t init = 0;   // 初值（按 `size` 小端写；无初值的写 0）
 };
 

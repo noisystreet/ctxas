@@ -34,6 +34,13 @@
   （`--consts=c_scale:4:4:0x41200000` → 10.0f 平方 = 100.0f = 1120403456）；反向验证：
   bank 3 的字段写 0 → golden + e2e 红（结果 0）。**覆盖率 51 → 52**、`--baseline 52`、
   缺口表 268 → **267 处**；`make check` 64 → **65**。
+- **清 ⑥ 的尾巴：`.nv.global`（NOBITS）**（2026-12-22）—— 全局变量按 ptxas 的分法一分为二：
+  有初值的 → `.nv.global.init`（PROGBITS），**没初值的 → `.nv.global`（type 8 NOBITS，
+  `nobits_size` 只进段头、文件里不占字节）**；`OutSection::nobits_size` +
+  `layout_offsets` 不为 NOBITS 推游标；`--globals=name:size:align[:init]` 的**第 4 段给不给**
+  就是「有没有初值」（`g_cnt=0` 与 `g_cnt;` 在 ptxas 里也是两份段）。判据：
+  `test_cubin_file` 的 `test_global_sections_split` + 真机 `u32_global_e2e` 多一个 `g_zero`
+  （无初值，驱动补 0 → 201）；反向验证：`has_init` 写死 false → e2e 得 1 红。**TODO ⑥ 全清**。
 
 - **全局变量区（`c[0x4]`）的 spike 结论**（2026-12-22，`spike/cubin-global/`）——
   TODO ⑥ 的规格量完了（上一次是「试 115 行后回滚」，这次先量后写）。新增 `probe.py`

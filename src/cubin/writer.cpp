@@ -34,6 +34,30 @@ void patch_global_relocs(std::vector<OutSection>& all, std::uint32_t first_index
 }
 
 // 全局变量：每个一条 `OBJECT GLOBAL`（`st_value` = `.nv.global.init` 里的段内偏移）。
+// 变量区的段索引（1-based）。`.nv.global.init` = 有初值的全局变量、`.nv.global` = 无初值
+// （NOBITS）、`.nv.constant3` = `.const` 变量。
+// （抽出来是因为往 rebuild_symbols 里塞一堆 if 会把它的 CCN 顶过 10。）
+struct VarSections {
+    std::uint16_t init = 0;
+    std::uint16_t nobits = 0;
+    std::uint16_t const3 = 0;
+};
+
+VarSections var_section_indexes(const std::vector<OutSection>& all) {
+    VarSections out;
+    for (std::size_t i = 0; i < all.size(); ++i) {
+        const auto idx = static_cast<std::uint16_t>(i + 1);
+        if (all[i].name == ".nv.global.init") {
+            out.init = idx;
+        } else if (all[i].name == ".nv.global") {
+            out.nobits = idx;
+        } else if (all[i].name == ".nv.constant3") {
+            out.const3 = idx;
+        }
+    }
+    return out;
+}
+
 // `.const` 变量：一条 `OBJECT GLOBAL` 指到 `.nv.constant3`（`st_value` = 段内偏移）。
 void add_const_symbols(std::vector<Symbol>& syms, const std::vector<GlobalVar>& consts,
                        std::uint16_t const_shndx) {
@@ -51,14 +75,15 @@ void add_const_symbols(std::vector<Symbol>& syms, const std::vector<GlobalVar>& 
 }
 
 void add_global_symbols(std::vector<Symbol>& syms, const std::vector<GlobalVar>& globals,
-                        std::uint16_t init_shndx) {
+                        const VarSections& sec) {
     const auto slots = layout_globals(globals);
     for (std::size_t i = 0; i < globals.size(); ++i) {
         Symbol g;
         g.name = globals[i].name;
         g.bind = Bind::Global;
         g.type = SymType::Object;
-        g.shndx = init_shndx;
+        // 有初值 → `.nv.global.init`；没初值 → `.nv.global`（NOBITS）。
+        g.shndx = slots[i].initialized ? sec.init : sec.nobits;
         g.value = slots[i].data_offset;
         g.size = globals[i].size;
         syms.push_back(g);
@@ -70,26 +95,11 @@ bool has_section(const std::vector<OutSection>& sections, const char* name) {
                        [name](const OutSection& s) { return s.name == name; });
 }
 
-// 变量区的段索引（1-based）：`first` = `.nv.global.init`、`second` = `.nv.constant3`。
-// （抽出来是因为往 rebuild_symbols 里塞两个 if 会把它的 CCN 顶到 11。）
-std::pair<std::uint16_t, std::uint16_t> var_section_indexes(const std::vector<OutSection>& all) {
-    std::pair<std::uint16_t, std::uint16_t> out{0, 0};
-    for (std::size_t i = 0; i < all.size(); ++i) {
-        if (all[i].name == ".nv.global.init") {
-            out.first = static_cast<std::uint16_t>(i + 1);
-        }
-        if (all[i].name == ".nv.constant3") {
-            out.second = static_cast<std::uint16_t>(i + 1);
-        }
-    }
-    return out;
-}
-
 void rebuild_symbols(std::vector<OutSection>& all, const std::vector<GlobalVar>& globals,
                      const std::vector<GlobalVar>& consts) {
     std::vector<Symbol> syms;
     std::uint32_t n_funcs = 0;  // GLOBAL 里排在全局变量之前的 kernel 符号个数
-    const auto [init_shndx, const_shndx] = var_section_indexes(all);
+    const VarSections sec = var_section_indexes(all);
     for (std::size_t i = 0; i < all.size(); ++i) {
         const auto& s = all[i];
         if (s.name == ".shstrtab" || s.name == ".strtab" || s.name == ".symtab") {
@@ -115,8 +125,8 @@ void rebuild_symbols(std::vector<OutSection>& all, const std::vector<GlobalVar>&
         syms.push_back(fn);
         ++n_funcs;
     }
-    add_global_symbols(syms, globals, init_shndx);
-    add_const_symbols(syms, consts, const_shndx);
+    add_global_symbols(syms, globals, sec);
+    add_const_symbols(syms, consts, sec.const3);
     const auto blob = build_symtab(std::move(syms));
     patch_global_relocs(all, blob.first_global + n_funcs);
     for (auto& s : all) {
@@ -223,7 +233,8 @@ bool inputs_ok(const std::vector<OutSection>& sections, const Header& header) {
     if (!header.consts.empty() && !has_section(sections, ".nv.constant3")) {
         return false;
     }
-    return header.globals.empty() || has_section(sections, ".nv.global.init");
+    return header.globals.empty() || has_section(sections, ".nv.global.init") ||
+           has_section(sections, ".nv.global");
 }
 
 std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
@@ -276,7 +287,7 @@ std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
     const std::uint16_t shnum = static_cast<std::uint16_t>(all.size() + 1);  // + SHT_NULL
     const std::uint16_t shstrndx = 1;  // `.shstrtab` 恒在索引 1
     const auto offs = detail::layout_offsets(all);
-    const std::uint64_t shoff = detail::align_up(offs.back() + all.back().data.size(), 8);
+    const std::uint64_t shoff = detail::align_up(offs.back() + out_section_size(all.back()), 8);
     const std::uint64_t phoff = shoff + detail::kShdrSize * shnum;
     const std::uint16_t phnum = header.emit_phdrs ? 3 : 0;
 
@@ -294,8 +305,9 @@ std::optional<std::vector<std::uint8_t>> build(std::vector<OutSection> sections,
     detail::pad_to(out, static_cast<std::size_t>(shoff));
     detail::write_shdr(out, 0, 0, 0, 0, 0, 0, 0, 0, 0);
     for (std::size_t i = 0; i < all.size(); ++i) {
-        detail::write_shdr(out, name_off[i], all[i].type, all[i].flags, offs[i], all[i].data.size(),
-                           all_links[i], all_infos[i], all[i].align, all[i].entsize);
+        detail::write_shdr(out, name_off[i], all[i].type, all[i].flags, offs[i],
+                           out_section_size(all[i]), all_links[i], all_infos[i], all[i].align,
+                           all[i].entsize);
     }
     if (phnum != 0) {
         const auto phdrs = detail::emit_phdrs(all, offs, shoff, phoff);

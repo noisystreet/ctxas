@@ -527,7 +527,10 @@ bool parse_one_global(const std::string& item, ctxas::cubin::GlobalVar& v, std::
         v.name = f[0];
         v.size = static_cast<std::uint32_t>(std::stoul(f[1]));
         v.align = static_cast<std::uint32_t>(std::stoul(f[2]));
-        v.init = (f.size() == 4 && !f[3].empty()) ? std::stoull(f[3], nullptr, 0) : 0;
+        // 给了第 4 段（哪怕是 `0`）= **有初值**（→ `.nv.global.init`）；不给 = 无初值
+        // （→ `.nv.global`，NOBITS）。`g_cnt = 0` 与 `g_cnt;` 在 ptxas 里就是两份段。
+        v.has_init = f.size() == 4;
+        v.init = (v.has_init && !f[3].empty()) ? std::stoull(f[3], nullptr, 0) : 0;
     } catch (const std::exception&) {
         *error = "--globals 的 size / align / init 不是数字：" + item;
         return false;

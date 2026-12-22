@@ -11,6 +11,7 @@ constexpr std::uint32_t kRelBytes = 16;
 constexpr std::uint64_t kRelType = 2;
 // 段的 type / flags 都抄自 ptxas（见 spike/cubin-global/README.md §1 的表）。
 constexpr std::uint32_t kProgBits = 1;
+constexpr std::uint32_t kNoBits = 8;  // `.nv.global`（无初值的全局变量）
 constexpr std::uint32_t kRel = 9;
 constexpr std::uint64_t kFlagAlloc = 0x2;
 constexpr std::uint64_t kFlagWrite = 0x1;
@@ -35,29 +36,59 @@ void write_init(std::vector<std::uint8_t>& data, std::uint32_t offset, const Glo
 
 std::vector<GlobalSlot> layout_globals(const std::vector<GlobalVar>& vars) {
     std::vector<GlobalSlot> out;
-    std::uint32_t off = 0;
+    std::uint32_t init_off = 0;    // `.nv.global.init`（有初值）
+    std::uint32_t nobits_off = 0;  // `.nv.global`（NOBITS，无初值）
     for (std::size_t i = 0; i < vars.size(); ++i) {
-        off = align_up(off, vars[i].align);
-        out.push_back({static_cast<std::uint32_t>(i * kSlotBytes), off});
-        off += vars[i].size;
+        std::uint32_t& cur = vars[i].has_init ? init_off : nobits_off;
+        cur = align_up(cur, vars[i].align);
+        out.push_back({static_cast<std::uint32_t>(i * kSlotBytes), cur, vars[i].has_init});
+        cur += vars[i].size;
     }
     return out;
 }
+
+// 两个数据段的大小 + `.nv.global.init` 的初值字节。
+// （抽出来是因为 `build_global_sections` 加了 NOBITS 之后 CCN 到 12。）
+// `.nv.global`（**NOBITS**，只有段头 + `nobits_size`，文件里不占字节）。
+// ptxas 就是这么分的（`spike/cubin-global/` §1：`atomic_incdec` 两个段都在）。
+namespace {
+
+struct GlobalData {
+    std::vector<std::uint8_t> init;  // `.nv.global.init` 的字节（空 = 没有有初值的变量）
+    std::uint32_t nobits_size = 0;   // `.nv.global`（NOBITS）的大小
+    std::uint32_t align_max = 1;
+};
+
+GlobalData build_global_data(const std::vector<GlobalVar>& vars,
+                             const std::vector<GlobalSlot>& slots) {
+    GlobalData out;
+    std::uint32_t init_size = 0;
+    for (std::size_t i = 0; i < vars.size(); ++i) {
+        const std::uint32_t end = slots[i].data_offset + vars[i].size;
+        if (slots[i].initialized) {
+            init_size = end;
+        } else {
+            out.nobits_size = end;
+        }
+        out.align_max = vars[i].align > out.align_max ? vars[i].align : out.align_max;
+    }
+    out.init.assign(init_size, 0);
+    for (std::size_t i = 0; i < vars.size(); ++i) {
+        if (slots[i].initialized) {
+            write_init(out.init, slots[i].data_offset, vars[i]);
+        }
+    }
+    return out;
+}
+
+}  // namespace
 
 std::vector<OutSection> build_global_sections(const std::vector<GlobalVar>& vars) {
     if (vars.empty()) {
         return {};
     }
     const std::vector<GlobalSlot> slots = layout_globals(vars);
-    const std::uint32_t total = slots.back().data_offset + vars.back().size;
-    std::vector<std::uint8_t> data(total, 0);
-    std::uint32_t align_max = 1;
-    for (std::size_t i = 0; i < vars.size(); ++i) {
-        write_init(data, slots[i].data_offset, vars[i]);
-        if (vars[i].align > align_max) {
-            align_max = vars[i].align;
-        }
-    }
+    const GlobalData data = build_global_data(vars, slots);
 
     OutSection cbank;
     cbank.name = ".nv.constant4";
@@ -88,17 +119,27 @@ std::vector<OutSection> build_global_sections(const std::vector<GlobalVar>& vars
         }
     }
 
-    OutSection init;
-    init.name = ".nv.global.init";
-    init.type = kProgBits;
-    init.flags = kFlagAlloc | kFlagWrite;
-    init.align = align_max;
-    init.data = data;
-
     std::vector<OutSection> out;
     out.push_back(std::move(cbank));
     out.push_back(std::move(rel));
-    out.push_back(std::move(init));
+    if (!data.init.empty()) {
+        OutSection init;
+        init.name = ".nv.global.init";
+        init.type = kProgBits;
+        init.flags = kFlagAlloc | kFlagWrite;
+        init.align = data.align_max;
+        init.data = data.init;
+        out.push_back(std::move(init));
+    }
+    if (data.nobits_size != 0) {
+        OutSection nobits;
+        nobits.name = ".nv.global";
+        nobits.type = kNoBits;
+        nobits.flags = kFlagAlloc | kFlagWrite;
+        nobits.align = data.align_max;
+        nobits.nobits_size = data.nobits_size;  // 文件里不占字节（`data` 空）
+        out.push_back(std::move(nobits));
+    }
     return out;
 }
 
@@ -106,7 +147,12 @@ std::vector<OutSection> build_const_sections(const std::vector<GlobalVar>& vars)
     if (vars.empty()) {
         return {};
     }
-    const std::vector<GlobalSlot> slots = layout_globals(vars);
+    // `.const` 的数据都在 `.nv.constant3` 里（没有 NOBITS 那一档）→ 统一按「有初值」排。
+    std::vector<GlobalVar> all_init = vars;
+    for (GlobalVar& v : all_init) {
+        v.has_init = true;
+    }
+    const std::vector<GlobalSlot> slots = layout_globals(all_init);
     std::uint32_t align_max = 1;
     for (const GlobalVar& v : vars) {
         align_max = v.align > align_max ? v.align : align_max;

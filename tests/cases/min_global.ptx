@@ -4,7 +4,8 @@
 // 两条路都读一遍（**都要测**）：
 //   `mov.u64 %rd2, g_counter` + `ld.global.u32 %r1, [%rd2]`   ← mov 形态
 //   `ld.global.u32 %r2, [g_counter]`                          ← 符号直接做地址（token 级改写）
-// `out[0] = r1 + r2 + 1` = 100 + 100 + 1 = **201**。
+// `g_zero` 是**没初值**的（→ `.nv.global`，NOBITS）：驱动把它补 0，读回 0 才算对
+// （读错就是野值）。`out[0] = r1 + r2 + g_zero + 1` = 100 + 100 + 0 + 1 = **201**。
 // 容器里**没有**全局变量（`k(unsigned long long o, unsigned n)`），全局变量区由
 // `rebuild-cubin --globals=g_counter:4:4:100` 现场生成（`.nv.constant4` +
 // `.rel.nv.constant4` + `.nv.global.init` + `OBJECT GLOBAL` 符号）。
@@ -14,21 +15,25 @@
 .address_size 64
 
 .visible .global .align 4 .u32 g_counter = 100;
+.visible .global .align 4 .u32 g_zero;
 
 .visible .entry k(
 	.param .u64 k_param_0,
 	.param .u32 k_param_1
 )
 {
-	.reg .b64 %rd<3>;
-	.reg .b32 %r<4>;
+	.reg .b64 %rd<4>;
+	.reg .b32 %r<6>;
 
 	ld.param.u64 %rd1, [k_param_0];
 	ld.param.u32 %r3, [k_param_1];
 	mov.u64 %rd2, g_counter;
 	ld.global.u32 %r1, [%rd2];
 	ld.global.u32 %r2, [g_counter];
+	mov.u64 %rd3, g_zero;
+	ld.global.u32 %r5, [%rd3];
 	add.u32 %r4, %r1, %r2;
+	add.u32 %r4, %r4, %r5;
 	add.u32 %r4, %r4, 1;
 	st.global.u32 [%rd1], %r4;
 	ret;

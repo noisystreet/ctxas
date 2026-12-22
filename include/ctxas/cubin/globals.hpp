@@ -24,11 +24,14 @@ namespace ctxas::cubin {
 struct GlobalSlot {
     std::uint32_t cbank_offset = 0;
     std::uint32_t data_offset = 0;
+    // 有初值 → 偏移在 `.nv.global.init` 里；没有 → 在 `.nv.global`（NOBITS）里。
+    bool initialized = false;
 };
 
 // 排布规则（我们自定，ptxas 的实现细节不追）：
 //   * `cbank_offset` = `slot * 8`，**按声明顺序**（`spike/cubin-global/` §1）；
-//   * `data_offset`  = 按声明顺序累加、每个变量先按自身 `align` 对齐。
+//   * `data_offset`  = **各段内**按声明顺序累加、每个变量先按自身 `align` 对齐
+//     （有初值的进 `.nv.global.init`、没初值的进 `.nv.global`，两个游标各走各的）。
 std::vector<GlobalSlot> layout_globals(const std::vector<GlobalVar>& vars);
 
 // 生成三个段：`.nv.constant4` / `.rel.nv.constant4` / `.nv.global.init`。

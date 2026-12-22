@@ -148,7 +148,13 @@
       `FMUL R5, R0, c[0x3][0x0]` 实测）→ **覆盖率 51 → 52**、缺口表 → **267 处**。
       判据：golden `global_cbank` 加一行 `MOV R3, c[0x3][0x0]` +
       `test_lower` 的 `check_ld_const` + 真机 `u32_const_e2e`（10.0f 平方 → 100.0f）。
-      ⚠️ 还剩：`.nv.global`（NOBITS）那一档没做（不带初值的也写进 `.nv.global.init`）。
+      ✅ 尾巴也清了（2026-12-22）：**`.nv.global`（NOBITS）** —— 有初值的进
+      `.nv.global.init`、**没初值的进 `.nv.global`（type 8，`nobits_size`、文件里不占字节）**，
+      两个游标各走各的（`--globals=a:4:4:100,b:4:4` 第 4 段不给 = 无初值）。
+      `OutSection::nobits_size` + `layout_offsets` 不为 NOBITS 推游标。
+      判据：`test_cubin_file` 的 `test_global_sections_split`（段名/type/data/nobits_size）+
+      真机 `u32_global_e2e` 加了 `g_zero`（无初值 → 驱动补 0，读回 0 才对 → 201）；
+      反向验证：把 `has_init` 写死 false → e2e 得 1（期望 201）红。**⑥ 到此全清**。
       ⚠️ **坑**：有全局变量时不能把那几个「可丢段」丢成 SHT_NULL（丢了 `cuModuleLoadData` 报
       **200**；无全局时同样丢法没事）—— 根因未查，现在 `--globals` 时按不丢走。
       下面的旧记录保留：

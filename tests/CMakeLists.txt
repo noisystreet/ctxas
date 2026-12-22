@@ -126,8 +126,9 @@ set_tests_properties(u32_ldglob_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 add_test(NAME u32_global_e2e
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_global.ptx" 0 201)
+# 容器用 `mov_pred_cont.cu`（同签名，只是体内指令更多）：本用例 18 条 > 默认容器的 16 槽。
 set_tests_properties(u32_global_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
-    ENVIRONMENT "CTXAS_E2E_GLOBALS=g_counter:4:4:100")
+    ENVIRONMENT "CTXAS_E2E_GLOBALS=g_counter:4:4:100,g_zero:4:4;CTXAS_E2E_CONTAINER=${CTXAS_CASES}/mov_pred_cont.cu")
 
 # `.const` 变量（`c[0x3]`）：`out[0] = bits(c_scale * c_scale)`，初值 10.0f → 100.0f
 # = 0x42C80000 = 1120403456。`.nv.constant3` 由 `--consts=` 现场生成（**没有重定位**）。
