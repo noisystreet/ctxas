@@ -537,6 +537,10 @@ bool mem_op_from_mnemonic(const std::string& m, Op& out) {
         out = Op::StgE;
         return true;
     }
+    if (m.rfind("ST.", 0) == 0) {  // generic store（`ST.E [R2.64], R0`）
+        out = Op::StE;
+        return true;
+    }
     if (m.rfind("LDG", 0) == 0) {
         out = Op::LdgE;
         return true;
@@ -562,7 +566,7 @@ bool fill_mem_head(const std::string& mnemonic, Insn& insn, bool& is_st) {
     }
     insn.width = mem_width_from_mnemonic(mnemonic);
     // store 的语法是 `[addr], data`，load 的是 `data, [addr]`（地址在带方括号的那侧）。
-    is_st = insn.op == Op::StgE || insn.op == Op::StsE || insn.op == Op::StlE;
+    is_st = insn.op == Op::StE || insn.op == Op::StgE || insn.op == Op::StsE || insn.op == Op::StlE;
     return true;
 }
 
@@ -717,7 +721,8 @@ bool parse_isetp_ops(const std::vector<std::string>& ops, Insn& insn) {
 // 助记符分类。抽成函数是为了让 parse_insn_body 的 CCN 只算一次分支。
 bool is_mem_mnemonic(const std::string& m) {
     return m.rfind("STG", 0) == 0 || m.rfind("LDG", 0) == 0 || m.rfind("STS", 0) == 0 ||
-           m.rfind("LDS", 0) == 0 || m.rfind("STL", 0) == 0 || m.rfind("LDL", 0) == 0;
+           m.rfind("LDS", 0) == 0 || m.rfind("STL", 0) == 0 || m.rfind("LDL", 0) == 0 ||
+           m.rfind("ST.", 0) == 0;  // generic store（`ST.E`）
 }
 
 // 控制类（走 `parse_control`）：BRA / ISETP / FSETP + device call 的 CALL / RET。

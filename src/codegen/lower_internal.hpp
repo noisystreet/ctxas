@@ -253,6 +253,9 @@ class Emitter {
                    std::string& why);
     bool emit_st_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why);
+    // `st.u32 [%rd], %r`（**generic**，无状态空间）→ `ST.E`（与 STG.E 只差 opcode 1）。
+    bool emit_st_generic(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                         std::string& why);
     bool emit_st_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why);
     // local（`st.local` / `ld.local`）—— 2026-12-19。

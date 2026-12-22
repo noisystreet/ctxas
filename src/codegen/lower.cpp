@@ -1059,6 +1059,14 @@ bool Emitter::emit_mov_imm(const std::vector<Token>& t, std::size_t begin, std::
         insn.dst = reg;
         insn.rc_reg = src;
         insns.push_back(insn);
+        // **64 位寄存器搬运 = 两条**：低半 base、高半 base+1（`mov.b64 %rdA, %rdB`）。
+        // 早先只发低半 → 高半是垃圾（hacc 的 `setv(int*, …)`：指针高半丢 → 真机 700）。
+        if (has_64bit_type(t[begin].text)) {
+            Insn hi = insn;
+            hi.dst = reg + 1;
+            hi.rc_reg = src + 1;
+            insns.push_back(hi);
+        }
         return true;
     }
     std::uint32_t imm = 0;
@@ -1125,7 +1133,7 @@ bool is_load_or_mov(const std::string& head) {
     // `mov.b32` 与 `mov.u32` 语义等价（ptxas 两者产出同一串 SASS，见 emit_load 的注释）。
     // `mov.u64` 只认 shared 符号（`emit_mov_shared`）；别的形态会落到 emit_mov_imm 报错。
     return head.rfind("ld.", 0) == 0 || head == "mov.u32" || head == "mov.b32" ||
-           head == "mov.u64" || head.rfind("cvta.", 0) == 0;
+           head == "mov.u64" || head == "mov.b64" || head.rfind("cvta.", 0) == 0;
 }
 
 // `bra L1;` / `bra.uni L1;` —— 目标先记名字，偏移由 resolve_branches 统一回填。
@@ -1223,7 +1231,8 @@ int Emitter::pred_of(const std::string& tok, std::string& why, bool is_def) cons
 // `mov.u32` / `mov.b32` / `mov.u64` / `mov.f32` 都走 `emit_mov` 分派。
 // 抽出来压 `emit_load` 的 CCN（加 mov.f32 后它到了 11，上限 10）。
 bool is_mov_head(const std::string& head) {
-    return head == "mov.u32" || head == "mov.b32" || head == "mov.u64" || head == "mov.f32";
+    return head == "mov.u32" || head == "mov.b32" || head == "mov.u64" || head == "mov.b64" ||
+           head == "mov.f32";
 }
 
 // 这几族 cvta 在 SASS 里**都没有指令**（ptxas 折掉，spike/cvta/ 实测）：

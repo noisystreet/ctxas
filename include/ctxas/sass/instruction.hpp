@@ -66,6 +66,10 @@ enum class Op : std::uint16_t {
     Iadd3 = 0x7a10,         // IADD3 Rd, Rs, c[0][off], RZ
     Lop3 = 0x7a12,          // LOP3.LUT Rd, Rs, c[0][off], RZ, <lut>, !PT
     ShfL = 0x7a19,          // SHF.L.U32 Rd, Rs, c[0][off], RZ
+    // **generic store**（`st.u32 [%rd], %r`，无状态空间）→ `ST.E`：与 STG.E **只差 opcode 1**
+    // （0x7985 vs 0x7986），word1/word2 一模一样（w2 都是 0x0c101904）——
+    // 2026-12-22 实测 spike/st-generic/（同一段 PTX 里 st.u32 与 st.global.u32 各发一条）。
+    StE = 0x7985,           // ST.E[.U8] [Ra.64+off], Rs
     StgE = 0x7986,          // STG.E[.U8] [Ra.64+off], Rs
     LdgE = 0x7981,          // LDG.E[.U8] Rd, [Ra.64+off]
     // local 空间（`st.local` / `ld.local`，2026-12-19 实测 spike/sass-local/）：
@@ -250,8 +254,8 @@ enum class MemWidth : std::uint8_t {
 };
 
 [[nodiscard]] inline bool is_mem(Op op) {
-    return op == Op::StgE || op == Op::LdgE || op == Op::StsE || op == Op::LdsE ||
-           op == Op::StlE || op == Op::LdlE;
+    return op == Op::StE || op == Op::StgE || op == Op::LdgE || op == Op::StsE ||
+           op == Op::LdsE || op == Op::StlE || op == Op::LdlE;
 }
 
 // shared 访存的 word2（spike/sass-shared/ 实测）：两条都是 0x00004800。

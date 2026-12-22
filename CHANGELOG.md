@@ -7,6 +7,13 @@
 
 ### Added
 
+- **generic store `st.u32` → `ST.E`（0x7985）+ `mov.b64` 拆两条**（2026-12-22）——
+  同一条 PTX 里 `st.u32` vs `st.global.u32` 实测只差 opcode 1（w1/w2 相同，
+  `spike/st-generic/`）。另修：64 位寄存器搬运（`mov.b64` / 64 位形参）原来只搬低半 →
+  高半垃圾（真机 700）。hacc 的 `call_void`（`setv(int*,int,int)`，含 `.b64` 形参 +
+  generic store）端到端 ✅ 777；hacc 的三个 kernel **2/3 通**。
+  判据 `test_lower: check_generic_store_and_mov64`。
+
 - **hacc 真实 device-call 产物第一只跑通**（2026-12-22）—— `hacc/build/tests/e2e_device_call.ptx`
   的 `call_add_scale` 走 inline 路径端到端 ✅（`--args 1 --expect 3` ⇒ 3）。
   顺手修 inline 两个洞：`call.uni` 的 **void 形态**（无 `(retval0)` 组，`call_name_at()` 抽出）、

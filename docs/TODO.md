@@ -446,8 +446,17 @@
           （不是 `STG.E`），要新编码；
         * `call_forward`：**嵌套调用**（`user → forward_use`，callee 里再 `call.uni`）+
           多 `.func`（ABI 侧 `collect_funcs` 只收一份）。
-      **下一步**：① `st.u32` → `ST.E`（spike 好 opcode 再落）；② 嵌套调用 / 多 `.func`；
-        ③ 容器多符号 + REGCOUNT；④ 形参 >2（ABI 侧）。
+      - ✅ **`st.u32` → `ST.E` + `mov.b64` 两条搬运**（2026-12-22）—— `st.u32`（generic store）
+        opcode **0x7985**（与 STG.E 0x7986 只差 1，w1/w2 相同；见 `spike/st-generic/README.md`）。
+        顺手揪出并修掉：`mov.b64` / 64 位形参拷贝原来只发低半（`mov.b32 %f_rd, %rd`）→
+        高半是垃圾 → 真机 700。现在 64 位搬运发**两条**（base、base+1）。
+        → hacc 的 `call_void`（`setv(int*, int, int)`，3 形参含 `.b64` 指针 + generic store）
+        **端到端 ✅ 777**（`spike/call/hacc_call_void.ptx`，从 hacc 产物里切出来的）。
+        判据 `test_lower: check_generic_store_and_mov64`（ST.E 存在 + 它前两条是 mov 的低/高半）。
+        hacc 三个 kernel 现在 **2/3 通**：`call_add_scale` ✅ 3、`call_void` ✅ 777；
+        剩 `call_forward`（`spike/call/hacc_call_forward.ptx`）卡在**嵌套调用 + 多 `.func`**。
+      **下一步**：① 嵌套调用（callee 里再 call：返回地址 R3 会被踩，要先存）＋多 `.func`；
+        ② 容器多符号 + REGCOUNT；③ ABI 侧形参 >2。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

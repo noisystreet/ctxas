@@ -213,6 +213,46 @@ bool Emitter::emit_st_global(const std::vector<Token>& t, std::size_t begin, std
     return true;
 }
 
+// `st.u32 [%rd3], %r2`（**generic** store，没有 `.global`/`.shared` 状态空间）→ `ST.E [Rn.64],
+// Rm`。 真机/字节实测（spike/st-generic/，2026-12-22）：`ST.E` 与 `STG.E` **只差 opcode 1**
+// （0x7985 vs 0x7986），word1/word2 完全一样（w2 都是 0x0c101904）。
+// hacc 的 `setv(int*, idx, v)` 里 `p[idx] = v` 就是这个形态（指针直接来自 `ld.param.u64`，
+// 没有 cvta）→ 早先报「不支持的存储：st.u32」。
+// 只认 `st.u32` / `st.b32` 一档（hacc 产物里的实际形态）；别的 `st.*` 仍走各自的前缀。
+bool Emitter::emit_st_generic(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                              std::string& why) {
+    if (t[begin].text != "st.u32" && t[begin].text != "st.b32") {
+        why = "不支持的存储：" + t[begin].text;
+        return false;
+    }
+    if (end < begin + 6) {
+        why = "st 形态不认识";
+        return false;
+    }
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 2].text, addr_tok, offset)) {
+        why = "st 的地址形态不认识：" + t[begin + 2].text;
+        return false;
+    }
+    const int addr_reg = reg_of(addr_tok, why);
+    if (addr_reg < 0) {
+        return false;
+    }
+    const int value_reg = reg_of(t[begin + 5].text, why);
+    if (value_reg < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::StE;
+    insn.dst = value_reg;
+    insn.addr_reg = addr_reg;
+    insn.imm = offset;
+    insn.width = MemWidth::U32;
+    insns.push_back(insn);
+    return true;
+}
+
 // `st.shared.u32 [%rd5], %r1` → `STS [Rn.64], Rm`
 // 字段布局与 STG 同构（spike/sass-shared/）：数据寄存器在 w1.low8、地址 w0.byte3、
 // 偏移 w1.hi24（存原值）。w2 是 0x00004800（不是 STG 的 0x0c101904）。
@@ -352,6 +392,7 @@ bool Emitter::emit_store(const std::string& head, const std::vector<Token>& t, s
         {"st.global", &Emitter::emit_st_global},
         {"st.shared", &Emitter::emit_st_shared},
         {"st.local", &Emitter::emit_st_local},
+        {"st.", &Emitter::emit_st_generic},  // generic（`st.u32`）—— 放在三个具体前缀之后
         {"bar.", &Emitter::emit_bar_sync},
     };
     for (const auto& [prefix, fn] : kTable) {

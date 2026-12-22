@@ -2194,6 +2194,49 @@ $L_skip:
     CHECK(caller_pred != callee_pred);  // 两个谓词必须分到不同的物理号
 }
 
+// **generic store**（`st.u32 [%rd], %r`，无状态空间）→ `ST.E`（opcode 0x7985，与 STG.E 只差 1，
+// 见 spike/st-generic/）；`mov.b64 %rdA, %rdB` → **两条** 32 位搬运（低半 + 高半）——
+// 早先只发低半 → 指针高半丢（hacc 的 `setv(int*, …)` 真机 700）。
+void check_generic_store_and_mov64() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry k(.param .u64 p, .param .u32 v)
+{
+    .reg .b32 %r<3>;
+    .reg .b64 %rd<3>;
+    ld.param.u64 %rd1, [p];
+    ld.param.u32 %r1, [v];
+    mov.b64 %rd2, %rd1;
+    st.u32 [%rd2], %r1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    std::size_t st_at = got.size();
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        if (got[i].rfind("ST.E ", 0) == 0) {
+            st_at = i;
+            break;
+        }
+    }
+    CHECK(st_at > 1 && st_at < got.size());  // 有 ST.E
+    // ST.E 的地址寄存器（`[Rn.64]`）就是 mov.b64 的目的：低半 n、高半 n+1（紧挨着两条）
+    const std::size_t lb = got[st_at].find('[');
+    CHECK(lb != std::string::npos);
+    const std::string rn = got[st_at].substr(lb + 1, got[st_at].find('.') - lb - 1);  // 例如 "R6"
+    const int n = std::atoi(rn.c_str() + 1);
+    char lo[64];
+    char hi[64];
+    std::snprintf(lo, sizeof lo, "IMAD.MOV.U32 R%d, RZ, RZ, R2", n);
+    std::snprintf(hi, sizeof hi, "IMAD.MOV.U32 R%d, RZ, RZ, R3", n + 1);
+    CHECK(got[st_at - 2] == lo);  // 低半
+    CHECK(got[st_at - 1] == hi);  // 高半
+}
+
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
 void check_global_slots_in_order() {
     const std::string ptx = R"PTX(
@@ -2625,6 +2668,7 @@ int main() {
     check_call_ret_abi();
     check_device_call_abi();
     check_device_call_abi_preds();
+    check_generic_store_and_mov64();
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();

@@ -240,7 +240,10 @@ bool expand_ld_param(const std::vector<Tok>& t, std::size_t i, std::size_t end,
         return false;
     }
     const int line = t[i].line;
-    out.push_back({"mov.b32", line});
+    // 64 位形参（`ld.param.u64`）发 `mov.b64`：lower 拆成两条 32 位搬运。一律 `mov.b32` 会丢高半
+    // → 指针/64 位值错（hacc 的 `setv(int*, …)` 真机 700 就是这么来的）。
+    const bool wide = t[i].text.find("64") != std::string::npos;
+    out.push_back({wide ? "mov.b64" : "mov.b32", line});
     out.push_back({rename_reg(t[i + 1].text, prefix), line});
     out.push_back({",", line});
     out.push_back({it->second, line});
@@ -260,7 +263,10 @@ bool expand_st_param(const std::vector<Tok>& t, std::size_t i, std::size_t end, 
         return false;
     }
     const int line = t[i].line;
-    out.push_back({"mov.b32", line});
+    // 64 位形参（`ld.param.u64`）发 `mov.b64`：lower 拆成两条 32 位搬运。一律 `mov.b32` 会丢高半
+    // → 指针/64 位值错（hacc 的 `setv(int*, …)` 真机 700 就是这么来的）。
+    const bool wide = t[i].text.find("64") != std::string::npos;
+    out.push_back({wide ? "mov.b64" : "mov.b32", line});
     out.push_back({cs.retval_dst, line});
     out.push_back({",", line});
     out.push_back({rename_reg(t[i + 5].text, prefix), line});

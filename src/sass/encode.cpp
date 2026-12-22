@@ -184,9 +184,9 @@ bool word0_special(const Insn& insn, std::uint32_t& out) {
         {Op::S2R, w0_dst_only},   {Op::I2F, w0_dst_only},   {Op::Iabs, w0_dst_only},
         {Op::ShfRImm, w0_shfr},   {Op::ShfRReg, w0_shfr},   {Op::BarSync, w0_barsync},
         {Op::IsetpReg, w0_isetp}, {Op::IsetpImm, w0_isetp}, {Op::FsetpReg, w0_isetp},
-        {Op::FsetpImm, w0_isetp}, {Op::StgE, w0_mem},       {Op::LdgE, w0_mem},
-        {Op::StsE, w0_mem},       {Op::LdsE, w0_mem},       {Op::StlE, w0_mem},
-        {Op::LdlE, w0_mem},
+        {Op::FsetpImm, w0_isetp}, {Op::StE, w0_mem},        {Op::StgE, w0_mem},
+        {Op::LdgE, w0_mem},       {Op::StsE, w0_mem},       {Op::LdsE, w0_mem},
+        {Op::StlE, w0_mem},       {Op::LdlE, w0_mem},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -225,7 +225,8 @@ std::uint32_t word0_for(const Insn& insn) {
 //   `LDL R6, [R1+0xc]`  → w0=0x01067983 w1=0x00000c00 → 目的在 w0.byte2
 // 早先我把 64 位 hex 误读成 w0，得出了「数据在 w0.byte1」的错误结论 —— 已订正）。
 std::uint32_t mem_word1(const Insn& insn) {
-    const bool src_in_w1 = insn.op == Op::StgE || insn.op == Op::StsE || insn.op == Op::StlE;
+    const bool src_in_w1 =
+        insn.op == Op::StE || insn.op == Op::StgE || insn.op == Op::StsE || insn.op == Op::StlE;
     // LDG 的 w1.low8 恒 0x04（含义未解），但 **LDL 的恒 0x00**（实测：`LDL R4, [R1]`
     // → w1=0x00000000，`LDL R6, [R1+0xc]` → 0x00000c00）。差这一位会让 nvdisasm 认错。
     const std::uint32_t low = src_in_w1 ? static_cast<std::uint32_t>(insn.dst)
@@ -278,9 +279,9 @@ std::uint32_t word1_for(const Insn& insn) {
     };
     static constexpr Entry kTable[] = {
         {Op::S2R, w1_zero},        {Op::BarSync, w1_barsync}, {Op::Bra, w1_imm_raw},
-        {Op::CallRel, w1_imm_raw}, {Op::RetRel, w1_imm_raw},  {Op::StgE, mem_word1},
-        {Op::LdgE, mem_word1},     {Op::StsE, mem_word1},     {Op::LdsE, mem_word1},
-        {Op::StlE, mem_word1},     {Op::LdlE, mem_word1},
+        {Op::CallRel, w1_imm_raw}, {Op::RetRel, w1_imm_raw},  {Op::StE, mem_word1},
+        {Op::StgE, mem_word1},     {Op::LdgE, mem_word1},     {Op::StsE, mem_word1},
+        {Op::LdsE, mem_word1},     {Op::StlE, mem_word1},     {Op::LdlE, mem_word1},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -768,6 +769,9 @@ std::string format_mem_insn(const Insn& insn) {
     const std::string suffix = insn.width == MemWidth::U8    ? ".U8"
                                : insn.width == MemWidth::U64 ? ".64"
                                                              : "";
+    if (insn.op == Op::StE) {
+        return "ST.E" + suffix + " " + addr_of(insn) + ", " + reg_name(insn.dst);
+    }
     if (insn.op == Op::StgE) {
         return "STG.E" + suffix + " " + addr_of(insn) + ", " + reg_name(insn.dst);
     }
