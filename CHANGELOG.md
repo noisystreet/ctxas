@@ -7,6 +7,10 @@
 
 ### Added
 
+- **嵌套 callee 带 `.b64` 形参**（2026-12-22）—— 不用改代码（内层 callseq 走前缀路径）。
+  真机 `spike/call-params/pn64.ptx`（`outer → leaf`，两层 `.b64` 形参；负偏移 CALL）→
+  ✅ 4242；判据 `check_device_call_abi_nested_b64`。
+
 - **`.nv.info` 段头补齐**（2026-12-22）—— 重写内容时把被降成 SHT_NULL 占位的段头补回：
   `type = 0x70000000`（CUDA_INFO）、`align = 4`；`sh_link` 在占位那一步挂
   `link_name=".symtab"`（build 里 links 在 maybe_rebuild_symbols 之前算好）。

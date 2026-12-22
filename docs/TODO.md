@@ -531,7 +531,15 @@
         `maybe_rebuild_symbols` **之前**算好，事后设 link_name 没用）。
         核对（`cf_self`）：`.nv.info` type=0x70000000 link=3 align=4 size=60 —— 与 container /
         ptxas 的段头一致。真机：8 个 e2e 全绿 + 不带 `--self-symtab` 的路径也 ✅ 1。
-      **下一步**：① `hacc` 的更多产物；② 嵌套 callee 里带 `.b64` 形参（未验）。
+      - ✅ **嵌套 callee 带 `.b64` 形参**（2026-12-22）：`outer → leaf` 两层都有 `.b64`
+        形参 —— **不用改代码就通**（内层 callseq 走 `caller_st_param` 的前缀路径：
+        `%rd1` → `%f1_rd1` 再 `mov.b64 %pin1, %f1_rd1`）。
+        真机：`spike/call-params/pn64.ptx` → **✅ 4242**（顺带验证了**负偏移的 CALL**：
+        内层 call 往回去调 leaf，imm = 0x1f0+0x10-0x160 → 0xa0）。
+        判据 `test_lower: check_device_call_abi_nested_b64`（2 CALL / 2 RET；R0/R1 对搬
+        ≥2 次 = entry→outer 与 outer→leaf 各一次）。
+      **下一步**：① `hacc` 的更多产物；② 多 `.text.*`（多个 kernel / 多个真 FUNC 符号）——
+        现在 `rewrite_module_nv_info` 假设只有一份 `.text.*`。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

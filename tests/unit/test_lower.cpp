@@ -2498,6 +2498,76 @@ $L_out:
     CHECK(caller_reads_pair);
 }
 
+// **嵌套 callee 带 `.b64` 形参**（`outer → leaf`，两层都有 `.b64` 形参）：
+// 内层 callseq 走 `caller_st_param` 的**前缀**路径 —— `%rd1` 要先按 callee 前缀改名成
+// `%f1_rd1` 再 `mov.b64 %pin1, %f1_rd1`（不然撞 entry 的同名 vreg）。
+// 判据（形态）：两条 CALL / 两条 RET；「搬进 R0/R1 一对」出现 **≥2 次**（entry→outer、
+// outer→leaf 各一次）。
+void check_device_call_abi_nested_b64() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .func leaf(.param .b64 leaf_param_0, .param .b32 leaf_param_1)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<4>;
+    ld.param.u64 %rd1, [leaf_param_0];
+    ld.param.u32 %r1, [leaf_param_1];
+    mul.wide.s32 %rd2, %r1, 4;
+    add.s64 %rd3, %rd1, %rd2;
+    mov.u32 %r2, 4242;
+    st.global.u32 [%rd3], %r2;
+    ret;
+}
+.visible .func outer(.param .b64 outer_param_0, .param .b32 outer_param_1)
+{
+    .reg .b32 %r<4>;
+    .reg .b64 %rd<2>;
+    ld.param.u64 %rd1, [outer_param_0];
+    ld.param.u32 %r1, [outer_param_1];
+    {
+        .param .b64 param0;
+        st.param.b64 [param0+0], %rd1;
+        .param .b32 param1;
+        st.param.b32 [param1+0], %r1;
+        call.uni leaf, (param0, param1);
+    }
+    ret;
+}
+.visible .entry k(.param .u64 p, .param .u32 n)
+{
+    .reg .b64 %rd<2>;
+    ld.param.u64 %rd1, [p];
+    {
+        .param .b64 param0;
+        st.param.b64 [param0+0], %rd1;
+        .param .b32 param1;
+        st.param.b32 [param1+0], 0;
+        call.uni outer, (param0, param1);
+    }
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    std::size_t calls = 0;
+    std::size_t rets = 0;
+    std::size_t pair_writes = 0;
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        calls += got[i].rfind("CALL.REL.NOINC ", 0) == 0 ? 1 : 0;
+        rets += got[i].rfind("RET.REL.NODEC R2, ", 0) == 0 ? 1 : 0;
+        if (i + 1 < got.size() && got[i].rfind("IMAD.MOV.U32 R0, RZ, RZ, R", 0) == 0 &&
+            got[i + 1].rfind("IMAD.MOV.U32 R1, RZ, RZ, R", 0) == 0) {
+            ++pair_writes;
+        }
+    }
+    CHECK(calls == 2);
+    CHECK(rets == 2);
+    CHECK(pair_writes >= 2);  // entry→outer 与 outer→leaf 各一次
+}
+
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
 void check_global_slots_in_order() {
     const std::string ptx = R"PTX(
@@ -2934,6 +3004,7 @@ int main() {
     check_device_call_abi_4params();
     check_device_call_abi_param64();
     check_device_call_abi_ret64();
+    check_device_call_abi_nested_b64();
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();
