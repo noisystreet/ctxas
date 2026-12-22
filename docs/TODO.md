@@ -509,7 +509,17 @@
         顺带把 `--regcount` 的规矩钉正：**8 的倍数、且严格 > max+1**（实测 max=15 →
         rc=16 → 715、rc=24 → 通；max=19 → rc=20 → 715、rc=24 → 通）—— harness 取整改成
         `((max+1)//8 + 1) * 8`。
-      **下一步**：① `.nv.info` 里 callee 的 frame size；② `hacc` 的更多产物；③ 64 位返回值。
+      - ✅ **模块级 `.nv.info` 重写**（2026-12-22）：`rebuild_symtab` 时按**新**符号下标重写
+        `.nv.info`（实测 nvcc 容器重建成 **0 字节**）：
+        `04 <attr> <size=8> <sym:u32> <value:u32>` 每 12 字节一条 ——
+        `0x2f` REGCOUNT{k, --regcount}、`0x11` FRAME_SIZE{每个 callee, 0} + {k, 0}、
+        `0x12` MIN_STACK_SIZE{k, 0}（pxtas 的顺序照抄）。`rebuild_symbols` 里抽
+        `rewrite_module_nv_info()`（CCN 12 → ok）。真机：带它跑 ✅ 1；符号下标核对：
+        k=0x0b / $k$user=0x0c / $k$forward_use=0x0d，`.nv.info` 里引的就是这三个。
+        判据 `test_nv_info: test_module_nv_info_matches_ptxas_bytes`（**逐字节**对 ptxas 的
+        48 字节样本 + 无 callee 36 字节 + regcount=0 → 24 字节）。
+      **下一步**：① 64 位返回值；② `hacc` 的更多产物；③ 容器 `.nv.info` 的 sh_type 现在
+        是 NULL（driver 没抱怨，但 ptxas 是 CUDA_INFO）—— 待核。
 - [x] **cvta 四族全折**（2026-12-21，`spike/cvta-fold/` 追加）—— `cvta.shared.u64`
       （hacc 21 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）与原来的
       `cvta.to.global.u64` 一样**不产指令**（ptxas 实测：shared 走窗口基址

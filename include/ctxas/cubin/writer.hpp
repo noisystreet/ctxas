@@ -98,6 +98,8 @@ struct Header {
     std::vector<GlobalVar> consts;
     // 额外 FUNC 符号（`--funcs=`）—— device call 的 callee。只在 rebuild_symtab 时写。
     std::vector<ExtraFunc> funcs;
+    // `--regcount=N`：模块级 `.nv.info` 的 EIATTR_REGCOUNT 写这个值（0 = 不写那条）。
+    std::uint32_t regcount = 0;
 };
 
 // 组 cubin。

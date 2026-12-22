@@ -877,6 +877,7 @@ int run_rebuild_cubin(const RebuildOptions& opts) {
     header.globals = opts.globals;
     header.consts = opts.consts;
     header.funcs = opts.funcs;
+    header.regcount = opts.regcount;
     append_var_sections(outs, opts);
     const auto built = ctxas::cubin::build(std::move(outs), header);
     if (!built) {

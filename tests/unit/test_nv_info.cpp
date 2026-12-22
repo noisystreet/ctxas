@@ -89,6 +89,27 @@ void test_constant_count_is_eight_plus_params() {
     CHECK_EQ(two.size(), zero.size() + 32u);
 }
 
+// 模块级 `.nv.info`（函数级属性）：**逐字节**对 ptxas 的样本。
+// ptxas 样本（12 字节/条：`04 <attr> <size=8> <sym:u32> <value:u32>`）：
+//   0x2f REGCOUNT{sym=k, 10} · 0x11 FRAME_SIZE{sym=callee} · 0x11 FRAME_SIZE{sym=k}
+//   · 0x12 MIN_STACK_SIZE{sym=k}
+void test_module_nv_info_matches_ptxas_bytes() {
+    const auto with_callee = cubin::build_module_nv_info(8, {9}, 10);
+    const std::vector<std::uint8_t> want = {
+        0x04, 0x2F, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x0A, 0x00, 0x00, 0x00,
+        0x04, 0x11, 0x08, 0x00, 0x09, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x04, 0x11, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+        0x04, 0x12, 0x08, 0x00, 0x08, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00,
+    };
+    CHECK(with_callee == want);
+    // 无 callee（nvcc 的空 kernel 容器就是这 36 字节）。
+    const auto plain = cubin::build_module_nv_info(8, {}, 8);
+    CHECK_EQ(plain.size(), 36u);
+    CHECK_EQ(plain[8], 0x08u);  // REGCOUNT 的值
+    // regcount = 0 → 不写 REGCOUNT 那一条（28 字节）。
+    CHECK_EQ(cubin::build_module_nv_info(8, {}, 0).size(), 24u);
+}
+
 }  // namespace
 
 int main() {
@@ -96,5 +117,6 @@ int main() {
     test_p3_offsets_and_order();
     test_size_tag_encoding();
     test_constant_count_is_eight_plus_params();
+    test_module_nv_info_matches_ptxas_bytes();
     return ctxas::test::summary("test_nv_info");
 }

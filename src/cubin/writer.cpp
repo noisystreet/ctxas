@@ -112,8 +112,25 @@ void add_extra_funcs(std::vector<Symbol>& syms, const std::vector<ExtraFunc>& fu
     }
 }
 
+// 模块级 `.nv.info` 按**新的**符号下标重写（container 里那份在重建符号表后就指错了 ——
+// 实测 nvcc 容器重建成**空**）：REGCOUNT / FRAME_SIZE / MIN_STACK_SIZE。
+// 假设只有一份 `.text.*`：kernel 符号 = first_global，callee 紧跟其后。
+void rewrite_module_nv_info(std::vector<OutSection>& all, std::uint32_t first_global,
+                            std::size_t n_callees, std::uint32_t regcount) {
+    std::vector<std::uint32_t> callee_syms;
+    for (std::size_t k = 0; k < n_callees; ++k) {
+        callee_syms.push_back(first_global + 1 + static_cast<std::uint32_t>(k));
+    }
+    for (auto& s : all) {
+        if (s.name == ".nv.info") {
+            s.data = build_module_nv_info(first_global, callee_syms, regcount);
+        }
+    }
+}
+
 void rebuild_symbols(std::vector<OutSection>& all, const std::vector<GlobalVar>& globals,
-                     const std::vector<GlobalVar>& consts, const std::vector<ExtraFunc>& funcs) {
+                     const std::vector<GlobalVar>& consts, const std::vector<ExtraFunc>& funcs,
+                     std::uint32_t regcount) {
     std::vector<Symbol> syms;
     std::uint32_t n_funcs = 0;  // GLOBAL 里排在全局变量之前的 kernel 符号个数
     const VarSections sec = var_section_indexes(all);
@@ -147,6 +164,7 @@ void rebuild_symbols(std::vector<OutSection>& all, const std::vector<GlobalVar>&
     add_const_symbols(syms, consts, sec.const3);
     const auto blob = build_symtab(std::move(syms));
     patch_global_relocs(all, blob.first_global + n_funcs);
+    rewrite_module_nv_info(all, blob.first_global, funcs.size(), regcount);
     for (auto& s : all) {
         if (s.name == ".symtab") {
             s.data = blob.symtab;
@@ -224,7 +242,7 @@ void maybe_rebuild_notes(const Header& header, std::vector<OutSection>& all) {
 void maybe_rebuild_symbols(const Header& header, std::vector<OutSection>& all) {
     // 有全局变量就**必须**重建 symtab —— 否则没有 `OBJECT GLOBAL` 符号，重定位指不到东西。
     if (header.rebuild_symtab || !header.globals.empty() || !header.consts.empty()) {
-        rebuild_symbols(all, header.globals, header.consts, header.funcs);
+        rebuild_symbols(all, header.globals, header.consts, header.funcs, header.regcount);
     }
 }
 

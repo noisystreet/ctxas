@@ -33,4 +33,15 @@ std::vector<std::uint8_t> build_nv_info(const std::vector<KernelParam>& params);
 // 参数总大小（按各自大小对齐累加）。`build_constant0` 需要这个值。
 std::uint32_t param_total_size(const std::vector<KernelParam>& params);
 
+// **模块级** `.nv.info`（不是 `.nv.info.<k>`）—— 函数级属性，p1 条 12 字节：
+//   `04 <attr> <size=8:u16> <sym_idx:u32> <value:u32>`
+// 实测（ptxas 13.4 / sm_89，含 callee 的样本）：
+//   0x2f EIATTR_REGCOUNT        {sym(k), regcount}
+//   0x11 EIATTR_FRAME_SIZE      {sym(callee), 0} × N，再 {sym(k), 0}
+//   0x12 EIATTR_MIN_STACK_SIZE  {sym(k), 0}
+// `regcount == 0` → 不写 REGCOUNT 那一条（driver 会看 sh_info 里的那份）。
+std::vector<std::uint8_t> build_module_nv_info(std::uint32_t kernel_sym,
+                                               const std::vector<std::uint32_t>& callee_syms,
+                                               std::uint32_t regcount);
+
 }  // namespace ctxas::cubin

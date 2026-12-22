@@ -123,4 +123,33 @@ std::vector<std::uint8_t> build_nv_info(const std::vector<KernelParam>& params) 
     return out;
 }
 
+// 模块级 `.nv.info` 的一条：`04 <attr> <size=8> <sym:u32> <value:u32>`。
+namespace {
+void put_fn_attr(std::vector<std::uint8_t>& out, std::uint8_t attr, std::uint32_t sym,
+                 std::uint32_t value) {
+    put_blob(out, attr, [](std::uint32_t s, std::uint32_t val) {
+        std::vector<std::uint8_t> b;
+        put_u32(b, s);
+        put_u32(b, val);
+        return b;
+    }(sym, value));
+}
+}  // namespace
+
+std::vector<std::uint8_t> build_module_nv_info(std::uint32_t kernel_sym,
+                                               const std::vector<std::uint32_t>& callee_syms,
+                                               std::uint32_t regcount) {
+    std::vector<std::uint8_t> out;
+    out.reserve(12 * (3 + callee_syms.size()));
+    if (regcount != 0) {
+        put_fn_attr(out, 0x2F, kernel_sym, regcount);  // EIATTR_REGCOUNT
+    }
+    for (const std::uint32_t c : callee_syms) {
+        put_fn_attr(out, 0x11, c, 0);  // EIATTR_FRAME_SIZE（callee，各一条）
+    }
+    put_fn_attr(out, 0x11, kernel_sym, 0);
+    put_fn_attr(out, 0x12, kernel_sym, 0);  // EIATTR_MIN_STACK_SIZE
+    return out;
+}
+
 }  // namespace ctxas::cubin

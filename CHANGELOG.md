@@ -7,6 +7,11 @@
 
 ### Added
 
+- **模块级 `.nv.info` 重写**（2026-12-22）—— `build_module_nv_info()`：每 12 字节一条
+  `04 <attr> <size=8> <sym:u32> <value:u32>`（`0x2f` REGCOUNT / `0x11` FRAME_SIZE /
+  `0x12` MIN_STACK_SIZE），按重建后的新符号下标写（callee 各一条 FRAME_SIZE）。
+  逐字节对 ptxas 样本：`test_nv_info` 新增 `test_module_nv_info_matches_ptxas_bytes`。
+
 - **ABI 侧 `.b64` 形参**（2026-12-22）—— `.b64` 占 R(2k)、R(2k+1)（k=0 → R0、R1）；
   `st.param.b64` / `ld.param.u64` → `mov.b64`（lower 拆两条 + 新 `pin_hi()` 钉住高半）。
   64 位返回值明确报错。真机 `spike/call-params/p64.ptx` → ✅ 4242；判据
