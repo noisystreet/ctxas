@@ -7,6 +7,17 @@
 
 ### Added
 
+- **全局变量区（`c[0x4]`）的 spike 结论**（2026-12-22，`spike/cubin-global/`）——
+  TODO ⑥ 的规格量完了（上一次是「试 115 行后回滚」，这次先量后写）。新增 `probe.py`
+  （5 个只差一处的变体 → 段表 / 符号表 / `.nv.info` 逐属性 diff，快照 `probe-output.txt`）+
+  `run_cubin.py`（ctypes 调 `libcuda` load+launch，可 `--patch bank=/attr1c=/norel/initzero`
+  做单变量实验）。**结论**：多 4 个段（`.nv.constant4` 每符号 8 字节地址槽、`.rel.nv.constant4`、
+  `.nv.global.init` / `.nv.global`(NOBITS)）+ `OBJECT GLOBAL` 符号；`.rel` **必须有**
+  （删掉 → 真机 `cuCtxSynchronize` rc=700）；`.nv.global.init` 的字节生效（清零 → 结果 100→0）；
+  `.nv.info.<k>` 的 `0x0a` bank 字段在有全局时是 6，但**驱动不看它**（改成 0/4/7/255 结果一样）；
+  SASS 侧 `c[0x4]` 与 `c[0x0]` 同 opcode，差别只在 **w1 bit24..31 = 1**（→ `Insn::const_bank`）。
+  实现清单见该 README §7；未验项写在 §8。
+
 - **`lower` 指令缺口登记表 + 扫描脚本**（2026-12-22）—— 新增
   [`docs/instruction-gaps.md`](docs/instruction-gaps.md)（**39 类 / 333 处**，剔掉 hacc 的负向
   测试产物后；含 PTX ISA 9.5 章节号）与 `tests/scripts/lower_gaps.py`。

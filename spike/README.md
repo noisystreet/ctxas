@@ -38,6 +38,7 @@
 | [`sass-s2`](sass-s2/README.md) | S2：SASS 编码能自己算（差分法），字段布局定位 | `python3 s2_diff.py` |
 | [`word3`](word3/README.md) | 控制字能不能填固定值？能 —— `kControlWord`（填 0 会 hang） | `python3 word3.py` |
 | [`nv-info`](nv-info/README.md) | `.nv.info` 格式探查（**第一轮，未完成**；后由 `nv_info.cpp` 的实测接上） | 见 README |
+| [`cubin-global`](cubin-global/README.md) | 全局变量区（`c[0x4]`）：多 4 个段（`.nv.constant4` / `.rel.nv.constant4` / `.nv.global(.init)`）+ `OBJECT GLOBAL` 符号；**重定位必须有**（删掉真机 700），bank 字段驱动不看 | `python3 probe.py` / `run_cubin.py` |
 | [`m-c-minimal`](m-c-minimal/README.md) | M-c：自产容器**最少**要哪些段（可删段清单） | `python3 drop_sections.py` |
 | [`ptxas-feasibility`](ptxas-feasibility/README.md) | ptxas 在工具链里的角色 / LLVM 捷径 / cubin 结构（立项材料） | `sh run.sh` |
 | [`param-layout`](param-layout/README.md) | 参数偏移规则：标量按自身大小、`.b8[N]` 默认 4、显式 `.align` 优先 | `python3 probe.py` |

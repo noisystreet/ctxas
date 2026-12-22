@@ -1,0 +1,255 @@
+===== noglobal（2984 字节，14 段）
+-- 段表
+  [ 0]                      NULL      flags=0x0 off=0x0 size=    0 link=0 info=0 align=0 entsize=0
+  [ 1] .shstrtab            STRTAB    flags=0x0 off=0x40 size=  241 link=0 info=0 align=1 entsize=0
+  [ 2] .strtab              STRTAB    flags=0x0 off=0x131 size=  243 link=0 info=0 align=1 entsize=0
+  [ 3] .symtab              SYMTAB    flags=0x0 off=0x228 size=  216 link=2 info=8 align=8 entsize=24
+  [ 4] .debug_frame         PROGBITS  flags=0x0 off=0x300 size=  112 link=0 info=0 align=1 entsize=0
+  [ 5] .note.nv.tkinfo      NOTE      flags=0x2000000 off=0x370 size=  160 link=0 info=0 align=4 entsize=0
+  [ 6] .note.nv.cuinfo      NOTE      flags=0x1000000 off=0x410 size=   32 link=5 info=0 align=4 entsize=0
+  [ 7] .nv.info             0x70000000 flags=0x0 off=0x430 size=   36 link=3 info=0 align=4 entsize=0
+  [ 8] .nv.info.k           0x70000000 flags=0x40 off=0x454 size=   68 link=3 info=13 align=4 entsize=0
+  [ 9] .nv.callgraph        0x70000001 flags=0x0 off=0x498 size=   32 link=3 info=0 align=4 entsize=8
+  [10] .nv.rel.action       0x7000000b flags=0x0 off=0x4b8 size=   16 link=0 info=0 align=8 entsize=8
+  [11] .rel.debug_frame     REL       flags=0x40 off=0x4c8 size=   16 link=3 info=4 align=8 entsize=16
+  [12] .nv.constant0.k      PROGBITS  flags=0x42 off=0x4d8 size=  360 link=0 info=13 align=4 entsize=0
+  [13] .text.k              PROGBITS  flags=0x6 off=0x680 size=  256 link=3 info=100663304 align=128 entsize=0
+-- 符号表（st_info 拆成 type/bind）
+  sh_info=8（第一个非 LOCAL 的下标）  9 项
+  [ 0] (空)                  NOTYPE  LOCAL  shndx=  0 value=0x0 size=0
+  [ 1] .note.nv.tkinfo      SECTION LOCAL  shndx=  5 value=0x0 size=0
+  [ 2] .note.nv.cuinfo      SECTION LOCAL  shndx=  6 value=0x0 size=0
+  [ 3] .text.k              SECTION LOCAL  shndx= 13 value=0x0 size=0
+  [ 4] .nv.constant0.k      SECTION LOCAL  shndx= 12 value=0x0 size=0
+  [ 5] .debug_frame         SECTION LOCAL  shndx=  4 value=0x0 size=0
+  [ 6] .nv.callgraph        SECTION LOCAL  shndx=  9 value=0x0 size=0
+  [ 7] .nv.rel.action       SECTION LOCAL  shndx= 10 value=0x0 size=0
+  [ 8] k                    FUNC    GLOBAL shndx= 13 value=0x0 size=256
+-- .nv.info / .nv.info.<k>（逐属性）
+  .nv.info（36 字节）: 04 2f 08 00 08 00 00 00 06 00 00 00 04 11 08 00 08 00 00 00 00 00 00 00 04 12 08 00 08 00 00 00 00 00 00 00
+    +  0 fmt=0x04 attr=0x2f payload=08 00 00 00 06 00 00 00
+    + 12 fmt=0x04 attr=0x11 payload=08 00 00 00 00 00 00 00
+    + 24 fmt=0x04 attr=0x12 payload=08 00 00 00 00 00 00 00
+  .nv.info.k（68 字节）: 04 66 04 00 03 00 00 00 04 37 04 00 86 00 00 00 01 35 00 00 04 0a 08 00 04 00 00 00 60 01 08 00 03 19 08 00 04 17 0c 00 00 00 00 00 00 00 00 00 00 f0 21 00 03 1b ff 00 03 5f 00 00 04 1c 04 00 50 00 00 00
+    +  0 fmt=0x04 attr=0x66 payload=03 00 00 00
+    +  8 fmt=0x04 attr=0x37 payload=86 00 00 00
+    + 16 fmt=0x01 attr=0x35 payload=
+    + 20 fmt=0x04 attr=0x0a payload=04 00 00 00 60 01 08 00
+    + 32 fmt=0x03 attr=0x19 payload=08 00
+    + 36 fmt=0x04 attr=0x17 payload=00 00 00 00 00 00 00 00 00 f0 21 00
+    + 52 fmt=0x03 attr=0x1b payload=ff 00
+    + 56 fmt=0x03 attr=0x5f payload=00 00
+    + 60 fmt=0x04 attr=0x1c payload=50 00 00 00
+-- 全局/常量相关段的内容
+
+===== g1_u32（3624 字节，17 段）
+-- 段表
+  [ 0]                      NULL      flags=0x0 off=0x0 size=    0 link=0 info=0 align=0 entsize=0
+  [ 1] .shstrtab            STRTAB    flags=0x0 off=0x40 size=  289 link=0 info=0 align=1 entsize=0
+  [ 2] .strtab              STRTAB    flags=0x0 off=0x161 size=  301 link=0 info=0 align=1 entsize=0
+  [ 3] .symtab              SYMTAB    flags=0x0 off=0x290 size=  288 link=2 info=10 align=8 entsize=24
+  [ 4] .debug_frame         PROGBITS  flags=0x0 off=0x3b0 size=  112 link=0 info=0 align=1 entsize=0
+  [ 5] .note.nv.tkinfo      NOTE      flags=0x2000000 off=0x420 size=  160 link=0 info=0 align=4 entsize=0
+  [ 6] .note.nv.cuinfo      NOTE      flags=0x1000000 off=0x4c0 size=   32 link=5 info=0 align=4 entsize=0
+  [ 7] .nv.info             0x70000000 flags=0x0 off=0x4e0 size=   36 link=3 info=0 align=4 entsize=0
+  [ 8] .nv.info.k           0x70000000 flags=0x40 off=0x504 size=   68 link=3 info=15 align=4 entsize=0
+  [ 9] .nv.callgraph        0x70000001 flags=0x0 off=0x548 size=   32 link=3 info=0 align=4 entsize=8
+  [10] .nv.rel.action       0x7000000b flags=0x0 off=0x568 size=   16 link=0 info=0 align=8 entsize=8
+  [11] .rel.nv.constant4    REL       flags=0x40 off=0x578 size=   16 link=3 info=13 align=8 entsize=16
+  [12] .rel.debug_frame     REL       flags=0x40 off=0x588 size=   16 link=3 info=4 align=8 entsize=16
+  [13] .nv.constant4        PROGBITS  flags=0x2 off=0x598 size=    8 link=0 info=0 align=8 entsize=0
+  [14] .nv.constant0.k      PROGBITS  flags=0x42 off=0x5a0 size=  360 link=0 info=15 align=4 entsize=0
+  [15] .text.k              PROGBITS  flags=0x6 off=0x780 size=  384 link=3 info=167772170 align=128 entsize=0
+  [16] .nv.global.init      PROGBITS  flags=0x3 off=0x900 size=    4 link=0 info=0 align=4 entsize=0
+-- 符号表（st_info 拆成 type/bind）
+  sh_info=10（第一个非 LOCAL 的下标）  12 项
+  [ 0] (空)                  NOTYPE  LOCAL  shndx=  0 value=0x0 size=0
+  [ 1] .note.nv.tkinfo      SECTION LOCAL  shndx=  5 value=0x0 size=0
+  [ 2] .note.nv.cuinfo      SECTION LOCAL  shndx=  6 value=0x0 size=0
+  [ 3] .text.k              SECTION LOCAL  shndx= 15 value=0x0 size=0
+  [ 4] .nv.global.init      SECTION LOCAL  shndx= 16 value=0x0 size=0
+  [ 5] .nv.constant4        SECTION LOCAL  shndx= 13 value=0x0 size=0
+  [ 6] .nv.constant0.k      SECTION LOCAL  shndx= 14 value=0x0 size=0
+  [ 7] .debug_frame         SECTION LOCAL  shndx=  4 value=0x0 size=0
+  [ 8] .nv.callgraph        SECTION LOCAL  shndx=  9 value=0x0 size=0
+  [ 9] .nv.rel.action       SECTION LOCAL  shndx= 10 value=0x0 size=0
+  [10] k                    FUNC    GLOBAL shndx= 15 value=0x0 size=384
+  [11] g_counter            OBJECT  GLOBAL shndx= 16 value=0x0 size=4
+-- .nv.info / .nv.info.<k>（逐属性）
+  .nv.info（36 字节）: 04 2f 08 00 0a 00 00 00 0a 00 00 00 04 11 08 00 0a 00 00 00 00 00 00 00 04 12 08 00 0a 00 00 00 00 00 00 00
+    +  0 fmt=0x04 attr=0x2f payload=0a 00 00 00 0a 00 00 00
+    + 12 fmt=0x04 attr=0x11 payload=0a 00 00 00 00 00 00 00
+    + 24 fmt=0x04 attr=0x12 payload=0a 00 00 00 00 00 00 00
+  .nv.info.k（68 字节）: 04 66 04 00 03 00 00 00 04 37 04 00 86 00 00 00 01 35 00 00 04 0a 08 00 06 00 00 00 60 01 08 00 03 19 08 00 04 17 0c 00 00 00 00 00 00 00 00 00 00 f0 21 00 03 1b ff 00 03 5f 00 00 04 1c 04 00 90 00 00 00
+    +  0 fmt=0x04 attr=0x66 payload=03 00 00 00
+    +  8 fmt=0x04 attr=0x37 payload=86 00 00 00
+    + 16 fmt=0x01 attr=0x35 payload=
+    + 20 fmt=0x04 attr=0x0a payload=06 00 00 00 60 01 08 00
+    + 32 fmt=0x03 attr=0x19 payload=08 00
+    + 36 fmt=0x04 attr=0x17 payload=00 00 00 00 00 00 00 00 00 f0 21 00
+    + 52 fmt=0x03 attr=0x1b payload=ff 00
+    + 56 fmt=0x03 attr=0x5f payload=00 00
+    + 60 fmt=0x04 attr=0x1c payload=90 00 00 00
+-- 全局/常量相关段的内容
+  .nv.constant4（8）: 00 00 00 00 00 00 00 00
+  .rel.nv.constant4（16）: 00 00 00 00 00 00 00 00 02 00 00 00 0b 00 00 00
+     rel: offset=0x0 sym=11 type=2
+  .nv.global.init（4）: 64 00 00 00
+
+===== g2_u32_u64（3632 字节，17 段）
+-- 段表
+  [ 0]                      NULL      flags=0x0 off=0x0 size=    0 link=0 info=0 align=0 entsize=0
+  [ 1] .shstrtab            STRTAB    flags=0x0 off=0x40 size=  289 link=0 info=0 align=1 entsize=0
+  [ 2] .strtab              STRTAB    flags=0x0 off=0x161 size=  299 link=0 info=0 align=1 entsize=0
+  [ 3] .symtab              SYMTAB    flags=0x0 off=0x290 size=  312 link=2 info=10 align=8 entsize=24
+  [ 4] .debug_frame         PROGBITS  flags=0x0 off=0x3c8 size=  112 link=0 info=0 align=1 entsize=0
+  [ 5] .note.nv.tkinfo      NOTE      flags=0x2000000 off=0x438 size=  160 link=0 info=0 align=4 entsize=0
+  [ 6] .note.nv.cuinfo      NOTE      flags=0x1000000 off=0x4d8 size=   32 link=5 info=0 align=4 entsize=0
+  [ 7] .nv.info             0x70000000 flags=0x0 off=0x4f8 size=   36 link=3 info=0 align=4 entsize=0
+  [ 8] .nv.info.k           0x70000000 flags=0x40 off=0x51c size=   68 link=3 info=15 align=4 entsize=0
+  [ 9] .nv.callgraph        0x70000001 flags=0x0 off=0x560 size=   32 link=3 info=0 align=4 entsize=8
+  [10] .nv.rel.action       0x7000000b flags=0x0 off=0x580 size=   16 link=0 info=0 align=8 entsize=8
+  [11] .rel.nv.constant4    REL       flags=0x40 off=0x590 size=   32 link=3 info=13 align=8 entsize=16
+  [12] .rel.debug_frame     REL       flags=0x40 off=0x5b0 size=   16 link=3 info=4 align=8 entsize=16
+  [13] .nv.constant4        PROGBITS  flags=0x2 off=0x5c0 size=   16 link=0 info=0 align=8 entsize=0
+  [14] .nv.constant0.k      PROGBITS  flags=0x42 off=0x5d0 size=  360 link=0 info=15 align=4 entsize=0
+  [15] .text.k              PROGBITS  flags=0x6 off=0x780 size=  384 link=3 info=167772170 align=128 entsize=0
+  [16] .nv.global.init      PROGBITS  flags=0x3 off=0x900 size=   12 link=0 info=0 align=8 entsize=0
+-- 符号表（st_info 拆成 type/bind）
+  sh_info=10（第一个非 LOCAL 的下标）  13 项
+  [ 0] (空)                  NOTYPE  LOCAL  shndx=  0 value=0x0 size=0
+  [ 1] .note.nv.tkinfo      SECTION LOCAL  shndx=  5 value=0x0 size=0
+  [ 2] .note.nv.cuinfo      SECTION LOCAL  shndx=  6 value=0x0 size=0
+  [ 3] .text.k              SECTION LOCAL  shndx= 15 value=0x0 size=0
+  [ 4] .nv.global.init      SECTION LOCAL  shndx= 16 value=0x0 size=0
+  [ 5] .nv.constant4        SECTION LOCAL  shndx= 13 value=0x0 size=0
+  [ 6] .nv.constant0.k      SECTION LOCAL  shndx= 14 value=0x0 size=0
+  [ 7] .debug_frame         SECTION LOCAL  shndx=  4 value=0x0 size=0
+  [ 8] .nv.callgraph        SECTION LOCAL  shndx=  9 value=0x0 size=0
+  [ 9] .nv.rel.action       SECTION LOCAL  shndx= 10 value=0x0 size=0
+  [10] k                    FUNC    GLOBAL shndx= 15 value=0x0 size=384
+  [11] g_a                  OBJECT  GLOBAL shndx= 16 value=0x8 size=4
+  [12] g_b                  OBJECT  GLOBAL shndx= 16 value=0x0 size=8
+-- .nv.info / .nv.info.<k>（逐属性）
+  .nv.info（36 字节）: 04 2f 08 00 0a 00 00 00 0a 00 00 00 04 11 08 00 0a 00 00 00 00 00 00 00 04 12 08 00 0a 00 00 00 00 00 00 00
+    +  0 fmt=0x04 attr=0x2f payload=0a 00 00 00 0a 00 00 00
+    + 12 fmt=0x04 attr=0x11 payload=0a 00 00 00 00 00 00 00
+    + 24 fmt=0x04 attr=0x12 payload=0a 00 00 00 00 00 00 00
+  .nv.info.k（68 字节）: 04 66 04 00 03 00 00 00 04 37 04 00 86 00 00 00 01 35 00 00 04 0a 08 00 06 00 00 00 60 01 08 00 03 19 08 00 04 17 0c 00 00 00 00 00 00 00 00 00 00 f0 21 00 03 1b ff 00 03 5f 00 00 04 1c 04 00 90 00 00 00
+    +  0 fmt=0x04 attr=0x66 payload=03 00 00 00
+    +  8 fmt=0x04 attr=0x37 payload=86 00 00 00
+    + 16 fmt=0x01 attr=0x35 payload=
+    + 20 fmt=0x04 attr=0x0a payload=06 00 00 00 60 01 08 00
+    + 32 fmt=0x03 attr=0x19 payload=08 00
+    + 36 fmt=0x04 attr=0x17 payload=00 00 00 00 00 00 00 00 00 f0 21 00
+    + 52 fmt=0x03 attr=0x1b payload=ff 00
+    + 56 fmt=0x03 attr=0x5f payload=00 00
+    + 60 fmt=0x04 attr=0x1c payload=90 00 00 00
+-- 全局/常量相关段的内容
+  .nv.constant4（16）: 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00 00
+  .rel.nv.constant4（32）: 08 00 00 00 00 00 00 00 02 00 00 00 0c 00 00 00 00 00 00 00 00 00 00 00 02 00 00 00 0b 00 00 00
+     rel: offset=0x8 sym=12 type=2
+     rel: offset=0x0 sym=11 type=2
+  .nv.global.init（12）: 09 00 00 00 00 00 00 00 07 00 00 00
+
+===== g_uninit（3488 字节，17 段）
+-- 段表
+  [ 0]                      NULL      flags=0x0 off=0x0 size=    0 link=0 info=0 align=0 entsize=0
+  [ 1] .shstrtab            STRTAB    flags=0x0 off=0x40 size=  284 link=0 info=0 align=1 entsize=0
+  [ 2] .strtab              STRTAB    flags=0x0 off=0x15c size=  292 link=0 info=0 align=1 entsize=0
+  [ 3] .symtab              SYMTAB    flags=0x0 off=0x280 size=  288 link=2 info=10 align=8 entsize=24
+  [ 4] .debug_frame         PROGBITS  flags=0x0 off=0x3a0 size=  112 link=0 info=0 align=1 entsize=0
+  [ 5] .note.nv.tkinfo      NOTE      flags=0x2000000 off=0x410 size=  160 link=0 info=0 align=4 entsize=0
+  [ 6] .note.nv.cuinfo      NOTE      flags=0x1000000 off=0x4b0 size=   32 link=5 info=0 align=4 entsize=0
+  [ 7] .nv.info             0x70000000 flags=0x0 off=0x4d0 size=   36 link=3 info=0 align=4 entsize=0
+  [ 8] .nv.info.k           0x70000000 flags=0x40 off=0x4f4 size=   68 link=3 info=15 align=4 entsize=0
+  [ 9] .nv.callgraph        0x70000001 flags=0x0 off=0x538 size=   32 link=3 info=0 align=4 entsize=8
+  [10] .nv.rel.action       0x7000000b flags=0x0 off=0x558 size=   16 link=0 info=0 align=8 entsize=8
+  [11] .rel.nv.constant4    REL       flags=0x40 off=0x568 size=   16 link=3 info=13 align=8 entsize=16
+  [12] .rel.debug_frame     REL       flags=0x40 off=0x578 size=   16 link=3 info=4 align=8 entsize=16
+  [13] .nv.constant4        PROGBITS  flags=0x2 off=0x588 size=    8 link=0 info=0 align=8 entsize=0
+  [14] .nv.constant0.k      PROGBITS  flags=0x42 off=0x590 size=  360 link=0 info=15 align=4 entsize=0
+  [15] .text.k              PROGBITS  flags=0x6 off=0x700 size=  384 link=3 info=167772170 align=128 entsize=0
+  [16] .nv.global           0x8       flags=0x3 off=0x880 size=    8 link=0 info=0 align=8 entsize=0
+-- 符号表（st_info 拆成 type/bind）
+  sh_info=10（第一个非 LOCAL 的下标）  12 项
+  [ 0] (空)                  NOTYPE  LOCAL  shndx=  0 value=0x0 size=0
+  [ 1] .note.nv.tkinfo      SECTION LOCAL  shndx=  5 value=0x0 size=0
+  [ 2] .note.nv.cuinfo      SECTION LOCAL  shndx=  6 value=0x0 size=0
+  [ 3] .text.k              SECTION LOCAL  shndx= 15 value=0x0 size=0
+  [ 4] .nv.global           SECTION LOCAL  shndx= 16 value=0x0 size=0
+  [ 5] .nv.constant4        SECTION LOCAL  shndx= 13 value=0x0 size=0
+  [ 6] .nv.constant0.k      SECTION LOCAL  shndx= 14 value=0x0 size=0
+  [ 7] .debug_frame         SECTION LOCAL  shndx=  4 value=0x0 size=0
+  [ 8] .nv.callgraph        SECTION LOCAL  shndx=  9 value=0x0 size=0
+  [ 9] .nv.rel.action       SECTION LOCAL  shndx= 10 value=0x0 size=0
+  [10] k                    FUNC    GLOBAL shndx= 15 value=0x0 size=384
+  [11] g_buf                OBJECT  GLOBAL shndx= 16 value=0x0 size=8
+-- .nv.info / .nv.info.<k>（逐属性）
+  .nv.info（36 字节）: 04 2f 08 00 0a 00 00 00 0a 00 00 00 04 11 08 00 0a 00 00 00 00 00 00 00 04 12 08 00 0a 00 00 00 00 00 00 00
+    +  0 fmt=0x04 attr=0x2f payload=0a 00 00 00 0a 00 00 00
+    + 12 fmt=0x04 attr=0x11 payload=0a 00 00 00 00 00 00 00
+    + 24 fmt=0x04 attr=0x12 payload=0a 00 00 00 00 00 00 00
+  .nv.info.k（68 字节）: 04 66 04 00 03 00 00 00 04 37 04 00 86 00 00 00 01 35 00 00 04 0a 08 00 06 00 00 00 60 01 08 00 03 19 08 00 04 17 0c 00 00 00 00 00 00 00 00 00 00 f0 21 00 03 1b ff 00 03 5f 00 00 04 1c 04 00 90 00 00 00
+    +  0 fmt=0x04 attr=0x66 payload=03 00 00 00
+    +  8 fmt=0x04 attr=0x37 payload=86 00 00 00
+    + 16 fmt=0x01 attr=0x35 payload=
+    + 20 fmt=0x04 attr=0x0a payload=06 00 00 00 60 01 08 00
+    + 32 fmt=0x03 attr=0x19 payload=08 00
+    + 36 fmt=0x04 attr=0x17 payload=00 00 00 00 00 00 00 00 00 f0 21 00
+    + 52 fmt=0x03 attr=0x1b payload=ff 00
+    + 56 fmt=0x03 attr=0x5f payload=00 00
+    + 60 fmt=0x04 attr=0x1c payload=90 00 00 00
+-- 全局/常量相关段的内容
+  .nv.constant4（8）: 00 00 00 00 00 00 00 00
+  .rel.nv.constant4（16）: 00 00 00 00 00 00 00 00 02 00 00 00 0b 00 00 00
+     rel: offset=0x0 sym=11 type=2
+  .nv.global（8）: 00 00 00 00 00 00 00 00
+
+===== const_f32（3304 字节，15 段）
+-- 段表
+  [ 0]                      NULL      flags=0x0 off=0x0 size=    0 link=0 info=0 align=0 entsize=0
+  [ 1] .shstrtab            STRTAB    flags=0x0 off=0x40 size=  255 link=0 info=0 align=1 entsize=0
+  [ 2] .strtab              STRTAB    flags=0x0 off=0x13f size=  265 link=0 info=0 align=1 entsize=0
+  [ 3] .symtab              SYMTAB    flags=0x0 off=0x248 size=  264 link=2 info=9 align=8 entsize=24
+  [ 4] .debug_frame         PROGBITS  flags=0x0 off=0x350 size=  112 link=0 info=0 align=1 entsize=0
+  [ 5] .note.nv.tkinfo      NOTE      flags=0x2000000 off=0x3c0 size=  160 link=0 info=0 align=4 entsize=0
+  [ 6] .note.nv.cuinfo      NOTE      flags=0x1000000 off=0x460 size=   32 link=5 info=0 align=4 entsize=0
+  [ 7] .nv.info             0x70000000 flags=0x0 off=0x480 size=   36 link=3 info=0 align=4 entsize=0
+  [ 8] .nv.info.k           0x70000000 flags=0x40 off=0x4a4 size=   68 link=3 info=14 align=4 entsize=0
+  [ 9] .nv.callgraph        0x70000001 flags=0x0 off=0x4e8 size=   32 link=3 info=0 align=4 entsize=8
+  [10] .nv.rel.action       0x7000000b flags=0x0 off=0x508 size=   16 link=0 info=0 align=8 entsize=8
+  [11] .rel.debug_frame     REL       flags=0x40 off=0x518 size=   16 link=3 info=4 align=8 entsize=16
+  [12] .nv.constant3        PROGBITS  flags=0x2 off=0x528 size=    4 link=0 info=0 align=4 entsize=0
+  [13] .nv.constant0.k      PROGBITS  flags=0x42 off=0x52c size=  360 link=0 info=14 align=4 entsize=0
+  [14] .text.k              PROGBITS  flags=0x6 off=0x700 size=  384 link=3 info=134217737 align=128 entsize=0
+-- 符号表（st_info 拆成 type/bind）
+  sh_info=9（第一个非 LOCAL 的下标）  11 项
+  [ 0] (空)                  NOTYPE  LOCAL  shndx=  0 value=0x0 size=0
+  [ 1] .note.nv.tkinfo      SECTION LOCAL  shndx=  5 value=0x0 size=0
+  [ 2] .note.nv.cuinfo      SECTION LOCAL  shndx=  6 value=0x0 size=0
+  [ 3] .text.k              SECTION LOCAL  shndx= 14 value=0x0 size=0
+  [ 4] .nv.constant3        SECTION LOCAL  shndx= 12 value=0x0 size=0
+  [ 5] .nv.constant0.k      SECTION LOCAL  shndx= 13 value=0x0 size=0
+  [ 6] .debug_frame         SECTION LOCAL  shndx=  4 value=0x0 size=0
+  [ 7] .nv.callgraph        SECTION LOCAL  shndx=  9 value=0x0 size=0
+  [ 8] .nv.rel.action       SECTION LOCAL  shndx= 10 value=0x0 size=0
+  [ 9] k                    FUNC    GLOBAL shndx= 14 value=0x0 size=384
+  [10] c_scale              OBJECT  GLOBAL shndx= 12 value=0x0 size=4
+-- .nv.info / .nv.info.<k>（逐属性）
+  .nv.info（36 字节）: 04 2f 08 00 09 00 00 00 08 00 00 00 04 11 08 00 09 00 00 00 00 00 00 00 04 12 08 00 09 00 00 00 00 00 00 00
+    +  0 fmt=0x04 attr=0x2f payload=09 00 00 00 08 00 00 00
+    + 12 fmt=0x04 attr=0x11 payload=09 00 00 00 00 00 00 00
+    + 24 fmt=0x04 attr=0x12 payload=09 00 00 00 00 00 00 00
+  .nv.info.k（68 字节）: 04 66 04 00 03 00 00 00 04 37 04 00 86 00 00 00 01 35 00 00 04 0a 08 00 05 00 00 00 60 01 08 00 03 19 08 00 04 17 0c 00 00 00 00 00 00 00 00 00 00 f0 21 00 03 1b ff 00 03 5f 00 00 04 1c 04 00 70 00 00 00
+    +  0 fmt=0x04 attr=0x66 payload=03 00 00 00
+    +  8 fmt=0x04 attr=0x37 payload=86 00 00 00
+    + 16 fmt=0x01 attr=0x35 payload=
+    + 20 fmt=0x04 attr=0x0a payload=05 00 00 00 60 01 08 00
+    + 32 fmt=0x03 attr=0x19 payload=08 00
+    + 36 fmt=0x04 attr=0x17 payload=00 00 00 00 00 00 00 00 00 f0 21 00
+    + 52 fmt=0x03 attr=0x1b payload=ff 00
+    + 56 fmt=0x03 attr=0x5f payload=00 00
+    + 60 fmt=0x04 attr=0x1c payload=70 00 00 00
+-- 全局/常量相关段的内容
+  .nv.constant3（4）: 00 00 00 00

@@ -131,12 +131,17 @@
       `RegInfo.base` 仍按声明顺序累加（只作未走分配时的兜底起点，不是门槛）。
       **效果：阻塞 2 → 0**（两个产物前进到 `shr.u32` / `cvta.shared.u64`）。
 
-- [ ] **⑥ 常量 bank 1（`c[0x4]`，3+1 个产物）** —— 全局符号做地址
-      （`ld.global.u32 %r, [g_cnt]`）ptxas 编成 `MOV Rn, c[0x4][0x0]`。
-      **已实测**：bank 号在 w1 bit 24..31、`c[0x4]` → 1（不是 4）。
-      **但 cubin 生成器只构建 constant0（c[0x0]）** → 真机读到垃圾（e2e 报「sync 失败」）。
-      要做：**给 cubin 加全局变量区**（另一套 ELF 段 + 符号表 + 常量区）。
-      ⚠️ 这是**容器层**的活，不是 lower 的 —— 本轮试过（115 行）后回滚了。
+- [ ] **⑥ 全局变量区（`c[0x4]`，首错 6 + `.const` 1）** —— 全局符号做地址
+      （`mov.u64 %rd, g_cnt` / `ld.global.u32 %r, [g_cnt]`）。
+      **spike 已过（2026-12-22，`spike/cubin-global/`）**：要有 4 个段 ——
+      `.nv.constant4`（每符号 8 字节地址槽，按声明序）+ `.rel.nv.constant4`（重定位，
+      `r_info = sym<<32|2`）+ `.nv.global.init` / `.nv.global`(NOBITS) 初值区，
+      外加 symtab 的 `OBJECT GLOBAL` 符号与两个 SECTION 符号。
+      **真机判据**：删掉 `.rel` → **700**（必须有）；清空 `.nv.global.init` → 结果变 0（初值生效）；
+      改 `0x0a` 的 bank（4→0/7/255）**无影响**（驱动不看）→ 实现里继续写 4 + 注释说明。
+      编码侧：`c[0x4]` 的 opcode 与 `c[0x0]` 同档，差别只在 **w1 bit24..31 = 1** →
+      `Insn::const_bank`。三处（容器 / 编码 / lower）要一起动，判据清单见该 README §7。
+      ⚠️ 2026-12-19 试过 115 行后回滚 —— 这次先量后写。
 
 ### 指令（`lower`）：按「能让多少真实 kernel 编过」排
 
@@ -233,6 +238,8 @@
 > **没有 c[0x4]** —— 真机上 `c[0x4][0x0]` 读到垃圾（实测 e2e 报「sync 失败（非法地址/越界）」）。
 > 要做它必须**同时**给 cubin 加全局变量区（另一套 ELF 段 + 符号表）—— 工作量比预想大，
 > 本轮试过后**回滚了**（实现 115 行，全撤）。
+> → **2026-12-22 spike 已过**，规格见 [`spike/cubin-global/`](../spike/cubin-global/README.md)
+> 与上面 ⑥。
 >
 > ⚠️ **`%SPL`（local 栈指针）也没做**：`mov.u64 %SPL, __local_depot0` + `add.u64 %rd, %SPL, N`
 > + `st.local.u32` —— 后面接 `st.local` / `ld.local`（ctxas 不支持），
