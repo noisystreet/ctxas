@@ -502,4 +502,100 @@ bool Emitter::emit_ld_global(const std::vector<Token>& t, std::size_t begin, std
     return true;
 }
 
+// ---------------------------------------------------------------- 符号直接做地址
+// `ld.global.u32 %r, [g_cnt]` / `st.global.u32 [g_cnt], %r`（全局符号直接写在 `[…]` 里）：
+// SASS 的 `LDG.E Rd, [Ra.64]` 必须有**寄存器对**装地址 → 先造一条地址。
+// 做法是 **token 级改写**成两条语句（与 `inline_device_calls` 同一个套路）：
+//     mov.u64 %gq1, g_cnt;      ← 走已有的 c[0x4] 路径（`emit_mov_global`）
+//     ld.global.u32 %r, [%gq1];
+// 并在 entry 体的 `{` 后补一条 `.reg .b64 %gq1;` 声明 —— 这条声明是**中间产物**（PTX 里
+// 没有），只是为了让寄存器分配「看见」这个 vreg；多条语句共用同一个 `%gq1`（生命期由
+// 分配器自己算）。
+
+// entry 体的 `{` 在哪（找不到返回 size —— 后面 `lower_entry` 会自己报错）。
+std::size_t entry_brace(const std::vector<Token>& t) {
+    bool seen = false;
+    for (std::size_t i = 0; i < t.size(); ++i) {
+        seen = seen || t[i].text == ".entry";
+        if (seen && t[i].text == "{") {
+            return i;
+        }
+    }
+    return t.size();
+}
+
+// 这条语句是不是「全局符号直接做地址」；命中返回地址 token 的下标（0 = 不是）。
+std::size_t global_addr_token(const std::vector<Token>& t, std::size_t i,
+                              const std::map<std::string, std::uint32_t>& slots) {
+    const std::string& head = t[i].text;
+    std::size_t at = 0;
+    if (head.rfind("ld.global", 0) == 0 && i + 5 < t.size() && t[i + 3].text == "[") {
+        at = i + 4;
+    } else if (head.rfind("st.global", 0) == 0 && i + 3 < t.size() && t[i + 1].text == "[") {
+        at = i + 2;
+    }
+    if (at == 0) {
+        return 0;
+    }
+    std::string sym;
+    std::uint32_t off = 0;
+    if (!parse_addr_tok(t[at].text, sym, off)) {
+        return 0;
+    }
+    return slots.count(sym) != 0 ? at : 0;
+}
+
+// 把 `in[i..;]` 抄进 `out`，但第 `at` 个 token 换成 `%gq1`（带偏移就 `%gq1+off`）。
+// 返回语句尾 `;` 的下标（调用方接着往下扫）。
+std::size_t copy_stmt_with_addr(const std::vector<Token>& in, std::size_t i, std::size_t at,
+                                const std::string& tmp, std::uint32_t off,
+                                std::vector<Token>& out) {
+    for (std::size_t k = i; k < in.size(); ++k) {
+        if (k == at) {
+            out.push_back(Token{off == 0 ? tmp : tmp + "+" + std::to_string(off), in[i].line});
+        } else {
+            out.push_back(in[k]);
+        }
+        if (in[k].text == ";") {
+            return k;
+        }
+    }
+    return in.size();
+}
+
+std::vector<Token> resolve_global_addrs(const std::vector<Token>& in) {
+    const auto slots = collect_global_slots(in);
+    if (slots.empty()) {
+        return in;
+    }
+    const std::string kTmp = "%gq1";
+    std::vector<Token> out;
+    out.reserve(in.size() + 8);
+    for (std::size_t i = 0; i < in.size(); ++i) {
+        const int line = in[i].line;
+        if (i == entry_brace(in)) {
+            out.push_back(in[i]);
+            for (const char* s : {".reg", ".b64", kTmp.c_str(), ";"}) {
+                out.push_back(Token{s, line});
+            }
+            continue;
+        }
+        const std::size_t at = global_addr_token(in, i, slots);
+        if (at == 0) {
+            out.push_back(in[i]);
+            continue;
+        }
+        std::string sym;
+        std::uint32_t off = 0;
+        parse_addr_tok(in[at].text, sym, off);
+        for (const char* s : {"mov.u64", kTmp.c_str(), ","}) {
+            out.push_back(Token{s, line});
+        }
+        out.push_back(Token{sym, line});
+        out.push_back(Token{";", line});
+        i = copy_stmt_with_addr(in, i, at, kTmp, off, out);  // 语句到此为止
+    }
+    return out;
+}
+
 }  // namespace ctxas::codegen::lower_detail

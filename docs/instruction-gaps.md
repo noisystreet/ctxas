@@ -12,11 +12,11 @@
 
 ## 1. 一句话
 
-85 个真 hacc 产物里 **50 个能 lower（59%）**、**35 个卡住**；这 35 个一共
-**39 类**不支持的形态（**300 处**）：**结构性 9 类**（57 处、首错 9）+
-**指令级 30 类**（243 处、首错 26）。
-（2026-12-22 ⑥ 做完「`mov.u64 %rd, g_*`」之后从 333 处 → 300 处；覆盖率没动（首错只是下移到
-`atom.global`）。）
+85 个真 hacc 产物里 **51 个能 lower（60%）**、**34 个卡住**；这 34 个一共
+**38 类**不支持的形态（**268 处**）：**结构性 8 类**（25 处、首错 7）+
+**指令级 30 类**（243 处、首错 27）。
+（2026-12-22 ⑥ 两轮：`mov.u64 %rd, g_*` 落地 → 333 处；「符号直接做地址」落地 →
+268 处、覆盖率 50 → **51**。）
 
 ⚠️ **分母里的一个噪声**：`hacc/build/tests/ctxas_negative_mnemonic.ptx` 是 hacc 的
 **负向测试产物**（`check_ctxas_negative.sh` 把 `ld.param.u64` 改写成 `lld.param.u64`），
@@ -34,11 +34,10 @@
   线上文档与本地快照 `agent_space/ptx-isa-9.5.md` 编号一致，按号即可查。
 - 标**级联**的不是独立缺口：它是「替换语句再扫」的次生报错，修掉前置就消失。
 
-## 3. 结构性缺口（9 类 / 90 处 / 首错 13）
+## 3. 结构性缺口（8 类 / 25 处 / 首错 7）
 
 | 缺口 | 形态（例） | 产物 | 处 | 首错 | 归到哪 |
 | --- | --- | --- | --- | --- | --- |
-| 全局符号做地址（**只剩直接符号形态**） | `ld.global.u32 %r, [g_cnt];`、`st.global.u32 [g_cnt], %r` | 5 | 32 | 2 | `mov.u64 %rd, g_*` 2026-12-22 已做（走 `c[0x4]`）；剩下的「符号直接做地址」要先生成一条地址（temp vreg）再访存 —— 未做 |
 | `.const` 符号做地址 | `ld.const.f32 %f2, [c_scale];`（报「未知参数」） | 1 | 1 | 1 | 同上（常量 bank；`ld.const` 归 ISA §9.7.10.8） |
 | 动态 shared（`.extern .shared`） | `mov.u64 %rd6, s_dyn;` | 1 | 1 | 1 | ptxas 走 uniform register（`ULDC UR4, c[0x0][0x160]` + `STS [UR4]`，见 `spike/shared-symbol/`）；ctxas 没有 uniform 通路 |
 | device call ABI：外部函数 | `call.uni (retval0), vprintf, (…)` | 2 | 2 | 2 | **TODO ④**：`CALL.REL.NOINC` + param bank + `RET` + cubin 多 `.text`（ISA §9.7.14.5） |
@@ -48,7 +47,7 @@
 | 泛型 `ld.f32`（没写地址空间） | `ld.f32 %f2, [%rd14];`（报「未知参数」） | 1 | 1 | 0 | 无空间修饰的 `ld` 是 generic 访问；ctxas 只认 `ld.param` + 具体空间（ISA §9.7.10.8） |
 | 16 位寄存器 `%rs<N>`（`.reg .b16`）未登记 | `st.local.u8 [%rd3], %rs1;` → 「未声明的虚拟寄存器」 | 2 | 9 | 0 | **级联**：`cvt.u16.u32` 之类做完才会出现 `%rs` 寄存器 |
 
-## 4. 指令级缺口（30 类 / 243 处 / 首错 22）
+## 4. 指令级缺口（30 类 / 243 处 / 首错 27）
 
 按「撞上的产物数」排；同数按处数。
 
@@ -121,11 +120,10 @@ python3 tests/scripts/lower_coverage.py build/ctxas --baseline 50
 | device call ABI：外部函数（vprintf） | +2 | 2 | 与下面那条同一件工程 |
 | device call ABI：递归 / shapes | +2 | 2 | 同上 |
 | `sqrt.rn.f32` | +2 | 2 | 单条（ISA §9.7.3.15） |
-| 全局符号做地址（**直接符号形态**） | +1 | 2 | `mov.u64 %rd, g_*` 那条已做（2026-12-22） |
 | `.const` 符号做地址 | +1 | 1 | 与上一条同一个容器改动 |
 | `mov.f32` / `ld.global.nc` / `%SP` / `mul.lo.s64` / `trap` | +1 each | 1 | 单条，成本低 |
 
-**建议顺序**：① ⑥ 剩余（直接符号地址 + `.const`；容器已就绪）→
+**建议顺序**：① `.const` 的 `c[0x3]`（容器路子同 ⑥，还没做）→
 ② device call ABI（+4 产物，最大一件）→ ③ `wmma` 族（+3、7 产物）→
 ④ `sqrt.rn.f32`（+2，单条最便宜）→ ⑤ 其余小件（`not.b32` / `mov.f32` / `selp` /
 `ld.shared.f32` / `st.shared.f32` / `popc` / `clz` / `brev` …）逐条清扫。

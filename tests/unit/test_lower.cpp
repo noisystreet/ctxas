@@ -1865,6 +1865,45 @@ void check_global_symbol_lowered() {
     CHECK(hi_reg == lo_reg + 1);
 }
 
+// 「符号直接做地址」（`ld.global.u32 %r, [g_cnt]` / `st.global.u32 [g_cnt], %r`）——
+// 2026-12-22：token 级改写成 `mov.u64 %gq1, g_cnt; ld ... [%gq1];`，所以产物里
+// 必须能看到 **c[0x4] 的地址装载** + **访存** + 一个**自己声明的 vreg**（`%gq1`）。
+// 判据三条同时成立：出现 `c[0x4][0x0]`、出现 `LDG.E`、出现 `STG.E`。
+void check_global_symbol_address() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .global .align 4 .u32 g_cnt = 7;
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<3>;
+    ld.param.u64 %rd1, [k_param_0];
+    ld.global.u32 %r1, [g_cnt];
+    st.global.u32 [g_cnt], %r1;
+    st.global.u32 [%rd1], %r1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    bool saw_addr = false;
+    bool saw_ldg = false;
+    bool saw_stg = false;
+    for (const std::string& line : got) {
+        saw_addr = saw_addr || line.find("c[0x4][0x0]") != std::string::npos;
+        saw_ldg = saw_ldg || line.find("LDG.E") != std::string::npos;
+        saw_stg = saw_stg || line.find("STG.E") != std::string::npos;
+    }
+    CHECK(saw_addr);
+    CHECK(saw_ldg);
+    CHECK(saw_stg);
+}
+
 // 两个全局变量 → 槽号按**声明顺序**（g_a → 0x0、g_b → 0x8）。
 void check_global_slots_in_order() {
     const std::string ptx = R"PTX(
@@ -2290,6 +2329,7 @@ int main() {
     check_shared_multi_offsets();
     check_global_symbol_lowered();
     check_global_slots_in_order();
+    check_global_symbol_address();
     check_bar_sync_lowering();
     check_pred_by_usage();
     check_mem_offset();

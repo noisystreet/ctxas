@@ -1,7 +1,10 @@
 //
 // 全局变量做地址（`c[0x4]`，2026-12-22 —— spike/cubin-global/ 的判据用例）：
 //   `mov.u64 %rd2, g_counter` → `MOV Rd, c[0x4][0x0]` + `IMAD.MOV.U32 Rd+1, RZ, RZ, c[0x4][0x4]`
-//   `ld.global.u32 %r1, [%rd2]` 读初值 100，加 1 写回 `out[0]` → **101**。
+// 两条路都读一遍（**都要测**）：
+//   `mov.u64 %rd2, g_counter` + `ld.global.u32 %r1, [%rd2]`   ← mov 形态
+//   `ld.global.u32 %r2, [g_counter]`                          ← 符号直接做地址（token 级改写）
+// `out[0] = r1 + r2 + 1` = 100 + 100 + 1 = **201**。
 // 容器里**没有**全局变量（`k(unsigned long long o, unsigned n)`），全局变量区由
 // `rebuild-cubin --globals=g_counter:4:4:100` 现场生成（`.nv.constant4` +
 // `.rel.nv.constant4` + `.nv.global.init` + `OBJECT GLOBAL` 符号）。
@@ -24,7 +27,9 @@
 	ld.param.u32 %r3, [k_param_1];
 	mov.u64 %rd2, g_counter;
 	ld.global.u32 %r1, [%rd2];
-	add.u32 %r2, %r1, 1;
-	st.global.u32 [%rd1], %r2;
+	ld.global.u32 %r2, [g_counter];
+	add.u32 %r4, %r1, %r2;
+	add.u32 %r4, %r4, 1;
+	st.global.u32 [%rd1], %r4;
 	ret;
 }

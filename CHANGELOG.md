@@ -20,6 +20,11 @@
   （bank 字节写 0 → golden 两行 + e2e 红；高半读错槽 → 形态 + e2e 红）。`make check`
   63 → **64**。**坑**：有全局变量时不能把 `.nv.info` 等四个「可丢段」丢成 SHT_NULL（丢了
   `cuModuleLoadData` 报 200；无全局时同样丢法没事，根因未查 → `--globals` 时不丢）。
+  同轮续做**符号直接做地址**（`ld/st.global [g_cnt]`）：`lower_mem.cpp:
+  resolve_global_addrs` 在 token 级改写成 `mov.u64 %gq1, g_cnt; ld ... [%gq1];`
+  （并补一条 `.reg .b64 %gq1;` 中间声明）→ **覆盖率 50 → 51**（`--baseline` 同步）、
+  缺口表 300 → **268 处**；判据 `check_global_symbol_address` + `u32_global_e2e` 改成
+  两条路都读（`out[0] = g+g+1` = **201**）；反向验证：关掉改写 → 形态 4 断言 + e2e 红。
 
 - **全局变量区（`c[0x4]`）的 spike 结论**（2026-12-22，`spike/cubin-global/`）——
   TODO ⑥ 的规格量完了（上一次是「试 115 行后回滚」，这次先量后写）。新增 `probe.py`

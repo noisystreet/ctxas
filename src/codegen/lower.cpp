@@ -1924,28 +1924,31 @@ Lowered lower_entry(const std::vector<Token>& in_tokens) {
         return result;
     }
 
-    const EntryLoc loc = locate_entry(tokens);
+    // 「全局符号直接做地址」的访存：token 级改写成「先拿地址、再访存」两条语句。
+    const std::vector<Token> resolved = resolve_global_addrs(tokens);
+
+    const EntryLoc loc = locate_entry(resolved);
     if (!loc.ok) {
         result.error = "找不到可用的 .entry { ... }（只支持带 kernel 的 PTX）";
         return result;
     }
 
-    const std::vector<Param> params = collect_params(tokens, loc.entry, loc.paren_end);
-    if (!check_params(params, tokens, loc.entry, result.error)) {
+    const std::vector<Param> params = collect_params(resolved, loc.entry, loc.paren_end);
+    if (!check_params(params, resolved, loc.entry, result.error)) {
         return result;
     }
 
     std::map<std::string, RegInfo> regs;
     int next_reg = kFirstReg;
     int next_pred = 0;
-    if (!decl_regs(tokens, loc, regs, next_reg, next_pred, result.error)) {
+    if (!decl_regs(resolved, loc, regs, next_reg, next_pred, result.error)) {
         return result;
     }
 
     // 第一遍：只收集每个虚拟寄存器的生命期区间（不产出指令）。
     RangeTable ranges;
     Emitter collector(regs, params);
-    if (!collect_pass(tokens, loc, ranges, collector, result.error)) {
+    if (!collect_pass(resolved, loc, ranges, collector, result.error)) {
         return result;
     }
     if (!allocate_registers(ranges, result.error)) {
@@ -1955,17 +1958,17 @@ Lowered lower_entry(const std::vector<Token>& in_tokens) {
 
     // 第二遍：按分配结果真正发射。
     Emitter emitter(regs, params);
-    emitter.set_shared_offsets(collect_shared_offsets(tokens, loc.body, loc.body_end));
-    emitter.set_global_slots(collect_global_slots(tokens));
-    emitter.set_local_size(collect_local_size(tokens));
+    emitter.set_shared_offsets(collect_shared_offsets(resolved, loc.body, loc.body_end));
+    emitter.set_global_slots(collect_global_slots(resolved));
+    emitter.set_local_size(collect_local_size(resolved));
     // 谓词按生命期分配（池 P0..P5）—— 谓词池只有 6 个，按「一个 %p<N> 占一个全程」
     // 装不下（LLVM 后端会声明 `%p<9>` / `%p<25>`）。复用死掉的号。
     if (!alloc_preds_into(ranges, emitter, result.error)) {
         return result;
     }
     emitter.use_ranges(&ranges);
-    emit_prologue(emitter.insns, needs_global_desc(tokens, loc));
-    if (!translate_body(tokens, loc.body + 1, loc.body_end - 1, emitter, result.error)) {
+    emit_prologue(emitter.insns, needs_global_desc(resolved, loc));
+    if (!translate_body(resolved, loc.body + 1, loc.body_end - 1, emitter, result.error)) {
         return result;
     }
     if (!emitter.resolve_branches(result.error)) {

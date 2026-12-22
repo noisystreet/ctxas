@@ -396,6 +396,8 @@ std::string rk_of(const std::string& tok);
 bool has_64bit_type(const std::string& head);
 int fallback_reg(const RegInfo& info, int index);
 bool parse_addr_tok(const std::string& tok, std::string& reg_tok, std::uint32_t& offset);
+// 「全局符号直接做地址」的访存 → token 级改写成 `mov.u64 %gq1, <sym>; ld ... [%gq1];`。
+std::vector<Token> resolve_global_addrs(const std::vector<Token>& in);
 int vec_lanes(const std::string& type);
 bool collect_vec_regs(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                       std::vector<std::string>& dsts, std::size_t& close);

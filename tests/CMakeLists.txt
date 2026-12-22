@@ -119,11 +119,13 @@ add_test(NAME u32_ldglob_e2e
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_ldglob.ptx" 0 1)
 set_tests_properties(u32_ldglob_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
-# 全局变量（`c[0x4]`）：`out[0] = g_counter + 1` = 101（初值 100 由 --globals 写进
-# `.nv.global.init`）。容器里没有全局变量 —— 全局变量区是 rebuild-cubin 现场生成的。
+# 全局变量（`c[0x4]`）：`out[0] = g_counter + g_counter + 1` = 201 —— 两条路都读一遍
+# （`mov.u64 %rd, g_counter` 与「符号直接做地址」`ld.global.u32 %r, [g_counter]`）。
+# 初值 100 由 --globals 写进 `.nv.global.init`；容器里没有全局变量 —— 全局变量区是
+# rebuild-cubin 现场生成的。
 add_test(NAME u32_global_e2e
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
-            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_global.ptx" 0 101)
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_global.ptx" 0 201)
 set_tests_properties(u32_global_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
     ENVIRONMENT "CTXAS_E2E_GLOBALS=g_counter:4:4:100")
 
@@ -147,7 +149,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 50)
+            $<TARGET_FILE:ctxas> --baseline 51)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
