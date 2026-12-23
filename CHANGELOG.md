@@ -22,6 +22,15 @@
 
 ### Fixed
 
+- **等待模型：控制字 w3 的字段定位 + 谓词 RAW 的 stall**（2026-12）——
+  ① 实测定位 w3 布局（`spike/wait-model/`）：bit 9..12 stall / 13 yield /
+  14..16 写屏障 / 17..19 读屏障 / 20..25 等待掩码；`kControlWord` = 无屏障 + stall 0，
+  `kIsetpWord3` = stall 2 + yield 1。② 逐位 + 分类扫描（真机 e2e）：**相邻的谓词 RAW
+  要 ISETP 的 stall ≥ 4**。③ 新增 `apply_wait_model()`（encode.cpp）—— 扫相邻的
+  「谓词写→读」把前一条 `stall_extra` 设 2；调用点在 `emit-text`（encode 逐条看不到邻居，
+  lower 的文本不带 stall）。④ 删掉上一轮在 `setp.eq.s64` EQ 快路垫的那条 `NOP`。
+  判据：`u32_shared64_e2e` 真机 42 + 反向验证（注掉调用 → 0）+ 单测 `test_wait_model`。
+  **未解决**：ptxas 的 load→use 用 `wbar` + `wait` 掩码，ctxas 没有屏障模型。
 - **`setp.eq.s64`（EQ 快路）在真机上是错的**（2026-12，`min_shared64.ptx` 抓到的静默错值）——
   它只发两条 ISETP（高字相等 → 低半带合并谓词），两条**相邻**时第二条读第一条刚写的 P6
   得到假 → 比较恒 false。中间垫一条 `NOP` 即对（根因未查：控制字恒填 `kControlWord`，

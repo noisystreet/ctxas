@@ -173,6 +173,24 @@
 > **「缺哪些」看 [instruction-gaps.md](instruction-gaps.md)**（2026-12-22 登记：39 类 / 333 处，
 > 脚本 `tests/scripts/lower_gaps.py`）。本节只留「阻塞第一条」的口径与逐条落地记录。
 
+> **本轮（2026-12，等待模型：控制字 w3 的字段 + 谓词 RAW 的 stall）**：`make check` 仍 68/68。
+> ① **控制字布局实测定位**（`spike/wait-model/`，ptxas 的 264 条 w3 拆字段）：
+> bit 9..12 = **stall**、13 = yield、14..16 = 写屏障、17..19 = 读屏障、20..25 = 等待掩码。
+> `kControlWord` 0x000fc000 拆出来是「无屏障 + stall 0」；`kIsetpWord3` 0x000fe400 是
+> **stall=2 + yield=1**。
+> ② **逐位扫描**（临时环境变量掩码，真机 e2e 32 次）＋**分类扫描**（只给 ISETP / 只给其他
+> 指令加 n 拍）：**相邻的谓词 RAW 要 ISETP 的 stall ≥ 4**（+2 拍）；+1 拍不够。
+> ③ 新增 `apply_wait_model()`（encode.cpp）：扫相邻两条，前一条定义了谓词、后一条读了它
+> → 把前一条的 `stall_extra` 设 2；`word3_for` 把它加进 stall 字段。
+> **调用点在 `emit-text`**（`run_emit_text`，parse 之后）—— `encode` 是逐条的、看不到邻居，
+> 而 `lower` 产的文本不带 stall。
+> ④ `lower.cpp` 里 EQ 快路那个 `NOP` **删掉了**（真机 e2e + 反向验证：注掉调用 → 结果 0）。
+> ⑤ 单测 `test_wait_model`（相邻 RAW 改、无 RAW 不改）。
+> **下一步（大坑）**：ptxas 的 **load→use 走 `wbar` + `wait` 掩码**（8 个样本里的 `LDS` 都是），
+> ctxas **完全没有屏障模型** —— 现在 68 个用例全绿是「LDS 延迟恰好被别的东西盖住」。
+> 要做得补屏障（wbar 分配 + wait 掩码）。另记一条**未解释**：只给非 ISETP 指令加 4 拍以上
+> 反而失败（重复 5 次一致）—— 可能失败点不止谓词 RAW 一处。
+
 > **本轮（2026-12，架构整理：w2 的四张分派表 → 一张）**：`make check` 仍 **68/68**、零 SKIP
 > （行为不变，golden 逐字节 + 68 条测试兜着）。`encode.cpp` 的 `word2_of_reg` /
 > `word2_unary` / `word2_special` / `word2_of_mem` 合成 `word2_for` 的**一张 49 行表**
