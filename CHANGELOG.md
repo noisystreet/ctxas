@@ -22,6 +22,14 @@
 
 ### Fixed
 
+- **守卫谓词 + scoreboard（`wbar` + `wait` 掩码）**（2026-12 续）——
+  ① 新 e2e `u32_bra_guard_{hit,miss}_e2e`（`tests/cases/min_bra_guard.ptx`）：
+  **sm_89 上守卫谓词 stall 2 就够**（与「谓词当数据读」不同，那要 4）；
+  hacc 带谓词前缀的全是 `bra`。
+  ② `apply_scoreboards`：变长延迟的读（LDG / LD.E / LDS / LDL）挂 `wbar`，读到它结果的
+  指令在 `wait_mask` 里等；`Insn` 加 `wbar` / `wait_mask`，`word3_for` 合并进 w3。
+  判据：单测 `test_scoreboards`（形态）+ 反向验证（注掉合并 → 2 条断言红）。
+  ⚠️ 缺 scoreboard 无法被 e2e 抓到（stall 0 = 等到一切就绪）。
 - **等待模型：控制字 w3 的字段定位 + 谓词 RAW 的 stall**（2026-12）——
   ① 实测定位 w3 布局（`spike/wait-model/`）：bit 9..12 stall / 13 yield /
   14..16 写屏障 / 17..19 读屏障 / 20..25 等待掩码；`kControlWord` = 无屏障 + stall 0，

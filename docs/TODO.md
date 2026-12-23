@@ -173,6 +173,20 @@
 > **「缺哪些」看 [instruction-gaps.md](instruction-gaps.md)**（2026-12-22 登记：39 类 / 333 处，
 > 脚本 `tests/scripts/lower_gaps.py`）。本节只留「阻塞第一条」的口径与逐条落地记录。
 
+> **本轮（2026-12 续，守卫谓词 + scoreboard）**：`make check` **68 → 70/70**。
+> ① **守卫谓词（`@%p bra`）**：新用例 `min_bra_guard.ptx` + 两条 e2e
+> （`u32_bra_guard_hit_e2e` / `_miss_e2e`）。**sm_89 实测 stall 2 就够**（把
+> `kWaitsAfterPred` 设 0/1/2 都过）—— 和外部资料 sm_120 的 13 拍不同；hacc 语料里带
+> 谓词前缀的全是 `bra`（131 条，普查过）。
+> ② **scoreboard（`wbar` + `wait` 掩码）**：`apply_scoreboards`（encode.cpp）——
+> 变长延迟的读（LDG / LD.E / LDS / LDL）挂号、消费者用 `wait_mask` 等；
+> 「可能被读」取保守超集、屏障按「最后一次被读」释放（**有回边就不释放** —— 线性扫
+> 看不见循环）、6 个占满就先等全部再复用 0 号。
+> `Insn` 加 `wbar` / `wait_mask`，`word3_for` 合并进 w3 的 bit14..16 / bit20..25。
+> 判据：单测 `test_scoreboards`（形态）+ 反向验证（注掉合并 → 2 条断言红）。
+> ⚠️ **没有 e2e 能抓到缺 scoreboard**（stall 0 = 等到一切就绪，把洞盖住）——
+> 要用数值抓，得先把 stall 抬起来（未做）。
+
 > **本轮（2026-12，等待模型：控制字 w3 的字段 + 谓词 RAW 的 stall）**：`make check` 仍 68/68。
 > ① **控制字布局实测定位**（`spike/wait-model/`，ptxas 的 264 条 w3 拆字段）：
 > bit 9..12 = **stall**、13 = yield、14..16 = 写屏障、17..19 = 读屏障、20..25 = 等待掩码。
@@ -190,6 +204,12 @@
 > ctxas **完全没有屏障模型** —— 现在 68 个用例全绿是「LDS 延迟恰好被别的东西盖住」。
 > 要做得补屏障（wbar 分配 + wait 掩码）。另记一条**未解释**：只给非 ISETP 指令加 4 拍以上
 > 反而失败（重复 5 次一致）—— 可能失败点不止谓词 RAW 一处。
+> **外部印证（2026-12 联网，见 `spike/wait-model/README.md` §6）**：位号与我们实测逐位一致；
+> 两条要点改变了下一步的优先级：(a) **stall=0 是「等到一切都就绪」**（慢但安全）——
+> 我们全仓 `kControlWord` 正是 stall 0，所以 68 个用例一直是对的，而 ISETP 抄来的
+> stall=2 是「精确值」→ 一短就静默错；(b) **谓词当守卫（`@P0` 前缀）要长得多**
+> （sm_120 实测 13 拍，数据读只要 5）—— 我们的模型**没盖守卫**，也没盖 load→use 的
+> scoreboard。
 
 > **本轮（2026-12，架构整理：w2 的四张分派表 → 一张）**：`make check` 仍 **68/68**、零 SKIP
 > （行为不变，golden 逐字节 + 68 条测试兜着）。`encode.cpp` 的 `word2_of_reg` /
