@@ -1,0 +1,31 @@
+//
+// 守卫谓词（`@%p bra`）：ISETP 写谓词 → 紧接着的 BRA 读它当守卫。
+// 等待模型（apply_wait_model）按「相邻的谓词写→读」给 ISETP 抬 stall；
+// 这里量的是**守卫**那一档要多少拍（外部资料：sm_120 上 13 拍，数据读只要 5）。
+// n=42 → out[0]=42（走 L）；n=1 → out[0]=0。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+	.param .u64 k_param_0,
+	.param .u32 k_param_1
+)
+{
+	.reg .b64 %rd<2>;
+	.reg .b32 %r<4>;
+	.reg .pred %p<2>;
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	setp.eq.s32 %p1, %r1, 42;
+	@%p1 bra L_hit;
+	mov.u32 %r2, 0;
+	bra L_done;
+L_hit:
+	mov.u32 %r2, 42;
+L_done:
+	st.global.u32 [%rd1], %r2;
+	ret;
+}

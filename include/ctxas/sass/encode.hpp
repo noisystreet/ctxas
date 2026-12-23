@@ -1,8 +1,10 @@
 // SASS 编码：Insn → 16 字节（小端 4 个 32-bit word）。
 //
-// **不做调度**：控制字统一填 `kControlWord`（依据见 `spike/word3/`）。
-// 因此本模块产出的字节与 ptxas 的字节**前 12 字节相同、word3 不同** ——
-// golden 断言就是按这个口径写的（见 tests/unit/test_sass_encode.cpp）。
+// **不做调度**：控制字的**默认**值是 `kControlWord`（stall 0 = 等到一切都就绪，
+// 依据见 `spike/word3/`）。只有两个模型会改它 —— `apply_wait_model`（相邻的谓词
+// 写→读抬 stall）与 `apply_scoreboards`（访存读挂写屏障、消费者等 wait 掩码），
+// 见 `spike/wait-model/`。两者都必须在 `encode` 之前对整份指令表调用。
+// golden 断言按「word3 默认值 / 首 12 字节」的口径写（tests/unit/test_sass_encode.cpp）。
 #pragma once
 
 #include <array>
@@ -37,6 +39,11 @@ EncodeResult encode(const Insn& insn);
 // 必须在 `encode` **之前**对整份指令表调用一次 —— `encode` 是逐条的、看不到邻居，
 // 而 `lower` 产的是**文本**（stall 不进文本），所以调用点在 `emit-text`（产出字节那一侧）。
 void apply_wait_model(std::vector<Insn>& insns);
+
+// **scoreboard（屏障）模型**：变长延迟的读（LDG / LD.E / LDS / LDL）在 `wbar` 上挂号并
+// 把它写的寄存器记下来；读到这些寄存器的指令在 `wait_mask` 里等那一位。
+// 同样必须在 `encode` 之前对整份指令表调用一次（和 `apply_wait_model` 一起）。
+void apply_scoreboards(std::vector<Insn>& insns);
 
 // 便于把 `EncodeError` 写进断言消息。
 const char* to_string(EncodeError error);

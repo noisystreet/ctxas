@@ -201,6 +201,7 @@ int run_emit_text(const EmitOptions& opts) {
 
     // 等待模型：按相邻的「谓词写→读」抬 stall（必须在 encode 之前 —— encode 是逐条的）。
     ctxas::sass::apply_wait_model(insns);
+    ctxas::sass::apply_scoreboards(insns);
 
     std::vector<std::uint8_t> bytes;
     bytes.reserve(insns.size() * ctxas::sass::kInsnSize);

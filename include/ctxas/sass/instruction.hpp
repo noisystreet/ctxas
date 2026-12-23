@@ -382,6 +382,11 @@ struct Insn {
     /// 按「相邻的谓词写→读」设 1：ISETP 的基准 stall 是 2，而谓词要 3 拍才可读
     /// （见 spike/wait-model/）。注意：它**不进文本**，所以必须在 encode 之前设好。
     std::uint8_t stall_extra = 0;
+    /// 控制字的**写屏障**（bit 14..16，0..5；7 = 不用）与**等待掩码**（bit 20..25）。
+    /// 只给「变长延迟」的指令用（访存读）：生产者在 wbar 上挂个号，消费者在 wait_mask
+    /// 里等它。由 `apply_scoreboards`（encode.cpp）填；固定延迟的指令不碰这两个字段。
+    std::uint8_t wbar = 7;
+    std::uint8_t wait_mask = 0;
     // 仅 Bra：谓词号 0..7（7 = 无条件）与取反位。编码时拼进 opcode 的 bit 12..14 / bit 15，
     // 不是独立字段 —— 依据 spike/mb-branch/ 的 11 条 BRA 对照表。
     std::uint8_t pred = 0;

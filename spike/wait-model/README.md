@@ -72,3 +72,74 @@
   记在这，等做屏障模型时一起看。
 - 只处理了「相邻」这一种距离（距离 ≥2 时 ISETP 自带的 2 拍实测够用）。
 - 没测「谓词被 BRA 读」那一档（`@P0 BRA`）—— 模型里写了，但没单独的真机判据。
+
+## 6. 外部资料（联网查到的，2026-12）
+
+同一个字段布局在社区逆向文档里也有 —— **和我们自己实测的位号逐位一致**，可以互相印证：
+
+- [`lxe/inference-optimization` 的 `sm120-sass-control-code-hazard-model.md`](https://github.com/lxe/inference-optimization/blob/562aff78c221191d871df8601397b7aa915493bdd/techniques/low-level-gpu/sm120-sass-control-code-hazard-model.md)
+  （原件存 `agent_space/ctxas-wait-model/hazard-model-lxe.md`）—— 溯源 Jia et al.（Volta/Turing 微基准）、
+  Huerta et al.（MICRO'25，Ampere）。
+- [`lucialuka/OpenAssembler` 的 `word.py`](https://github.com/lucialuka/OpenAssembler/blob/0ead55e237646331fdbcf2b7aaf432450997acdd/openassembler/isa/word.py)
+  —— 位的绝对编号（128-bit 里 `stall=105..108`、`yield=109`、`wbar=110..112`、`rbar=113..115`、
+  `wait=116..121`、`reuse=122..125`），换成我们的 w3（= bit 96..127）就是 **9..12 / 13 / 14..16 /
+  17..19 / 20..25 / 26..29** —— 与 §1 一致。
+
+**它们解释了本页 §3 的怪现象**，两条要点（第三方在 sm_120 / Ampere 上测的，**本机没复核**）：
+
+1. **固定延迟的管线（ALU / FP / IMAD / ISETP …）硬件不做 RAW 检查**，只靠 stall 计数；
+   而 **stall = 0 的语义是「等到一切都就绪」**（basalt 在 sm_120 上实测：128 级相依链
+   stall 0 = 36.85 拍/条但**正确**，stall 1–3 = 4.9–5.9 但**错**，stall 4 起才对）。
+   → 这就解释了为什么我们全仓用 `kControlWord`（**stall 0**）的 68 个用例一直是对的（慢但**安全**），
+   而 `kIsetpWord3` 抄来的 **stall = 2** 是「精确值」：一短就静默错值 —— 正是 EQ 快路那条。
+2. **谓词当「守卫」用（`@P0` 前缀）要长得多**：sm_120 上 `ISETP → @P1 IMAD` 要 **13** 拍才稳定
+   （1–12 全错），而谓词当**数据**读（`SEL …, P1`）只要 5 拍。**我们的模型只盖了后者**。
+   守卫那条在 ctxas 里走 `strip_pred_prefix` → 目前只落到 `bra` / `mem` 的谓词前缀，**没建模**。
+3. 另一个约束（`word.py` 的 `control_valid`，nvdisasm sm_80 实测）：**bit 109 = 1（所谓 no-yield）
+   时 stall 只能是 1..11**（0 / 12..15 被 nvdisasm 拒）。`kIsetpWord3` 的 bit13 正是 1 ——
+   所以 ISETP 不能用 stall 0，「抬到 4」是当前可行的一条路。
+
+> 许可 / 引用：这两份是社区文档，**不 vendor 进代码**（AGENTS 硬约束 6）——
+> 位号我们自己已经在 `fields-out.txt` 里测过一遍；这里只作为交叉印证与「下一步该做什么」的线索。
+
+## 7. 本轮续做：守卫谓词 + scoreboard（2026-12）
+
+### 7.1 守卫谓词（`@%p bra`）—— **sm_89 上 stall 2 就够**（和外部资料说的 13 拍不一样）
+
+新用例 `tests/cases/min_bra_guard.ptx`：`setp.eq.s32` → `@%p1 bra` → 两态结果（42 / 0），
+e2e 两条判据 `u32_bra_guard_hit_e2e`（n=42→42）、`u32_bra_guard_miss_e2e`（n=1→0）。
+
+量法：把 `kWaitsAfterPred` 依次设 0 / 1 / 2（ISETP 的 stall 2 / 3 / 4）都**通过** →
+守卫这一档在 sm_89 上**不需要**额外拍（和「谓词当数据读」要 4 拍不同）。
+hacc 的语料里带谓词前缀的**全是 `bra`**（131 条，普查过），所以这一档已覆盖。
+
+> 外部资料在 sm_120 上量到 13 拍（`ISETP → @P1 IMAD`）—— 架构不同 / 用法不同（那是
+> 谓词当**执行掩码**），**没在 sm_89 上复现**。我们的模型仍给它 2 拍（`is_branch` 已在
+> `pred_uses_of` 里）—— 白给的保守，无害。
+
+### 7.2 scoreboard（屏障）：`wbar` + `wait` 掩码
+
+`encode.cpp: apply_scoreboards(std::vector<Insn>&)`（和 `apply_wait_model` 一样在
+`emit-text` 里跑，encode 之前）：
+
+- 只有**变长延迟的读**挂号：`LDG.E` / `LD.E` / `LDS` / `LDL`（64 位宽是成对的号）。
+- 每个寄存器算一次「本段里最后一次被读」；屏障盖着的寄存器都过了那次读才释放号；
+  6 个都占着时：先给当前指令 `wait_mask = 0x3f`（等全部）再复用 0 号。
+- ⚠️ **有回边（负偏移 BRA）就不释放**：线性扫出来的「最后一次被读」看不见循环 ——
+  循环里「先用、再装」的寄存器会被提前释放，下一圈的读就没有 wait（`has_backward_branch`）。
+- 「可能被读」的寄存器集取**保守超集**（`dst` 也当读 —— 多等只是慢，少算会读旧值）。
+
+实测（`min_shared64.ptx` 的字节）：
+
+```
+ 7 stall=0 wbar=0 wait=0x00  LDS.64 R4, [RZ.64]
+ 8 stall=4 wbar=7 wait=0x01  ISETP.EQ.U32.AND P6, PT, R5, R7, PT
+```
+
+判据：单测 `test_scoreboards`（`LDS` 挂 wbar=0、消费者 wait 有那一位、且写进了 w3 的
+bit14..16 / bit20..25）；反向验证：把 `word3_for` 里合并 wbar/wait 的那段注掉 →
+`test_sass_encode` 2 条断言红 → 回滚绿。
+
+⚠️ **没有 e2e 能抓到「缺 scoreboard」** —— 因为其余指令的 `kControlWord` 是 **stall 0**
+（= 等到一切都就绪，见 §6），把洞盖住了。所以这条只有**形态判据**（单测），
+**没有数值判据**；要让它能被数值抓到，得先把 stall 抬起来（还没做）。

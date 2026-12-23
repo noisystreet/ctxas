@@ -140,6 +140,19 @@ set_tests_properties(u32_const_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
 
 # 64 位乘法（mul.wide.s32 → IMAD.WIDE）：out[0] = low32(n * 5)，n=7 → 35。
 # 顺带钉住「64 位目的必须偶数对齐」—— 奇数起始的 R5:R6 实测 sync 700。
+# 守卫谓词（`@%p bra`）：ISETP 写谓词 → 紧接着的 BRA 读它当守卫。
+# 真机实测（sm_89）：这一档 **stall 2 就够**（与「谓词当数据读」不同 —— 那要 4）。
+# 判据两态：n=42 → 42（跳）、n=1 → 0（不跳）。
+add_test(NAME u32_bra_guard_hit_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_bra_guard.ptx" 42 42)
+set_tests_properties(u32_bra_guard_hit_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+add_test(NAME u32_bra_guard_miss_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_bra_guard.ptx" 1 0)
+set_tests_properties(u32_bra_guard_miss_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 add_test(NAME u32_mulwide_e2e
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_mulwide.ptx" 7 35)

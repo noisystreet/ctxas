@@ -159,6 +159,25 @@ const char* const kGoldenFiles[] = {
 // 等待模型（spike/wait-model/）：相邻的「谓词写 → 读」把**前一条**的 stall 从 2 抬到 4。
 // 判据：① 相邻的谓词 RAW → 前一条 stall_extra=2、w3 的 stall 字段 = 4；
 //       ② 没有谓词 RAW 的相邻对（IADD3 两条）→ 一个字都不改。
+// scoreboard 模型：访存读挂 wbar，读到它结果的指令在 wait_mask 里等那一位。
+// 判据：① `LDS` 之后紧跟的消费者 wait_mask 有那一位、LDS 自己 wbar=0；
+//       ② 写进编码：w3 的 bit14..16 = wbar、bit20..25 = wait_mask。
+void test_scoreboards() {
+    const Insn ld = ctxas::sass::parse_insn("LDS R4, [R2.64]").insn;
+    const Insn use = ctxas::sass::parse_insn("IADD3 R5, R4, R1, RZ").insn;
+    std::vector<Insn> v{ld, use};
+    ctxas::sass::apply_scoreboards(v);
+    CHECK(v[0].wbar == 0);
+    CHECK(v[0].wait_mask == 0);
+    CHECK((v[1].wait_mask & 0x01u) != 0);
+    const ctxas::sass::EncodeResult enc = ctxas::sass::encode(v[0]);
+    CHECK(enc.ok());
+    CHECK(((word_of(enc, 3) >> 14) & 7u) == 0u);  // wbar = 0
+    CHECK(((word_of(enc, 3) >> 20) & 0x3fu) == 0u);
+    const ctxas::sass::EncodeResult enc2 = ctxas::sass::encode(v[1]);
+    CHECK(((word_of(enc2, 3) >> 20) & 0x3fu) == 0x01u);
+}
+
 void test_wait_model() {
     const Insn a = ctxas::sass::parse_insn("ISETP.EQ.U32.AND P0, PT, R1, R1, PT").insn;
     const Insn b = ctxas::sass::parse_insn("ISETP.EQ.U32.AND P1, PT, R2, R2, P0").insn;
@@ -174,6 +193,7 @@ void test_wait_model() {
     std::vector<Insn> plain{c, c};
     ctxas::sass::apply_wait_model(plain);
     CHECK(plain[0].stall_extra == 0);
+    test_scoreboards();
 }
 
 int main() {

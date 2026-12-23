@@ -6,8 +6,13 @@
 //             word1 = STG: 数据寄存器(bit0..7) | 偏移<<8
 //                     LDG: 0x04(bit0..7)     | 偏移<<8
 //   word2: 各 op 自己的修饰域（LOP3 的 LUT 在 bit 72..79 即 word2 的 byte1）
-//   word3: 控制字（统一填 kControlWord，不做调度）
+//   word3: 控制字。**默认** kControlWord（stall 0 = 等到一切都就绪）；
+//          两个 pass 会改它（都在 emit-text 里、encode 之前跑）：
+//            apply_wait_model   —— 相邻的谓词写→读 → 抬 stall
+//            apply_scoreboards  —— 访存读挂 wbar、消费者在 wait 掩码里等（spike/wait-model/）
+#include <algorithm>
 #include <cstdint>
+#include <map>
 
 #include "ctxas/sass/encode.hpp"
 
@@ -401,8 +406,13 @@ std::uint32_t w2_mem_stg(const Insn& insn) {
 // 控制字。ISETP 实测是 0x000fe400，与其余指令共用的 kControlWord 不同 ——
 // 这一点在 spike/sass-pred 的样本里直接可见，不需要额外推测。
 std::uint32_t word3_for(const Insn& insn) {
-    const std::uint32_t base =
-        (is_isetp(insn.op) || is_fsetp(insn.op)) ? kIsetpWord3 : kControlWord;
+    std::uint32_t base = (is_isetp(insn.op) || is_fsetp(insn.op)) ? kIsetpWord3 : kControlWord;
+    // 屏障两个字段（基准里 wbar/rbar = 7「不用」、wait = 0）。只在模型填过时才动。
+    if (insn.wbar != 7 || insn.wait_mask != 0) {
+        base = (base & ~(7u << 14) & ~(0x3fu << 20)) |
+               (static_cast<std::uint32_t>(insn.wbar) << 14) |
+               (static_cast<std::uint32_t>(insn.wait_mask) << 20);
+    }
     if (insn.stall_extra == 0) {
         return base;
     }
@@ -906,6 +916,139 @@ void apply_wait_model(std::vector<Insn>& insns) {
         }
         if (insns[i].stall_extra < kWaitsAfterPred) {
             insns[i].stall_extra = kWaitsAfterPred;
+        }
+    }
+}
+
+// ── scoreboard（屏障）模型（spike/wait-model/ §2）──────────────────────────────
+// ptxas 给「变长延迟」的读（LDG / LD.E / LDS / LDL）挂**写屏障**、消费者用**等待掩码**等它
+// （固定延迟的 ALU 靠 stall；见 apply_wait_model）。ctxas 之前完全没有这一层 ——
+// 全绿是因为 `kControlWord` 的 stall=0 语义是「等到一切都就绪」，把洞盖住了。
+//
+// 做法（保守即可，多等只是慢）：
+//   ① 每个寄存器在本段里的**最后一次被读**（用保守的 uses 集合算）；
+//   ② 走到访存读 → 占一个空闲屏障号，记下它写的寄存器；
+//   ③ 走到任何指令 → 若它读的寄存器被某个屏障盖着，就把那一位放进它的 wait_mask；
+//   ④ 屏障盖着的寄存器全过了「最后一次被读」→ 释放屏障号给后面的用。
+namespace {
+
+bool is_load_op(Op op) {
+    return op == Op::LdgE || op == Op::LdE || op == Op::LdsE || op == Op::LdlE;
+}
+
+// 「可能被读」的寄存器号（**保守超集**：多算只会多等，少算就会读到旧值）。
+void scoreboard_uses(const Insn& insn, std::vector<int>& out) {
+    const int cand[] = {insn.src_tail, insn.addr_reg, insn.src2_reg, insn.rc_reg, insn.dst};
+    for (int r : cand) {
+        if (r >= 0 && r < kRz) {
+            out.push_back(r);
+        }
+    }
+}
+
+// 这条指令**写**了哪些寄存器（只有访存读；64 位宽是成对的两个号）。
+void scoreboard_defs(const Insn& insn, std::vector<int>& out) {
+    if (!is_load_op(insn.op)) {
+        return;
+    }
+    out.push_back(insn.dst);
+    if (insn.width == MemWidth::U64) {
+        out.push_back(insn.dst + 1);
+    }
+}
+
+// ③ 这条指令读了某个屏障盖着的寄存器 → 把那位放进它的 wait_mask。
+void scoreboard_mark(Insn& in, const bool* busy, const std::vector<int>* covered) {
+    std::vector<int> uses;
+    scoreboard_uses(in, uses);
+    for (int k = 0; k < 6; ++k) {
+        if (!busy[k]) {
+            continue;
+        }
+        const bool hit = std::any_of(uses.begin(), uses.end(), [&](int r) {
+            return std::find(covered[k].begin(), covered[k].end(), r) != covered[k].end();
+        });
+        if (hit) {
+            in.wait_mask = static_cast<std::uint8_t>(in.wait_mask | (1u << k));
+        }
+    }
+}
+
+// ② 给访存读占一个屏障号；6 个都在飞就先等全部、再从 0 号复用（保守但简单）。
+void scoreboard_assign(Insn& in, bool* busy, std::vector<int>* covered) {
+    std::vector<int> defs;
+    scoreboard_defs(in, defs);
+    if (defs.empty()) {
+        return;
+    }
+    int k = -1;
+    for (int j = 0; j < 6; ++j) {
+        if (!busy[j]) {
+            k = j;
+            break;
+        }
+    }
+    if (k < 0) {
+        in.wait_mask = static_cast<std::uint8_t>(in.wait_mask | 0x3fu);
+        for (int j = 0; j < 6; ++j) {
+            busy[j] = false;
+            covered[j].clear();
+        }
+        k = 0;
+    }
+    busy[k] = true;
+    covered[k] = defs;
+    in.wbar = static_cast<std::uint8_t>(k);
+}
+
+// ④ 屏障盖着的寄存器都过了「最后一次被读」→ 释放这个号。
+void scoreboard_release(std::size_t i, const std::map<int, std::size_t>& last_use, bool* busy,
+                        std::vector<int>* covered) {
+    for (int k = 0; k < 6; ++k) {
+        if (!busy[k]) {
+            continue;
+        }
+        const bool done = std::all_of(covered[k].begin(), covered[k].end(), [&](int r) {
+            const auto it = last_use.find(r);
+            return it == last_use.end() || it->second <= i;
+        });
+        if (done) {
+            busy[k] = false;
+            covered[k].clear();
+        }
+    }
+}
+
+// 有回边（负偏移的 BRA）就**不释放**屏障号：线性扫出来的「最后一次被读」看不见循环
+// —— 循环里「先用、再装」的寄存器会被提前释放，下一圈的读就没有 wait 了。
+bool has_backward_branch(const std::vector<Insn>& insns) {
+    for (const Insn& in : insns) {
+        if (is_branch(in.op) && static_cast<std::int32_t>(in.imm) < 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+void apply_scoreboards(std::vector<Insn>& insns) {
+    const bool may_loop = has_backward_branch(insns);
+    std::map<int, std::size_t> last_use;  // ① 每个寄存器最后一次被读的下标
+    for (std::size_t i = 0; i < insns.size(); ++i) {
+        std::vector<int> uses;
+        scoreboard_uses(insns[i], uses);
+        for (int r : uses) {
+            last_use[r] = i;
+        }
+    }
+    bool busy[6] = {false, false, false, false, false, false};
+    std::vector<int> covered[6];
+    for (std::size_t i = 0; i < insns.size(); ++i) {
+        scoreboard_mark(insns[i], busy, covered);
+        scoreboard_assign(insns[i], busy, covered);
+        if (!may_loop) {
+            scoreboard_release(i, last_use, busy, covered);
         }
     }
 }
