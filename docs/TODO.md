@@ -173,6 +173,16 @@
 > **「缺哪些」看 [instruction-gaps.md](instruction-gaps.md)**（2026-12-22 登记：39 类 / 333 处，
 > 脚本 `tests/scripts/lower_gaps.py`）。本节只留「阻塞第一条」的口径与逐条落地记录。
 
+> **本轮（2026-12 续 2，stall 拍数实测）**：**只做测量**，代码没动（`make check` 70/70）。
+> 用临时 `CTXAS_FORCE_STALL=<n>` 旋钮 + 真机 e2e 量（用例 `spike/wait-model/dep_*.ptx`）：
+> - ✅ **`stall 0` = 「等到一切都就绪」在本机 sm_89 上确认**（所有用例 n=0 都对）——
+>   这才是我们全仓 `kControlWord` 安全网的本机判据（此前只有外部 sm_120 的说法）。
+> - `IADD3` 相邻 RAW 要 **5** 拍、`IMAD.MOV` 也要 **5**、`FMUL` 要 **4**
+>   （外部说 4，口径差 1 —— 以本机为准）。
+> - ⚠️ **`I2F` → 消费者任何 stall（≤15）都盖不住**（n=1/2 读旧值、n≥5 得 0）；
+>   把它当 scoreboard 生产者试过，**假设被推翻**。查清之前**不能抬带 I2F 的链的 stall**。
+> 下一步：把这三档写进 `apply_wait_model`（寄存器 RAW，按 op 族取 4/5），并先解开 I2F 那条。
+
 > **本轮（2026-12 续，守卫谓词 + scoreboard）**：`make check` **68 → 70/70**。
 > ① **守卫谓词（`@%p bra`）**：新用例 `min_bra_guard.ptx` + 两条 e2e
 > （`u32_bra_guard_hit_e2e` / `_miss_e2e`）。**sm_89 实测 stall 2 就够**（把

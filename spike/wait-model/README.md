@@ -143,3 +143,31 @@ bit14..16 / bit20..25）；反向验证：把 `word3_for` 里合并 wbar/wait �
 ⚠️ **没有 e2e 能抓到「缺 scoreboard」** —— 因为其余指令的 `kControlWord` 是 **stall 0**
 （= 等到一切都就绪，见 §6），把洞盖住了。所以这条只有**形态判据**（单测），
 **没有数值判据**；要让它能被数值抓到，得先把 stall 抬起来（还没做）。
+
+## 8. 固定延迟要多少拍（sm_89 实测，2026-12 续）
+
+两个 TODO 里的问题一起回答：**stall 0 是不是「等到一切都就绪」**，以及**各条管线要几拍**。
+
+**量法**：临时给 `word3_for` 加 `CTXAS_FORCE_STALL=<n>`（把**所有**指令的 stall 顶成 n），
+配 `tests/scripts/u32_e2e.py` 跑真机 —— 正确/错误直接看结果。
+用例（都在本目录，`dep_*.ptx.txt` —— `.ptx` 被 .gitignore 挡了，所以加 `.txt` 后缀）；n=0 是默认基线：
+
+| 链 | n=0 | 1 | 2 | 3 | 4 | 5+ | 最小 n |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| `IADD3` 三连加（`dep_iadd.ptx.txt`） | OK | FAIL | FAIL | FAIL | FAIL | **OK** | **5** |
+| `IMAD.MOV` → `IADD3`（`dep_mov.ptx.txt`） | OK | FAIL | FAIL | FAIL | FAIL | **OK** | **5** |
+| `FMUL` → `STG`（`dep_fmul2.ptx.txt`） | OK | FAIL | FAIL | FAIL | **OK** | OK | **4** |
+| `I2F` → `FMUL` → `STG`（`dep_fmul.ptx.txt`） | OK | FAIL | FAIL | FAIL | FAIL | FAIL（n≤15 全错） | **无解** |
+
+结论：
+
+1. ✅ **`stall 0` 确实是「等到一切都就绪」** —— 所有用例 n=0 都对。这是我们全仓
+   `kControlWord` 那层安全网的**本机判据**（此前只有外部资料 sm_120 的说法）。
+2. 整数管线（`IADD3` / `IMAD.MOV`）相邻 RAW 要 **stall 5**；`FMUL` 要 **4**。
+   （外部 sm_120 说「IMAD/IADD3/FFMA/FADD/FMUL/LOP3/SHF 都 4 拍」—— 口径差 1，
+   也可能架构不同；**以本机 5 为准**。）
+3. ⚠️ **`I2F` → 消费者的那条链，任何 stall（≤15）都盖不住** —— n=1/2 得 3（读到旧值）、
+   n≥5 得 0。**把 `I2F` 当 scoreboard 生产者也没救回来**（假设被推翻，原因未查）。
+   说明 `I2F` 这类转换指令不是「固定延迟 + stall」能覆盖的；**要么它要 scoreboard 但
+   我们放的位置不对，要么还有别的机制**。在查清之前：凡含 `I2F` 的链都只能靠
+   **stall 0**（等一切）兜底 —— 即**不能把这类指令的 stall 抬起来**。
