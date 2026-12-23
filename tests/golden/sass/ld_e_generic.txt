@@ -1,0 +1,4 @@
+# ptxas 实测（spike/lowcost-batch/；源：hacc 的 e2e_recursion.ptx 第 55 行 `ld.s32`）：
+# generic load（没写状态空间）→ `LD.E Rd, [Ra.64]`：opcode 0x7980（LDG.E 是 0x7981）、
+# w2 = 0x0c101900（LDG.E 是 0x0c1e1900）。格式：<SASS 文本>\t<16 字节 hex>
+LD.E R16, [R16.64]	80791010040000000019100c00a40e00

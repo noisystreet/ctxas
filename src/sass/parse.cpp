@@ -545,11 +545,19 @@ bool mem_op_from_mnemonic(const std::string& m, Op& out) {
         out = Op::LdgE;
         return true;
     }
+    if (m.rfind("LD.", 0) == 0) {  // generic load（`LD.E R16, [R16.64]`）
+        out = Op::LdE;
+        return true;
+    }
     return false;
 }
 
-// 宽度后缀：`.U8` → U8、`.64` → U64（local 的 `.64`，2026-12-19）、否则 U32。
+// 宽度后缀：`.U8` → U8、`.U16` → U16（shared 的 `.b16/.u16`）、
+// `.64` → U64（local / shared）、否则 U32。
 MemWidth mem_width_from_mnemonic(const std::string& m) {
+    if (m.find(".U16") != std::string::npos) {
+        return MemWidth::U16;
+    }
     if (m.find(".U8") != std::string::npos) {
         return MemWidth::U8;
     }
@@ -588,6 +596,8 @@ ParseResult parse_mem_insn(const std::string& mnemonic, const std::string& opera
     if (!fill_mem_head(mnemonic, insn, is_st)) {
         return result;
     }
+    // `ld.global.nc.*` → SASS 的 `LDG.E.CONSTANT`（与 LDG.E 同 opcode，w2 差 bit15）。
+    insn.ldg_constant = mnemonic.find(".CONSTANT") != std::string::npos;
 
     // STG/STS/STL 的语法是 `[addr], data`，LDG/LDS/LDL 是 `data, [addr]` ——
     // 地址总在带方括号的那侧。
@@ -722,7 +732,7 @@ bool parse_isetp_ops(const std::vector<std::string>& ops, Insn& insn) {
 bool is_mem_mnemonic(const std::string& m) {
     return m.rfind("STG", 0) == 0 || m.rfind("LDG", 0) == 0 || m.rfind("STS", 0) == 0 ||
            m.rfind("LDS", 0) == 0 || m.rfind("STL", 0) == 0 || m.rfind("LDL", 0) == 0 ||
-           m.rfind("ST.", 0) == 0;  // generic store（`ST.E`）
+           m.rfind("ST.", 0) == 0 || m.rfind("LD.", 0) == 0;  // generic（`ST.E` / `LD.E`）
 }
 
 // 控制类（走 `parse_control`）：BRA / ISETP / FSETP + device call 的 CALL / RET。

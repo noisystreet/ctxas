@@ -167,7 +167,8 @@ std::uint32_t w0_isetp(const Insn& insn) {
 
 std::uint32_t w0_mem(const Insn& insn) {
     // STG/STS 的 word0 byte2 观测恒为 0；LDG/LDS/LDL 放目的寄存器。
-    const bool dst_in_w0 = insn.op == Op::LdgE || insn.op == Op::LdsE || insn.op == Op::LdlE;
+    const bool dst_in_w0 =
+        insn.op == Op::LdgE || insn.op == Op::LdsE || insn.op == Op::LdlE || insn.op == Op::LdE;
     const std::uint32_t mid = dst_in_w0 ? static_cast<std::uint32_t>(insn.dst) : 0u;
     return static_cast<std::uint32_t>(insn.op) | (mid << 16) |
            (static_cast<std::uint32_t>(insn.addr_reg) << 24);
@@ -186,7 +187,7 @@ bool word0_special(const Insn& insn, std::uint32_t& out) {
         {Op::IsetpReg, w0_isetp}, {Op::IsetpImm, w0_isetp}, {Op::FsetpReg, w0_isetp},
         {Op::FsetpImm, w0_isetp}, {Op::StE, w0_mem},        {Op::StgE, w0_mem},
         {Op::LdgE, w0_mem},       {Op::StsE, w0_mem},       {Op::LdsE, w0_mem},
-        {Op::StlE, w0_mem},       {Op::LdlE, w0_mem},
+        {Op::StlE, w0_mem},       {Op::LdlE, w0_mem},       {Op::LdE, w0_mem},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -282,6 +283,7 @@ std::uint32_t word1_for(const Insn& insn) {
         {Op::CallRel, w1_imm_raw}, {Op::RetRel, w1_imm_raw},  {Op::StE, mem_word1},
         {Op::StgE, mem_word1},     {Op::LdgE, mem_word1},     {Op::StsE, mem_word1},
         {Op::LdsE, mem_word1},     {Op::StlE, mem_word1},     {Op::LdlE, mem_word1},
+        {Op::LdE, mem_word1},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -378,21 +380,59 @@ std::uint32_t word2_of_reg(const Insn& insn) {
     return 0;
 }
 
-// 访存的 word2：宽度标志在 byte1（bit 72..79）。实测 u32 = 0x19、u8 = 0x11，差 bit 75。
+// 访存的 word2。表驱动：加一类访存 = 加一行（原先是一串 if，加 shared 宽度后到 13）。
+// 宽度标志在 byte1（bit 72..79）。实测 u32 = 0x19、u8 = 0x11，差 bit 75。
+//
+// 宽度码（shared / local 共用一套，spike/lowcost-batch/ 实测）：
+//   u16 = 0x400、u32 = 0x800、.64 = 0xa00、u8 = 0x000（local 的 `STL.U8` 实测）。
+std::uint32_t mem_width_code(MemWidth w) {
+    static const std::pair<MemWidth, std::uint32_t> kTable[] = {
+        {MemWidth::U16, 0x0400u},
+        {MemWidth::U32, 0x0800u},
+        {MemWidth::U64, 0x0a00u},
+    };
+    for (const auto& [width, code] : kTable) {
+        if (width == w) {
+            return code;
+        }
+    }
+    return 0x0000u;
+}
+
+// local（`STL` / `LDL`）：0x00100800（u32）/ 0x00100a00（.64）/ 0x00100000（u8）。
+std::uint32_t w2_mem_local(const Insn& insn) {
+    return 0x00100000u | mem_width_code(insn.width);
+}
+
+// shared（`STS` / `LDS`）：0x4000 | 宽度码（u32 = 0x4800，spike/sass-shared/ 实测）。
+std::uint32_t w2_mem_shared(const Insn& insn) {
+    return 0x00004000u | mem_width_code(insn.width);
+}
+
+// LDG.E（`ld.global.*`）：只读档（`ld.global.nc`）与普通档同 opcode，只差 bit15（0x8000）。
+std::uint32_t w2_mem_ldg(const Insn& insn) {
+    return kLdgWord2U32 | (insn.ldg_constant ? 0x8000u : 0u);
+}
+
+// generic `LD.E`：w2 与 LDG.E 差 byte2（0x10 vs 0x1e）。
+std::uint32_t w2_mem_generic_ld(const Insn&) {
+    return 0x0c101900u;
+}
+
 std::uint32_t word2_of_mem(const Insn& insn) {
-    if (insn.op == Op::StlE || insn.op == Op::LdlE) {
-        // local 的 w2（2026-12-19 实测）：u32 = 0x00100800、.64 = 0x00100a00、
-        // .U8 = 0x00100000（低 16 位是宽度：0x800 / 0xa00 / 0x000，外加 0x00100000）。
-        const std::uint32_t width = insn.width == MemWidth::U8    ? 0x0000u
-                                    : insn.width == MemWidth::U64 ? 0x0a00u
-                                                                  : 0x0800u;
-        return 0x00100000u | width;
-    }
-    if (insn.op == Op::LdgE) {
-        return kLdgWord2U32;  // 观测只有 u32 一档；.U8 的 LDG 未测，不猜
-    }
-    if (insn.op == Op::StsE || insn.op == Op::LdsE) {
-        return kSharedWord2;  // 0x00004800（spike/sass-shared/ 实测）
+    using Fn = std::uint32_t (*)(const Insn&);
+    struct Entry {
+        Op op;
+        Fn fn;
+    };
+    static constexpr Entry kTable[] = {
+        {Op::StlE, w2_mem_local},  {Op::LdlE, w2_mem_local}, {Op::StsE, w2_mem_shared},
+        {Op::LdsE, w2_mem_shared}, {Op::LdgE, w2_mem_ldg},   {Op::LdE, w2_mem_generic_ld},
+    };
+    for (const Entry& e : kTable) {
+        if (e.op == insn.op) {
+            return e.fn(insn);
+        }
     }
     return insn.width == MemWidth::U8 ? kStgWord2U8 : kStgWord2U32;
 }
@@ -765,29 +805,45 @@ std::string format_reg_insn(const Insn& insn) {
     return "<unknown>";
 }
 
+// 访存宽度后缀（`.U8` / `.U16` / `.64`；u32 档为空）。查表，别写成一串 ?:。
+std::string mem_width_suffix(MemWidth w) {
+    static const std::pair<MemWidth, const char*> kTable[] = {
+        {MemWidth::U8, ".U8"},
+        {MemWidth::U16, ".U16"},
+        {MemWidth::U64, ".64"},
+    };
+    for (const auto& [width, text] : kTable) {
+        if (width == w) {
+            return text;
+        }
+    }
+    return "";
+}
+
 std::string format_mem_insn(const Insn& insn) {
-    const std::string suffix = insn.width == MemWidth::U8    ? ".U8"
-                               : insn.width == MemWidth::U64 ? ".64"
-                                                             : "";
-    if (insn.op == Op::StE) {
-        return "ST.E" + suffix + " " + addr_of(insn) + ", " + reg_name(insn.dst);
+    struct Entry {
+        Op op;
+        const char* name;
+        bool store;
+    };
+    static constexpr Entry kTable[] = {
+        {Op::StE, "ST.E", true},    {Op::LdE, "LD.E", false}, {Op::StgE, "STG.E", true},
+        {Op::LdgE, "LDG.E", false}, {Op::StsE, "STS", true},  {Op::LdsE, "LDS", false},
+        {Op::StlE, "STL", true},    {Op::LdlE, "LDL", false},
+    };
+    for (const Entry& e : kTable) {
+        if (e.op != insn.op) {
+            continue;
+        }
+        std::string head = std::string(e.name) + mem_width_suffix(insn.width);
+        if (insn.op == Op::LdgE && insn.ldg_constant) {
+            head += ".CONSTANT";  // nvdisasm 的顺序：LDG.E[.宽度].CONSTANT
+        }
+        const std::string ops = e.store ? addr_of(insn) + ", " + reg_name(insn.dst)
+                                        : reg_name(insn.dst) + ", " + addr_of(insn);
+        return head + " " + ops;
     }
-    if (insn.op == Op::StgE) {
-        return "STG.E" + suffix + " " + addr_of(insn) + ", " + reg_name(insn.dst);
-    }
-    if (insn.op == Op::StsE) {
-        return "STS" + suffix + " " + addr_of(insn) + ", " + reg_name(insn.dst);
-    }
-    if (insn.op == Op::StlE) {
-        return "STL" + suffix + " " + addr_of(insn) + ", " + reg_name(insn.dst);
-    }
-    if (insn.op == Op::LdsE) {
-        return "LDS" + suffix + " " + reg_name(insn.dst) + ", " + addr_of(insn);
-    }
-    if (insn.op == Op::LdlE) {
-        return "LDL" + suffix + " " + reg_name(insn.dst) + ", " + addr_of(insn);
-    }
-    return "LDG.E" + suffix + " " + reg_name(insn.dst) + ", " + addr_of(insn);
+    return "<unknown>";
 }
 
 }  // namespace

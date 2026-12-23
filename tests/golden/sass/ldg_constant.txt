@@ -1,0 +1,4 @@
+# ptxas 实测（spike/lowcost-batch/probe.sh → lowcost-sass.txt；源：hacc 的 e2e_ldg.ptx）：
+# `ld.global.nc.*` → `LDG.E.CONSTANT`：与 LDG.E **同 opcode**（0x7981），
+# 只差 word2 的 bit15（0x0c1e1900 → 0x0c1e9900）。格式：<SASS 文本>\t<16 字节 hex>
+LDG.E.CONSTANT R4, [R4.64]	817904040400000000991e0c00a20e00

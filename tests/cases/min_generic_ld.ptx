@@ -1,0 +1,30 @@
+//
+// 低成本批次三条一起上（同一个 kernel）：
+//   ① `mov.f32 %f1, 0f00000000` —— 立即数搬运（同 mov.b32 那条路）
+//   ② generic `ld.u32 %r2, [%rd1]`（没写状态空间）→ `LD.E`
+//   ③ `ld.global.nc.u32 %r4, [%rd1]`（hacc 的 `__ldg`）→ `LDG.E.CONSTANT`
+// 判据：缓冲初始为 0，两条读都读到 0 → out[0] = n + 0 + 0 = n（给 n=42）。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+	.param .u64 k_param_0,
+	.param .u32 k_param_1
+)
+{
+	.reg .b64 %rd<2>;
+	.reg .b32 %r<6>;
+	.reg .f32 %f<2>;
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	mov.f32 %f1, 0f00000000;
+	ld.u32 %r2, [%rd1];
+	ld.global.nc.u32 %r4, [%rd1];
+	add.u32 %r3, %r1, %r2;
+	add.u32 %r5, %r3, %r4;
+	st.global.u32 [%rd1], %r5;
+	ret;
+}

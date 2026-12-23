@@ -71,6 +71,11 @@ enum class Op : std::uint16_t {
     // 2026-12-22 实测 spike/st-generic/（同一段 PTX 里 st.u32 与 st.global.u32 各发一条）。
     StE = 0x7985,           // ST.E[.U8] [Ra.64+off], Rs
     StgE = 0x7986,          // STG.E[.U8] [Ra.64+off], Rs
+    // **generic load**（`ld.f32 %f2, [%rd14]`，无状态空间）→ `LD.E Rd, [Ra.64]`：
+    // 与 STG/LDG 的「generic 差 1」同一个模式（`LD.E` 0x7980 vs `LDG.E` 0x7981），
+    // w2 = 0x0c101900（LDG.E 是 0x0c1e1900 —— 差 byte2 的 0x1e/0x10）。
+    // 实测见 spike/lowcost-batch/（e2e_recursion.ptx 的 `ld.s32`）。
+    LdE = 0x7980,
     LdgE = 0x7981,          // LDG.E[.U8] Rd, [Ra.64+off]
     // local 空间（`st.local` / `ld.local`，2026-12-19 实测 spike/sass-local/）：
     // 编码与 STG/LDG **不同** —— 数据寄存器在 **w0.byte1**、偏移在 **w0.byte2**、
@@ -246,16 +251,18 @@ enum class CmpCode : std::uint8_t {
     NEU = 13,
 };
 
-// 访存宽度。目前只测了 u32 / u8 两档；未测的宽度不猜，调用方要自己扩。
+// 访存宽度。u32 / u8 是 STG 测的；U16 来自 shared（`STS.U16`，spike/lowcost-batch/）。
+// 未测的宽度不猜，调用方要自己扩。
 enum class MemWidth : std::uint8_t {
     U32,
     U8,
-    U64,  // local 的 `.64`（`STL.64` / `LDL.64`，2026-12-19）
+    U16,  // `st.shared.b16/u16` / `ld.shared.u16`（宽度码 0x400，与 STS.U16 实测一致）
+    U64,  // local 的 `.64`（`STL.64` / `LDL.64`，2026-12-19）；shared 的 `.64` 同一档
 };
 
 [[nodiscard]] inline bool is_mem(Op op) {
     return op == Op::StE || op == Op::StgE || op == Op::LdgE || op == Op::StsE ||
-           op == Op::LdsE || op == Op::StlE || op == Op::LdlE;
+           op == Op::LdsE || op == Op::StlE || op == Op::LdlE || op == Op::LdE;
 }
 
 // shared 访存的 word2（spike/sass-shared/ 实测）：两条都是 0x00004800。
@@ -360,6 +367,10 @@ struct Insn {
     // 实测 `SHF.R.U64 R13, R13, 0x2, R0` → w0=0x0d0d7819 w1=0x00000002 w2=0x00001200。
     bool shf_u64 = false;
     MemWidth width = MemWidth::U32;  // 仅访存
+    /// 仅 LdgE：`ld.global.nc.*` 的只读档（SASS 的 `LDG.E.CONSTANT`）。
+    /// 实测（spike/lowcost-batch/）：与普通 LDG.E **同 opcode**（0x7981），
+    /// 只差 word2 的 bit15（0x8000）—— 0x0c1e1900 → 0x0c1e9900。
+    bool ldg_constant = false;
     // 仅 Bra：谓词号 0..7（7 = 无条件）与取反位。编码时拼进 opcode 的 bit 12..14 / bit 15，
     // 不是独立字段 —— 依据 spike/mb-branch/ 的 11 条 BRA 对照表。
     std::uint8_t pred = 0;

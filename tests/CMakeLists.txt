@@ -145,6 +145,25 @@ add_test(NAME u32_mulwide_e2e
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_mulwide.ptx" 7 35)
 set_tests_properties(u32_mulwide_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
+# 低成本批次（2026-12）：shared 的 f32 档 → 真机 out[0] == n（42）。
+add_test(NAME u32_shared_f32_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_shared_f32.ptx" 42 42)
+set_tests_properties(u32_shared_f32_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# shared 的 `.64` 档（STS.64 / LDS.64，宽度码 0xa00）：n=7 → 比回原值 → 42。
+add_test(NAME u32_shared64_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_shared64.ptx" 7 42)
+set_tests_properties(u32_shared64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# generic `ld.u32`（LD.E）+ `ld.global.nc.u32`（LDG.E.CONSTANT）+ mov.f32 立即数：
+# 缓冲初始为 0 → 两条读都读到 0 → out[0] = n = 42。
+add_test(NAME u32_generic_ld_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_generic_ld.ptx" 42 42)
+set_tests_properties(u32_generic_ld_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
 # 64 位加（add.s64 → 低半 IADD3 写进位 + 高半 IADD3.X 用进位）：
 # o = buf+4、n = -4（0xFFFFFFFC）→ 和是 buf → 写 42 到 buf[0]。高半算错就飞到 4GB 外（sync 700）。
 add_test(NAME u32_add64_e2e
@@ -158,7 +177,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 52)
+            $<TARGET_FILE:ctxas> --baseline 56)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。

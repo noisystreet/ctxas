@@ -1158,7 +1158,8 @@ bool is_load_or_mov(const std::string& head) {
     // `mov.b32` 与 `mov.u32` 语义等价（ptxas 两者产出同一串 SASS，见 emit_load 的注释）。
     // `mov.u64` 只认 shared 符号（`emit_mov_shared`）；别的形态会落到 emit_mov_imm 报错。
     return head.rfind("ld.", 0) == 0 || head == "mov.u32" || head == "mov.b32" ||
-           head == "mov.u64" || head == "mov.b64" || head.rfind("cvta.", 0) == 0;
+           head == "mov.u64" || head == "mov.b64" || head == "mov.f32" ||
+           head.rfind("cvta.", 0) == 0;
 }
 
 // `bra L1;` / `bra.uni L1;` —— 目标先记名字，偏移由 resolve_branches 统一回填。
@@ -1359,6 +1360,13 @@ bool Emitter::emit_setp_64(const std::vector<Token>& t, std::size_t begin, std::
     lo.isetp_combine = static_cast<std::uint8_t>(kCarryPred);  // `… , P6` —— AND 高字相等
     lo.isetp_signed = false;                                   // 低字：无符号
     if (rel == sass::CmpCode::EQ) {
+        // ⚠️ 真机实测（2026-12，min_shared64.ptx / setp.eq.s64）：两条 ISETP **相邻**时，
+        // 第二条读第一条刚写的 P6 会读到「假」（结果恒 0）。中间垫一条 `NOP` 就对了。
+        // 根因未查：我们的控制字恒填 `kControlWord`（不做调度），没有 wait/stall 位。
+        // 其它关系走 3 条 ISETP 的形态（lo → hi）实测没这个问题，所以只在这里垫。
+        Insn nop;
+        nop.op = Op::Nop;
+        insns.push_back(nop);
         lo.dst = static_cast<std::uint8_t>(pd);
         insns.push_back(lo);
         return true;

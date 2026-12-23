@@ -2607,6 +2607,146 @@ void check_global_slots_in_order() {
     CHECK(saw_b);
 }
 
+// ── 低成本批次（spike/lowcost-batch/）：shared 宽度档 + 向量展开 + ld.global.nc
+//    + generic ld + mov.f32。判据都是**形态**（行文本），数值由 e2e 兜。
+bool has_text(const std::vector<std::string>& got, const std::string& needle) {
+    for (const std::string& line : got) {
+        if (line.find(needle) != std::string::npos) {
+            return true;
+        }
+    }
+    return false;
+}
+
+// shared 的三档宽度：f32（= u32 档，无宽度后缀）/ b16（`STS.U16`）。
+// hacc 的 `st.shared.f32` / `st.shared.b16` 原来只认 u32 → 报「只做了 u32」。
+void check_shared_widths() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<3>;
+    .reg .b32 %r<3>;
+    .reg .f32 %f<4>;
+    .shared .align 8 .b8 sdata[32];
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    cvt.rn.f32.u32 %f1, %r1;
+    mov.u64 %rd2, sdata;
+    st.shared.f32 [%rd2], %f1;
+    ld.shared.f32 %f2, [%rd2];
+    st.shared.b16 [%rd2+8], %r1;
+    st.global.f32 [%rd1], %f2;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    CHECK(has_text(got, "STS ["));
+    CHECK(has_text(got, "STS.U16 ["));
+    CHECK(has_text(got, "LDS "));
+}
+
+// `ld.shared.v4.f32 {%f1, …}, [%rd]` → **4 条 LDS**（偏移 0x0 / 0x4 / 0x8 / 0xc）。
+// 不打包成 `LDS.128`：那要求 4 个目的寄存器连续且 4 对齐（分配器只保证 64 位成对）。
+void check_shared_vec() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<3>;
+    .reg .f32 %f<5>;
+    .shared .align 16 .b8 sdata[64];
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u64 %rd2, sdata;
+    ld.shared.v4.f32 {%f1, %f2, %f3, %f4}, [%rd2];
+    st.global.f32 [%rd1], %f4;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    int lds = 0;
+    for (const std::string& line : got) {
+        lds += line.rfind("LDS ", 0) == 0 ? 1 : 0;
+    }
+    CHECK(lds == 4);
+    CHECK(has_text(got, "+0x4]"));
+    CHECK(has_text(got, "+0x8]"));
+    CHECK(has_text(got, "+0xc]"));
+}
+
+// `ld.global.nc.u32` → `LDG.E.CONSTANT`（同 opcode，w2 多 bit15）；
+// generic `ld.u32` → `LD.E`；`ld.s32`（64 位目的）→ `LD.E` + 高半符号扩展。
+void check_ldg_nc_and_generic_ld() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<4>;
+    .reg .b32 %r<4>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.global.nc.u32 %r1, [%rd1];
+    ld.u32 %r2, [%rd1];
+    ld.s32 %rd2, [%rd1];
+    add.u32 %r3, %r1, %r2;
+    st.global.u32 [%rd1], %r3;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    CHECK(has_text(got, "LDG.E.CONSTANT "));
+    CHECK(has_text(got, "LD.E R"));
+    // `ld.s32` 的符号扩展：`SHF.R.S32.HI Rd+1, RZ, 0x1f, Rs`（高半那个号 = 低半 +1）。
+    CHECK(has_text(got, "SHF.R.S32.HI R"));
+    CHECK(has_text(got, "0x1f"));
+}
+
+// `mov.f32 %f, 0f00000000`（hacc 的零初始化）= 立即数搬运，与 `mov.b32` 同一条路。
+void check_mov_f32() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .f32 %f<3>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.f32 %f1, 0f00000000;
+    mov.f32 %f2, 0f3f800000;
+    add.f32 %f1, %f1, %f2;
+    st.global.f32 [%rd1], %f1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    // 两条立即数搬运：0x0 与 0x3f800000（浮点位模式原值，不做数值转换）。
+    CHECK(has_text(got, "IMAD.MOV.U32 R"));
+    CHECK(has_text(got, "0x3f800000"));
+    CHECK(has_text(got, "FADD "));
+}
+
 }  // namespace
 
 int main() {
@@ -2995,6 +3135,10 @@ int main() {
     check_global_slots_in_order();
     check_global_symbol_address();
     check_ld_const();
+    check_shared_widths();
+    check_shared_vec();
+    check_ldg_nc_and_generic_ld();
+    check_mov_f32();
     check_pinned_reg();
     check_call_ret_abi();
     check_device_call_abi();

@@ -276,6 +276,15 @@ class Emitter {
                     std::size_t end, std::uint8_t pred, bool pred_not, std::string& why);
     bool emit_ld_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why);
+    // generic load（`ld.u32` / `ld.f32` / `ld.s32`，无状态空间）→ `LD.E`（`ld.s32` 另加符号扩展）。
+    bool emit_ld_generic(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                         std::string& why);
+    // `ld.shared.v2|v4.f32` → 展开成 N 条 LDS（不打包成 .64/.128 —— 那边要目的寄存器连续对齐）。
+    bool emit_ld_shared_vec(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                            std::string& why);
+    // shared 地址 token → (addr_reg, offset)：符号名给偏移（addr_reg = RZ），寄存器走 reg_of。
+    bool shared_addr(const std::string& tok, int& addr_reg, std::uint32_t& offset,
+                     std::string& why);
     bool emit_bar_sync(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
     // `shf.l|r.wrap.b32` → SHF.L.W.U32.HI / SHF.R.W.U32（三源，布局与 shr 不同）。

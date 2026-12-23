@@ -150,6 +150,10 @@ const char* const kGoldenFiles[] = {
     "isetp_signed",
     // SHF.R.U64（64 位右移低半，funnel 型）：byte3 = Ra、w2 低字节 = Rc。
     "shr64",
+    // `ld.global.nc.*` → `LDG.E.CONSTANT`：与 LDG.E 同 opcode，w2 多 bit15（0x8000）。
+    "ldg_constant",
+    // generic load（`ld.f32` / `ld.s32`，无状态空间）→ `LD.E`：opcode 0x7980、w2 0x0c101900。
+    "ld_e_generic",
 };
 
 int main() {

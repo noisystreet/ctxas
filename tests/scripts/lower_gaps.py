@@ -62,8 +62,12 @@ def classify(head: str, body: str) -> str:
         return "结构性｜动态 shared（`.extern .shared`）" if "s_dyn" in body \
             else "结构性｜全局符号做地址（→ cubin c[0x4]）"
     if "未知参数" in body:
-        return "结构性｜`.const` 符号做地址（→ cubin）" if "c_scale" in body \
-            else "结构性｜泛型 `ld.f32`（没写地址空间）"
+        if "c_scale" in body:
+            return "结构性｜`.const` 符号做地址（→ cubin）"
+        # `[retval0]` / callee 前缀寄存器没被 ABI 预处理改写（device call 的 callseq）。
+        if "retval0" in body or "_rd" in body:
+            return "结构性｜device call ABI：callseq 没被改写（retval0 / callee 前缀寄存器）"
+        return "结构性｜泛型 `ld`（没写地址空间）"
     if "不是合法的虚拟寄存器" in body:
         if n.startswith("mad."):
             return "指令｜mad.lo.s32 的「两个立即数」形态"
@@ -105,6 +109,12 @@ def classify(head: str, body: str) -> str:
         return "指令｜setp.*.s64（立即数形态）" if "比较只做了" in body else "指令｜setp 16 位"
     if n.startswith("st.global.f64") or "位存储" in body:
         return "指令｜st.global.f64"
+    if n == "call.uni" or n.startswith("st.param"):
+        return "结构性｜device call ABI：外部函数（vprintf）"
+    if n == "ld.param.s32":
+        return "指令｜ld.param.s32（64 位目的）"
+    if n == "and.b64":
+        return "指令｜and/or/xor.b64"
     return "?? " + n + " | " + body[:60]
 
 
