@@ -31,6 +31,12 @@
 
 ### Changed
 
+- **w2 的分派表 4 张 → 1 张**（2026-12，行为不变）：`word2_of_reg` / `word2_unary` /
+  `word2_special` / `word2_of_mem` 合成 `word2_for` 的一张 **49 行表**（`{Op, fn}`，
+  按 `Op` 精确匹配、顺序无关）。原 if 链里的特例（无操作数 / 分支 / CALL·RET / isetp 公式 /
+  浮点）各变成 2~3 行小函数进了表；`Iabs` 这种原先靠 default 0 的也显式一行。
+  下一步是把 `w0` / `w1` / `text`（另 5 张表）并进同一张 = 「一条指令一份记录」。
+  `make check` 仍 68/68。
 - `tests/scripts/lower_gaps.py` 的**两处误归类**：`未知参数` 里混着「device call ABI 的
   callseq 没被改写（`[retval0]` / callee 前缀寄存器）」，现在拆开命名；
   `call.uni` / `st.param.b64` / `ld.param.s32` / `and.b64` 原来落到 `??`，现在各有类别。

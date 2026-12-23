@@ -173,6 +173,18 @@
 > **「缺哪些」看 [instruction-gaps.md](instruction-gaps.md)**（2026-12-22 登记：39 类 / 333 处，
 > 脚本 `tests/scripts/lower_gaps.py`）。本节只留「阻塞第一条」的口径与逐条落地记录。
 
+> **本轮（2026-12，架构整理：w2 的四张分派表 → 一张）**：`make check` 仍 **68/68**、零 SKIP
+> （行为不变，golden 逐字节 + 68 条测试兜着）。`encode.cpp` 的 `word2_of_reg` /
+> `word2_unary` / `word2_special` / `word2_of_mem` 合成 `word2_for` 的**一张 49 行表**
+> （`{Op, uint32_t(*)(const Insn&)}`，按 `Op` 精确匹配、**顺序无关**）。
+> 原先 `word2_for` 的 if 链（无操作数 / 分支 / CALL·RET / isetp 公式 / 浮点）各自变成
+> 2~3 行的小函数进了表（`w2_exit` / `w2_bra` / `w2_call_ret` / `w2_isetp` / `w2_fp_arith`）。
+> 好处：**加一条指令的 w2 一定是「在表里加一行」**，不再需要判断该进哪张、也不用担心顺序；
+> `Iabs` 这种原先不在任何表里（靠 default 0）的也显式成一行。
+> **剩余（下一步）**：`word0_special` / `word1_for` / `to_string_special` / `format_reg_insn` /
+> `format_mem_insn` 还是 5 张表 —— 并进同一张（每行 `{op, w0, w1, w2, text}`）才是真正的
+> 「一条指令一份记录」。`encode.cpp` 现有 8 张 `kTable[]`（其中 2 张是宽度码查表，不算分派）。
+
 > **本轮（2026-12，低成本批次 7 条 + mov.f32）**：`make check` **65 → 68/68**，
 > 覆盖率 **52 → 56 / 86（65%；真分母 85 → 66%）**，缺口 **34 类 / 221 处 / 首错 29**。
 > ① **shared 宽度档**：`st.shared.{f32,u64,b16,u16}` / `ld.shared.f32` → 宽度码在 w2 低 16 位

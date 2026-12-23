@@ -35,7 +35,8 @@ nvcc -cubin -arch=sm_89 k.cu -o k.cubin && nvdisasm -c k.cubin
 | `lower`：助记符前缀 → 发射函数 | `lower.cpp: Emitter::emit_other` 的 `kHeadTable` | `{前缀, 成员函数指针}`，**顺序即优先级** |
 | `parse`：助记符前缀 → 解析函数 | `parse.cpp: parse_by_table` 的 `kTable` | `{前缀, ParseResult(*)(mnemonic, operands)}` |
 | `parse`：助记符 → `Op` | `parse.cpp: op_from_mnemonic` 的 `kTable` | `{前缀, 是否要求整体相等, Op}` |
-| `encode`：`Op` → w0 / w1 / w2 | `encode.cpp: word0_special` / `word1_for` / `word2_of_reg` / `word2_unary` 的 `kTable` | `{Op, uint32_t(*)(const Insn&)}` |
+| `encode`：`Op` → **w2** | `encode.cpp: word2_for` 的 `kTable` | `{Op, uint32_t(*)(const Insn&)}`，**49 个 Op 全覆盖**（2026-12 合并：原 `word2_of_reg` / `word2_unary` / `word2_special` / `word2_of_mem` 四张） |
+| `encode`：`Op` → w0 / w1 | `encode.cpp: word0_special` / `word1_for` 的 `kTable` + 通用路径 | 同上（**还没并**，见 TODO） |
 | `encode`：`Op` → 文本 | `encode.cpp: to_string_special` / `format_reg_insn` 的 `kTable` | `{Op, std::string(*)(const Insn&)}` |
 | `lower`：`ld.*` / `st.*` 前缀 → 函数 | `lower_mem.cpp: emit_load` / `emit_store` 的 `kTable` | `{前缀, 成员函数指针}` |
 | `lower`：算术助记符 → op/参数 | `lower_arith.cpp: arith_op` 的 `kTable` | `{前缀, 是否 .f32, Op, lut, negate}` |
