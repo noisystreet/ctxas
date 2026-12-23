@@ -3,7 +3,7 @@
 // （宽度码 0xa00，与 local 的 `.64` 同一套；spike/lowcost-batch/）。
 // 判据：`mul.wide.u32` 造 64 位值 → 存进 shared → 读回 → `setp.eq.s64` 比回原值 → 42。
 // 地址直接用 shared 符号名（少两条 `mov.u64`）：容器只有 16 槽，用例得压在 16 条内。
-// ⚠️ `setp.eq.s64` 会多垫一条 NOP（真机实测：相邻两条 ISETP 读刚写的谓词会得假）。
+// ⚠️ 这里**没有** NOP：相邻两条 ISETP 的谓词 RAW 由等待模型（apply_wait_model）抬 stall 盖住。
 //
 .version 7.0
 .target sm_89

@@ -401,10 +401,59 @@ std::uint32_t w2_mem_stg(const Insn& insn) {
 // 控制字。ISETP 实测是 0x000fe400，与其余指令共用的 kControlWord 不同 ——
 // 这一点在 spike/sass-pred 的样本里直接可见，不需要额外推测。
 std::uint32_t word3_for(const Insn& insn) {
-    if (is_isetp(insn.op) || is_fsetp(insn.op)) {
-        return kIsetpWord3;
+    const std::uint32_t base =
+        (is_isetp(insn.op) || is_fsetp(insn.op)) ? kIsetpWord3 : kControlWord;
+    if (insn.stall_extra == 0) {
+        return base;
     }
-    return kControlWord;
+    // stall 字段（bit 9..12）= 基准值 + 等待模型算的额外拍数，封顶 15。
+    const std::uint32_t base_stall = (base >> kStallShift) & 0xfu;
+    std::uint32_t stall = base_stall + insn.stall_extra;
+    if (stall > 15u) {
+        stall = 15u;
+    }
+    return (base & ~(0xfu << kStallShift)) | (stall << kStallShift);
+}
+
+// 谓词 RAW（相邻）需要给**前一条**多长的 stall：实测 1 拍不够、2 拍起就稳定通过
+// （min_shared64.ptx：ISETP 基准 stall=2 → 抬到 4）。见 spike/wait-model/ 的扫描表。
+inline constexpr std::uint8_t kWaitsAfterPred = 2;
+
+// ── 等待模型（spike/wait-model/）──────────────────────────────────────────────
+// `kIsetpWord3` 自带 stall=2，但**谓词写完要 3 拍才读得到**：紧挨着的那条去读它
+// 刚写的谓词会拿到旧值（`setp.eq.s64` 的 EQ 快路就是这么错的 —— 比较恒假）。
+// 把**前一条**的 stall 抬到 3（即长 1 拍）就对；再读到别的指令上不行（实测过）。
+// 只处理「相邻」这一种：距离 ≥2 时 2 拍已经够（同一条 e2e 判据验过）。
+bool is_sel_op(Op op) {
+    return op == Op::SelReg || op == Op::SelImm || op == Op::FselReg || op == Op::FselImm;
+}
+
+// 这条指令**定义**了哪个谓词（0..7；7 = PT = 丢弃）。-1 = 不产谓词。
+int pred_def_of(const Insn& insn) {
+    if (!is_isetp(insn.op) && !is_fsetp(insn.op)) {
+        return -1;
+    }
+    return insn.dst;  // ISETP / FSETP 的 dst 就是目标谓词号
+}
+
+// 这条指令**读**了哪些谓词（位掩码）：ISETP 的合并谓词 / .EX 的额外谓词、
+// SEL/FSEL 与 BRA 的那个谓词。
+std::uint8_t pred_uses_of(const Insn& insn) {
+    std::uint8_t mask = 0;
+    if (is_isetp(insn.op) || is_fsetp(insn.op)) {
+        if (insn.isetp_combine != 7) {
+            mask |= static_cast<std::uint8_t>(1u << insn.isetp_combine);
+        }
+        if (insn.isetp_ex && insn.isetp_ex_pred != 7) {
+            mask |= static_cast<std::uint8_t>(1u << insn.isetp_ex_pred);
+        }
+    }
+    if (is_sel_op(insn.op) || is_branch(insn.op)) {
+        if (insn.pred != 7) {
+            mask |= static_cast<std::uint8_t>(1u << insn.pred);
+        }
+    }
+    return mask;
 }
 
 // 「单源 / 比较选择」类的 w2（I2F / SHF.R / IMNMX / F2I / FRND / SEL / PRMT / FFMA …）：
@@ -845,6 +894,21 @@ std::string format_mem_insn(const Insn& insn) {
 }
 
 }  // namespace
+
+void apply_wait_model(std::vector<Insn>& insns) {
+    for (std::size_t i = 0; i + 1 < insns.size(); ++i) {
+        const int p = pred_def_of(insns[i]);
+        if (p < 0 || p > 6) {
+            continue;  // 不产谓词 / 写进 PT（丢弃）
+        }
+        if ((pred_uses_of(insns[i + 1]) & (1u << p)) == 0) {
+            continue;  // 下一条没读这个谓词
+        }
+        if (insns[i].stall_extra < kWaitsAfterPred) {
+            insns[i].stall_extra = kWaitsAfterPred;
+        }
+    }
+}
 
 EncodeResult encode(const Insn& insn) {
     EncodeResult result;

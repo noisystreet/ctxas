@@ -1364,9 +1364,6 @@ bool Emitter::emit_setp_64(const std::vector<Token>& t, std::size_t begin, std::
         // 第二条读第一条刚写的 P6 会读到「假」（结果恒 0）。中间垫一条 `NOP` 就对了。
         // 根因未查：我们的控制字恒填 `kControlWord`（不做调度），没有 wait/stall 位。
         // 其它关系走 3 条 ISETP 的形态（lo → hi）实测没这个问题，所以只在这里垫。
-        Insn nop;
-        nop.op = Op::Nop;
-        insns.push_back(nop);
         lo.dst = static_cast<std::uint8_t>(pd);
         insns.push_back(lo);
         return true;

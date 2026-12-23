@@ -7,6 +7,7 @@
 
 #include <array>
 #include <cstdint>
+#include <vector>
 
 #include "ctxas/sass/instruction.hpp"
 
@@ -31,6 +32,11 @@ struct EncodeResult {
 };
 
 EncodeResult encode(const Insn& insn);
+
+// **等待模型**：按相邻指令的「谓词写 → 读」把前一条的 stall 抬到 3 拍。
+// 必须在 `encode` **之前**对整份指令表调用一次 —— `encode` 是逐条的、看不到邻居，
+// 而 `lower` 产的是**文本**（stall 不进文本），所以调用点在 `emit-text`（产出字节那一侧）。
+void apply_wait_model(std::vector<Insn>& insns);
 
 // 便于把 `EncodeError` 写进断言消息。
 const char* to_string(EncodeError error);

@@ -39,6 +39,13 @@ inline constexpr std::uint32_t kExitBraWord2 = 0x03800000;
 inline constexpr std::uint32_t kIsetpWord2 = 0x03f00070;
 inline constexpr std::uint32_t kIsetpWord3 = 0x000fe400;
 
+// 控制字 w3 的字段（Volta+；2026-12 实测定位见 spike/wait-model/）：
+//   bit 9..12 = **stall**（发射下一条之前等几拍）、bit 13 = yield、
+//   bit 14..16 = 写屏障、bit 17..19 = 读屏障、bit 20..25 = 等待掩码。
+// `kControlWord` 0x000fc000 拆开是：stall 0 / yield 0 / wbar 7（无）/ rbar 7（无）；
+// `kIsetpWord3` 0x000fe400 则自带 stall=2 + yield=1。
+inline constexpr std::uint32_t kStallShift = 9;
+
 // 访存的 word2：宽度标志在 byte1。u32/u8 各一档，未测的宽度不猜。
 inline constexpr std::uint32_t kStgWord2U32 = 0x0c101904;
 inline constexpr std::uint32_t kStgWord2U8 = 0x0c101104;
@@ -371,6 +378,10 @@ struct Insn {
     /// 实测（spike/lowcost-batch/）：与普通 LDG.E **同 opcode**（0x7981），
     /// 只差 word2 的 bit15（0x8000）—— 0x0c1e1900 → 0x0c1e9900。
     bool ldg_constant = false;
+    /// 控制字里 stall 字段的**额外拍数**（默认 0）。由 `apply_wait_model`（encode.cpp）
+    /// 按「相邻的谓词写→读」设 1：ISETP 的基准 stall 是 2，而谓词要 3 拍才可读
+    /// （见 spike/wait-model/）。注意：它**不进文本**，所以必须在 encode 之前设好。
+    std::uint8_t stall_extra = 0;
     // 仅 Bra：谓词号 0..7（7 = 无条件）与取反位。编码时拼进 opcode 的 bit 12..14 / bit 15，
     // 不是独立字段 —— 依据 spike/mb-branch/ 的 11 条 BRA 对照表。
     std::uint8_t pred = 0;

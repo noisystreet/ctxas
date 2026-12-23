@@ -156,6 +156,26 @@ const char* const kGoldenFiles[] = {
     "ld_e_generic",
 };
 
+// 等待模型（spike/wait-model/）：相邻的「谓词写 → 读」把**前一条**的 stall 从 2 抬到 4。
+// 判据：① 相邻的谓词 RAW → 前一条 stall_extra=2、w3 的 stall 字段 = 4；
+//       ② 没有谓词 RAW 的相邻对（IADD3 两条）→ 一个字都不改。
+void test_wait_model() {
+    const Insn a = ctxas::sass::parse_insn("ISETP.EQ.U32.AND P0, PT, R1, R1, PT").insn;
+    const Insn b = ctxas::sass::parse_insn("ISETP.EQ.U32.AND P1, PT, R2, R2, P0").insn;
+    std::vector<Insn> raw{a, b};
+    ctxas::sass::apply_wait_model(raw);
+    CHECK(raw[0].stall_extra == 2);
+    CHECK(raw[1].stall_extra == 0);
+    const ctxas::sass::EncodeResult enc = ctxas::sass::encode(raw[0]);
+    CHECK(enc.ok());
+    CHECK(((word_of(enc, 3) >> 9) & 0xfu) == 4u);  // 基准 2 + 2
+
+    const Insn c = ctxas::sass::parse_insn("IADD3 R1, R2, R3, RZ").insn;
+    std::vector<Insn> plain{c, c};
+    ctxas::sass::apply_wait_model(plain);
+    CHECK(plain[0].stall_extra == 0);
+}
+
 int main() {
     // --- 1) golden 表驱动的双档断言 ---
     const char* dir = CTXAS_GOLDEN_DIR;
@@ -213,7 +233,7 @@ int main() {
         }
     }
     CHECK(checked >= 17);
-
+    test_wait_model();
     // --- 2) parse_text：多行 / 注释 / 错误位置 ---
     {
         std::vector<Insn> insns;
