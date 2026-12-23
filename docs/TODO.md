@@ -12,10 +12,10 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **65/65**，零 SKIP |
+| `make check` | **68/68**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
-| 真机 e2e | `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e` / `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e`；无卡时记 SKIP（rc=77） |
+| 真机 e2e | `u32_shared_f32_e2e` / `u32_shared64_e2e` / `u32_generic_ld_e2e` / `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e` / `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e`；无卡时记 SKIP（rc=77） |
 | 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用 |
 
 ## M0 · PTX 校验（✅ 规则面完成 2026-12-13，口径收尾 2026-12-22）
@@ -41,8 +41,8 @@
 >
 > **为什么 M0 优先**：它是本项目**唯一**不依赖 SASS 逆向、不依赖 GPU 的方向，
 > 也是 README/plan 宣称的核心价值（G1「不装 toolkit 也能拦语义缺陷」）。
-> → **下一段主线回到 M2**：`lower` 现在卡在 `cvta.to.global`（99 个 hacc 产物里 63 个
-> 的第一个错误就是它），见下面「指令（`lower`）」那一节。
+> → 主线在 M2 的「指令（`lower`）」那一节（当前覆盖率与阻塞分布见
+> [instruction-gaps.md](instruction-gaps.md)）。
 
 ## M1 · 与 hacc 质量门接线（✅ 已完成 2026-12-12）
 
@@ -173,6 +173,27 @@
 > **「缺哪些」看 [instruction-gaps.md](instruction-gaps.md)**（2026-12-22 登记：39 类 / 333 处，
 > 脚本 `tests/scripts/lower_gaps.py`）。本节只留「阻塞第一条」的口径与逐条落地记录。
 
+> **本轮（2026-12，低成本批次 7 条 + mov.f32）**：`make check` **65 → 68/68**，
+> 覆盖率 **52 → 56 / 86（65%；真分母 85 → 66%）**，缺口 **34 类 / 221 处 / 首错 29**。
+> ① **shared 宽度档**：`st.shared.{f32,u64,b16,u16}` / `ld.shared.f32` → 宽度码在 w2 低 16 位
+> （u16 0x400 / u32 0x800 / .64 0xa00，与 local 同一套；ctxas 的 0x4000 那个位不变）。
+> ② **`ld.shared.v2/v4.f32`** → 展开成 N 条 `LDS`（不打包 .64/.128 —— 那要目的寄存器
+> 连续且对齐，分配器只保证 64 位成对）。③ **`ld.global.nc.*`** → `LDG.E.CONSTANT`
+> （同 opcode 0x7981，w2 多 bit15）。④ **generic `ld`**（`ld.u32/f32/s32`）→ `LD.E`
+> （opcode 0x7980、w2 0x0c101900；`ld.s32` 目的 64 位 → 高半符号扩展）。
+> ⑤ **`mov.f32`**：`is_load_or_mov` 漏了它（`is_mov_head` 有）→ 一行接头。
+> 判据：golden `ldg_constant` / `ld_e_generic` + `test_lower` 四条 + 三条真机 e2e；
+> 反向验证两次（去掉 `.CONSTANT` 的 bit15 → golden 红；U64 宽度码改成 0x800 → e2e 红）。
+> **同轮两个真机才暴露的坑**（记在 `spike/lowcost-batch/README.md`）：
+> (a) **`setp.eq.s64` 的 EQ 快路是真机错的** —— 两条 ISETP 相邻时第二条读第一条刚写的
+> 谓词得假（比较恒 false）；垫一条 `NOP` 就对，根因未查（我们不填调度/等待位）。
+> 其它关系走 3 条 ISETP 的形态，实测无此问题。
+> (b) `parse_addr_tok(tok, tok, off)` 入参与出参同一个 string → `std::out_of_range`
+> （对 5 字符串 substr(6)）；`lower_gaps.py` sweep 到 `ld.shared.v4.f32 … [%rd58+-8]` 时崩。
+> **同一轮修了 `lower_gaps.py` 的两处误归类**：`未知参数` 里混着「device call ABI 的
+> callseq 没被改写」，`call.uni`/`st.param.b64`/`ld.param.s32`/`and.b64` 原来落到 `??`。
+> 顺带把 `word2_of_mem` / `format_mem_insn` 改成表驱动（加 shared 宽度后 CCN 到 12–13）。
+
 > **覆盖率的量法（2026-12-22 复测）**：把 hacc `build/` 下
 > **86 个带 `.entry` 的 kernel** 喂 `ctxas lower`，只看**第一条**错误 ——
 > **52 个能 lower（60%）**。全部自带 `--baseline`。
@@ -205,9 +226,10 @@
 > - **疑似解析缺陷（不是「缺指令」）**：`e2e_sync_red`（立即数被当成虚拟寄存器）、
 >   `e2e_logical_ptr`（`%SP`）—— 先看一眼再定。
 >
-> **下一步顺序**：⑥ cubin 全局区（一次投入解锁 7，且是 `atom.global` 的前置）→
-> ④ device call ABI（4 —— `vprintf` / `recursion` / `shapes`）→ `cp.async`（2，hacc 侧
-> C16 已落地的内建，编不过就是回归面）→ `wmma`（4，成族，要连 `mma` / `store` 一起估）。
+> **下一步顺序（2026-12 低成本批次之后）**：`atom.*`（4 产物 / 56 处 / 首错 4）→
+> `wmma` 族（7 / 32，+3）→ `cp.async`（2，hacc 侧 C16 已落地的内建，编不过就是回归面）→
+> `%rs<N>` 16 位寄存器（6 / 17，级联）→ 其余小件。完整的「只差它」表见
+> [instruction-gaps.md](instruction-gaps.md) §7。
 > 指令类里 `cvt.*` 还是块头最大，但**剩下的几种形态是不同的指令**
 > （`cvt.sN.sN` 整数扩展、`cvt.rn.fN.fN` 是 f16、`cvt.uN.uN` 截断）—— 不是「把 I2F 放宽一点」。
 >
@@ -820,10 +842,17 @@
 
 ## 待决策 / 已登记但不排期
 
+- [ ] **`vprintf` 外部函数（2 产物）建议定成「不做，明确报错」**（2026-12 提）：
+  它要 `CALL` 一个**不在我们 cubin 里**的实现（CUDA 的 device runtime 才有），
+  和 R1（`.extern .func` 未定义是错误）口径一致 → 建议登记成子集外。待拍板。
+- [ ] **`membar.*` 与 `trap`**：编码已摸清（`spike/lowcost-batch/README.md`）但缺可断言的
+  数值 e2e —— `trap` 要新开「期待失败」的 harness 模式；`membar` 单线程下不可观测。
 - [ ] **S3（性能）从未做**：plan §5 把它列为 M2 门禁之一，但 M-a 是直接开工的。
       要么补测（朴素实现 vs `ptxas -O3` 的落后倍数），要么明确登记成「不做」。
 - [ ] **fuzz 加固**：等规则变多再做（`ARCHITECTURE.md` 的 Open Decisions 里仍未决）
 - [ ] **`lower_coverage.py` 的分母含 1 个人为破坏的产物**（2026-12-22 发现）——
+  **本轮口径**：报百分比时按真分母 85 写（56/85 = 66%），`lower_coverage.py` 的分母**没动**
+  （剔了 `--baseline` 仍是 56）—— 要动就动脚本 + 这处数字。
   `hacc/build/tests/ctxas_negative_mnemonic.ptx` 是 hacc 的负向测试产物
   （`check_ctxas_negative.sh` 把 `ld.param.u64` 改成 `lld.param.u64`），**永远编不过**，
   却算在 86 个分母里 → 真分母 **85**（50/85 = 59%）。要么在 `lower_coverage.py` 里剔掉

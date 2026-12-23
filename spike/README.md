@@ -11,6 +11,7 @@
 
 | 目录 | 结论一句话 | 重跑 |
 | --- | --- | --- |
+| [`lowcost-batch`](lowcost-batch/README.md) | shared 宽度码（u16 0x400/u32 0x800/.64 0xa00）、`LDG.E.CONSTANT`（w2 bit15）、generic `LD.E`（0x7980）、`MEMBAR`/`BPT.TRAP` 的编码；**sqrt.rn.f32 走慢路径** | `sh probe.sh` |
 | [`i2f`](i2f/README.md) | `I2F Rd, Rs`：opcode `0x7306`、源在 w1、w2 的 bit10 = 有符号 | `sh probe.sh` |
 | [`shr`](shr/README.md) | `SHF.R.*.HI`：opcode `0x7819`/`0x7219`、byte3 恒 RZ、源在 w2 低字节 | `sh probe.sh` |
 | [`imnmx`](imnmx/README.md) | `IMNMX`：w2 的 `0x04000000` = max、`0x200` = 有符号；字段与 IADD3 同套 | `sh probe.sh` |

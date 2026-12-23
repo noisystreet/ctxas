@@ -7,6 +7,38 @@
 
 ### Added
 
+- **低成本批次：shared 宽度档 / `ld.global.nc` / generic `ld` / `mov.f32`**（2026-12）——
+  `lower` 覆盖率 **52 → 56 / 86**（65%）、`make check` **65 → 68/68**。
+  ① `st.shared.{f32,u64,b16,u16}` 与 `ld.shared.f32`（宽度码在 w2 低 16 位：u16 0x400 /
+  u32 0x800 / .64 0xa00，与 local 同一套）；② `ld.shared.v2/v4.f32` → **展开成 N 条 LDS**
+  （不打包 .64/.128：那要目的寄存器连续且对齐，分配器只保证 64 位成对）；
+  ③ `ld.global.nc.*` → `LDG.E.CONSTANT`（同 opcode 0x7981，w2 多 bit15）；
+  ④ generic `ld.u32/f32/s32` → `LD.E`（opcode 0x7980、w2 0x0c101900；`ld.s32` 目的 64 位 →
+  高半符号扩展）；⑤ `mov.f32`（`is_load_or_mov` 漏了它）。
+  判据：golden `ldg_constant` / `ld_e_generic`、`test_lower` 四条形态断言、
+  真机 e2e `u32_shared_f32_e2e` / `u32_shared64_e2e` / `u32_generic_ld_e2e`；
+  反向验证两次（去 `.CONSTANT` 的 bit15 → golden 红；U64 宽度码改 0x800 → e2e 红）。
+  证据见 `spike/lowcost-batch/`。
+
+### Fixed
+
+- **`setp.eq.s64`（EQ 快路）在真机上是错的**（2026-12，`min_shared64.ptx` 抓到的静默错值）——
+  它只发两条 ISETP（高字相等 → 低半带合并谓词），两条**相邻**时第二条读第一条刚写的 P6
+  得到假 → 比较恒 false。中间垫一条 `NOP` 即对（根因未查：控制字恒填 `kControlWord`，
+  不做调度、没有等待位）。其它关系走 3 条 ISETP 的形态，实测无此问题。
+- **`parse_addr_tok(tok, tok, off)` 的 `std::out_of_range`**（入参与出参同一个 string →
+  对 5 字符串 `substr(6)`）：`lower_gaps.py` sweep 到 `ld.shared.v4.f32 … [%rd58+-8]` 时崩。
+
+### Changed
+
+- `tests/scripts/lower_gaps.py` 的**两处误归类**：`未知参数` 里混着「device call ABI 的
+  callseq 没被改写（`[retval0]` / callee 前缀寄存器）」，现在拆开命名；
+  `call.uni` / `st.param.b64` / `ld.param.s32` / `and.b64` 原来落到 `??`，现在各有类别。
+- `word2_of_mem` / `format_mem_insn` 改成**表驱动**（加 shared 宽度后 CCN 到 12–13，
+  撞 `make ccn` 门限）；`lower_mem.cpp` 抽出 `shared_addr()`（三处共用）。
+- `docs/instruction-gaps.md` 按 2026-12 实测重写：**34 类 / 221 处 / 首错 29**
+  （结构性 6 类 + 指令级 28 类；上一版是 39 类 / 280 处）。
+
 - **嵌套 callee 带 `.b64` 形参**（2026-12-22）—— 不用改代码（内层 callseq 走前缀路径）。
   真机 `spike/call-params/pn64.ptx`（`outer → leaf`，两层 `.b64` 形参；负偏移 CALL）→
   ✅ 4242；判据 `check_device_call_abi_nested_b64`。
