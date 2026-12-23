@@ -334,7 +334,7 @@ std::uint32_t iadd3_word2(const Insn& insn) {
 //   IMAD.MOV 与 LOP3 共用 0x078e00ff 的骨架（LOP3 把 LUT 填进 byte1）
 //   MOV 只要 0x00000f00；SHF 是 0x000006ff；EXIT 是 0x03800000
 // IMAD 家族的 word2：`kImadLop3Word2` 骨架 + **有符号位 0x200** + **Rc（低字节）**。
-// 抽出来压 `word2_of_reg` 的 CCN（加 ImadImm 后它到了 12）。
+// （早先是为了压 `word2_of_reg` 的 CCN 才抽出来的；现在 w2 是单张表，抽出来仍好读。）
 std::uint32_t imad_rc_word2(const Insn& insn) {
     return (kImadLop3Word2 & ~0xffu) | (insn.imad_signed ? 0x200u : 0u) |
            static_cast<std::uint32_t>(insn.rc_reg);
@@ -352,32 +352,6 @@ std::uint32_t w2_shfl(const Insn&) {
 }
 std::uint32_t w2_uldc64(const Insn&) {
     return 0x00000a00u;
-}
-
-std::uint32_t word2_of_reg(const Insn& insn) {
-    using Fn = std::uint32_t (*)(const Insn&);
-    struct Entry {
-        Op op;
-        Fn fn;
-    };
-    static constexpr Entry kTable[] = {
-        {Op::ImadMovImm, imad_rc_word2},
-        {Op::ImadMovConst, imad_rc_word2},
-        {Op::ImadMovReg, imad_rc_word2},
-        {Op::ImadImm, imad_rc_word2},
-        {Op::ImadWide, imad_word2},
-        {Op::MovConst, w2_mov_const},
-        {Op::Iadd3, iadd3_word2},
-        {Op::Lop3, w2_lop3},
-        {Op::ShfL, w2_shfl},
-        {Op::Uldc64, w2_uldc64},
-    };
-    for (const Entry& e : kTable) {
-        if (e.op == insn.op) {
-            return e.fn(insn);
-        }
-    }
-    return 0;
 }
 
 // 访存的 word2。表驱动：加一类访存 = 加一行（原先是一串 if，加 shared 宽度后到 13）。
@@ -419,21 +393,8 @@ std::uint32_t w2_mem_generic_ld(const Insn&) {
     return 0x0c101900u;
 }
 
-std::uint32_t word2_of_mem(const Insn& insn) {
-    using Fn = std::uint32_t (*)(const Insn&);
-    struct Entry {
-        Op op;
-        Fn fn;
-    };
-    static constexpr Entry kTable[] = {
-        {Op::StlE, w2_mem_local},  {Op::LdlE, w2_mem_local}, {Op::StsE, w2_mem_shared},
-        {Op::LdsE, w2_mem_shared}, {Op::LdgE, w2_mem_ldg},   {Op::LdE, w2_mem_generic_ld},
-    };
-    for (const Entry& e : kTable) {
-        if (e.op == insn.op) {
-            return e.fn(insn);
-        }
-    }
+// STG.E / ST.E：u8 一档、u32 一档（宽度标志在 byte1，实测 u32 = 0x19、u8 = 0x11）。
+std::uint32_t w2_mem_stg(const Insn& insn) {
     return insn.width == MemWidth::U8 ? kStgWord2U8 : kStgWord2U32;
 }
 
@@ -446,9 +407,8 @@ std::uint32_t word3_for(const Insn& insn) {
     return kControlWord;
 }
 
-// 「单源 / 比较选择」类的 w2（I2F / SHF.R / IMNMX）—— 抽出来压 `word2_special` 的 CCN
-// （它已经顶到 10 的上限）。三个 op 的 w2 都是「固定骨架 + 有符号位 + 自己的小字段」。
-// 逐 op 的 w2（同样是表驱动，理由同上）。
+// 「单源 / 比较选择」类的 w2（I2F / SHF.R / IMNMX / F2I / FRND / SEL / PRMT / FFMA …）：
+// 每个 op 的 w2 都是「固定骨架 + 有符号位 + 自己的小字段」，逐 op 一个 3~6 行的函数。
 std::uint32_t w2_i2f(const Insn& insn) {
     // 0x00201000（无符号）/ 0x00201400（有符号，bit 10 = 0x400）；舍入位在 bit 14..15
     // （rn=0/rm=1/rp=2/rz=3 四种都实测）—— ctxas 只发 `.rn`，别的在 lower 层就报错。
@@ -476,7 +436,7 @@ std::uint32_t w2_shfr(const Insn& insn) {
     return w | 0x800u | (insn.shf_left ? 0x10000u : 0x1000u);
 }
 
-// ISETP 的 BoolOp 两个位（**表**，省一个 if 分支 —— word2_special 的 CCN 贴着上限）。
+// ISETP 的 BoolOp 两个位（查表，别写成 if 链）。
 //   AND=0 / OR=0x400 / XOR=0x800（ptxas：`ISETP.GT.OR …` → 0x04704670、`.XOR` → 0x04724a70）。
 std::uint32_t boolop_bits(std::uint8_t boolop) {
     static constexpr std::uint32_t kBits[] = {0x0u, 0x400u, 0x800u};
@@ -527,104 +487,142 @@ std::uint32_t w2_imnmx(const Insn& insn) {
     return 0x03800000u | (insn.imnmx_max ? 0x04000000u : 0u) | (insn.src_unsigned ? 0u : 0x200u);
 }
 
-bool word2_unary(const Insn& insn, std::uint32_t& out) {
+// ── w2 的**单张**分派表 ────────────────────────────────────────────────────
+// 2026-12：`word2_of_reg` / `word2_unary` / `word2_special` / `word2_of_mem` 四张表
+// 合成这一张。原先加一条指令要先判断「它该进哪张表」（还带顺序依赖：
+// word2_special 先跑、再 word2_of_reg、访存单独一路），现在**一条指令一行**。
+// 顺序无关：按 `Op` 精确匹配。
+//
+// 原来写在 `word2_for` if 链里的特例（无操作数 / 分支 / CALL·RET / isetp 公式 / 浮点）
+// 各自是一个 2~5 行的小函数，也在这张表里 —— 别再把它们写回 if 链（那正是 CCN 的来源）。
+
+std::uint32_t w2_s2r(const Insn& insn) {  // SR 编号在 byte1（spike/sass-s2r/）
+    return static_cast<std::uint32_t>(insn.sr) << 8;
+}
+
+std::uint32_t w2_barsync(const Insn&) {  // 恒 0x00010000（spike/sass-bar/）
+    return kBarSyncWord2;
+}
+
+std::uint32_t w2_zero(const Insn&) {  // NOP 与 IABS 的 w2 实测恒 0
+    return 0x00000000u;
+}
+
+std::uint32_t w2_exit(const Insn&) {  // EXIT 与 BRA 同值
+    return kExitBraWord2;
+}
+
+std::uint32_t w2_bra(const Insn& insn) {
+    // 0x03800000（与 EXIT 同值）**加上负偏移的符号扩展**。
+    // 回边（负偏移）实测 ptxas：`@P0 BRA 0x320`（-0x70）→ w1=0xffffff90、w2=0x0383ffff。
+    // 偏移的高位在 w2 的低 18 位里：正偏移是 0，负偏移要补成全 1（0x3ffff）。
+    // 早先注释把 0x0383ffff 当成「跳到自己那条死代码的异类」→ 负偏移编成
+    // `BRA 0x100000060`（见 spike/sass-pred/README.md 的订正）。
+    const bool negative = static_cast<std::int32_t>(insn.imm) < 0;
+    return kExitBraWord2 | (negative ? 0x3ffffu : 0u);
+}
+
+std::uint32_t w2_call_ret(const Insn& insn) {
+    // CALL / RET 的 word2 底是 0x03c00000（不是 BRA/EXIT 的 0x03800000）+ 负偏移补 0x3ffff。
+    const bool neg = static_cast<std::int32_t>(insn.imm) < 0;
+    return kCallWord2 | (neg ? 0x3ffffu : 0u);
+}
+
+// ISETP 的 w2：骨架 0x03f00070 + 比较码(bit12..14) + 目标谓词(bit17..19) +
+// 合并谓词(bit23..25，7 = PT) + 额外谓词(bit4..6) + 有符号(bit9) / .EX(bit8) / BoolOp。
+// 实测（spike/isetp64/、spike/movpred/）：signed GT P1 → 0x03f24270；
+// EX P0(GT) → 0x03f04300、EX P1(GE) → 0x03f26310。
+std::uint32_t w2_isetp(const Insn& insn) {
+    std::uint32_t out = (kIsetpWord2 & ~(7u << 23) & ~(7u << 4)) |
+                        (static_cast<std::uint32_t>(insn.isetp_combine) << 23) |
+                        (static_cast<std::uint32_t>(insn.cmp) << 12) |
+                        (static_cast<std::uint32_t>(insn.dst) << 17) |
+                        (static_cast<std::uint32_t>(insn.isetp_ex_pred) << 4);
+    if (insn.isetp_signed) {
+        out |= 0x200u;
+    }
+    if (insn.isetp_ex) {
+        out |= 0x100u;
+    }
+    return out | boolop_bits(insn.isetp_boolop);  // AND=0 / OR=0x400 / XOR=0x800
+}
+
+std::uint32_t w2_fp_arith(const Insn& insn) {
+    // FADD 是 0；FMUL 多一个 0x00400000（spike/sass-fadd 实测）。
+    return is_fmul(insn.op) ? 0x00400000u : 0x00000000u;
+}
+
+std::uint32_t word2_for(const Insn& insn) {
     using Fn = std::uint32_t (*)(const Insn&);
     struct Entry {
         Op op;
         Fn fn;
     };
     static constexpr Entry kTable[] = {
-        {Op::I2F, w2_i2f},        {Op::ShfRImm, w2_shfr}, {Op::ShfRReg, w2_shfr},
-        {Op::Imnmx, w2_imnmx},    {Op::FfmaReg, w2_ffma}, {Op::FfmaImm, w2_ffma},
-        {Op::SelReg, w2_sel},     {Op::SelImm, w2_sel},   {Op::FselReg, w2_sel},
-        {Op::FselImm, w2_sel},    {Op::PrmtReg, w2_prmt}, {Op::PrmtImm, w2_prmt},
-        {Op::F2I, w2_f2i},        {Op::FRND, w2_frnd},    {Op::FsetpReg, w2_fsetp},
+        // ── IMAD 家族（共用 0x078e00ff 骨架 + 有符号位 + Rc）
+        {Op::ImadMovImm, imad_rc_word2},
+        {Op::ImadMovConst, imad_rc_word2},
+        {Op::ImadMovReg, imad_rc_word2},
+        {Op::ImadImm, imad_rc_word2},
+        {Op::ImadWide, imad_word2},
+        {Op::MovConst, w2_mov_const},
+        // ── 整数算术
+        {Op::Iadd3, iadd3_word2},
+        {Op::Lop3, w2_lop3},
+        {Op::ShfL, w2_shfl},
+        {Op::ShfRImm, w2_shfr},
+        {Op::ShfRReg, w2_shfr},
+        {Op::Imnmx, w2_imnmx},
+        {Op::I2F, w2_i2f},
+        {Op::F2I, w2_f2i},
+        {Op::FRND, w2_frnd},
+        {Op::Iabs, w2_zero},
+        // ── 选择 / 乘加 / 置换
+        {Op::FfmaReg, w2_ffma},
+        {Op::FfmaImm, w2_ffma},
+        {Op::SelReg, w2_sel},
+        {Op::SelImm, w2_sel},
+        {Op::FselReg, w2_sel},
+        {Op::FselImm, w2_sel},
+        {Op::PrmtReg, w2_prmt},
+        {Op::PrmtImm, w2_prmt},
+        // ── 浮点
+        {Op::FaddConst, w2_fp_arith},
+        {Op::FaddImm, w2_fp_arith},
+        {Op::FaddReg, w2_fp_arith},
+        {Op::FmulConst, w2_fp_arith},
+        {Op::FmulReg, w2_fp_arith},
+        // ── 比较
+        {Op::FsetpReg, w2_fsetp},
         {Op::FsetpImm, w2_fsetp},
+        {Op::IsetpReg, w2_isetp},
+        {Op::IsetpImm, w2_isetp},
+        // ── 控制流 / 无操作数
+        {Op::Exit, w2_exit},
+        {Op::Nop, w2_zero},
+        {Op::Bra, w2_bra},
+        {Op::CallRel, w2_call_ret},
+        {Op::RetRel, w2_call_ret},
+        // ── 特殊寄存器 / barrier / uniform
+        {Op::S2R, w2_s2r},
+        {Op::BarSync, w2_barsync},
+        {Op::Uldc64, w2_uldc64},
+        // ── 访存（global / generic / local / shared）
+        {Op::StE, w2_mem_stg},
+        {Op::StgE, w2_mem_stg},
+        {Op::LdgE, w2_mem_ldg},
+        {Op::LdE, w2_mem_generic_ld},
+        {Op::StlE, w2_mem_local},
+        {Op::LdlE, w2_mem_local},
+        {Op::StsE, w2_mem_shared},
+        {Op::LdsE, w2_mem_shared},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
-            out = e.fn(insn);
-            return true;
+            return e.fn(insn);
         }
     }
-    return false;
-}
-
-// word2 的「特殊 op」分支（S2R / BarSync / ISETP / 浮点）。
-// 抽出来压 word2_for 的 CCN（加 BarSync 后它到了 12，上限 10）。
-// 返回 true = 已处理（`out` 是结果）；false = 交给访存/寄存器型路径。
-bool word2_special(const Insn& insn, std::uint32_t& out) {
-    if (insn.op == Op::S2R) {
-        // SR 编号在 byte1（`sr << 8`）—— 见 spike/sass-s2r/。
-        out = static_cast<std::uint32_t>(insn.sr) << 8;
-        return true;
-    }
-    if (insn.op == Op::BarSync) {
-        // word2 恒 0x00010000（spike/sass-bar/ 实测）。
-        out = kBarSyncWord2;
-        return true;
-    }
-    if (word2_unary(insn, out)) {
-        return true;
-    }
-    if (is_isetp(insn.op)) {
-        // 骨架 0x03f00070；比较码在 bit 12..14（`code << 12`），目标谓词在 bit 17..19，
-        // **合并谓词在 bit 23..25**（7 = PT，骨架里已经是 7 —— 见 spike/movpred/ 的改字节实测）。
-        // 骨架 0x03f00070：低 7 位（bit4..6）是「额外谓词」（普通档 = PT = 7）。
-        //   bit9 (0x200) = **有符号**（`ISETP.GT.AND`）；无符号是 `.U32`（bit9 = 0）。
-        //   bit8 (0x100) = **`.EX`**（64 位比较的高半），此时 bit4..6 放低半那个谓词。
-        // 实测（spike/isetp64/）：signed GT P1 → 0x03f24270；EX P0(GT) → 0x03f04300、
-        //   EX P1(GE) → 0x03f26310。
-        out = (kIsetpWord2 & ~(7u << 23) & ~(7u << 4)) |
-              (static_cast<std::uint32_t>(insn.isetp_combine) << 23) |
-              (static_cast<std::uint32_t>(insn.cmp) << 12) |
-              (static_cast<std::uint32_t>(insn.dst) << 17) |
-              (static_cast<std::uint32_t>(insn.isetp_ex_pred) << 4);
-        if (insn.isetp_signed) {
-            out |= 0x200u;
-        }
-        if (insn.isetp_ex) {
-            out |= 0x100u;
-        }
-        out |= boolop_bits(insn.isetp_boolop);  // AND=0 / OR=0x400 / XOR=0x800
-        return true;
-    }
-    if (is_fp_arith(insn.op)) {
-        // 浮点放在这一层：word2_of_reg 的 switch 已经顶着 CCN 上限 10。
-        // FADD 是 0；FMUL 多一个 0x00400000（spike/sass-fadd 实测）。
-        out = is_fmul(insn.op) ? 0x00400000u : 0x00000000u;
-        return true;
-    }
-    return false;
-}
-
-std::uint32_t word2_for(const Insn& insn) {
-    if (has_no_operands(insn.op)) {
-        // NOP 的 word2 实测是 0（word3 也恰好等于 kControlWord）；EXIT 与 BRA 同值。
-        return insn.op == Op::Nop ? 0x00000000u : kExitBraWord2;
-    }
-    // CALL / RET 的 word2 底是 0x03c00000（不是 BRA/EXIT 的 0x03800000）+ 负偏移补 0x3ffff。
-    if (insn.op == Op::CallRel || insn.op == Op::RetRel) {
-        const bool neg = static_cast<std::int32_t>(insn.imm) < 0;
-        return kCallWord2 | (neg ? 0x3ffffu : 0u);
-    }
-    // BRA 的 word2 与 EXIT 实测同值。放在这一层而不是 word2_of_reg 里，
-    // 是因为后者的 switch 已经贴着 ccn 阈值了。
-    if (is_branch(insn.op)) {
-        // 0x03800000（与 EXIT 同值）**加上负偏移的符号扩展**。
-        //
-        // 回边（负偏移）实测 ptxas：`@P0 BRA 0x320`（-0x70）→ w1=0xffffff90、w2=0x0383ffff。
-        // 也就是说偏移的**高位在 w2 的低 18 位**里：正偏移是 0，负偏移要补成全 1（0x3ffff）。
-        // 早先注释把 0x0383ffff 当成「跳到自己那条死代码的异类」，于是负偏移编出来是
-        // `BRA 0x100000060` —— 见 spike/sass-pred/README.md 的订正。
-        const bool negative = static_cast<std::int32_t>(insn.imm) < 0;
-        return kExitBraWord2 | (negative ? 0x3ffffu : 0u);
-    }
-    std::uint32_t special = 0;
-    if (word2_special(insn, special)) {
-        return special;
-    }
-    return is_mem(insn.op) ? word2_of_mem(insn) : word2_of_reg(insn);
+    return 0;
 }
 
 std::string reg_name(int reg) {

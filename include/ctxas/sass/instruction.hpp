@@ -279,8 +279,8 @@ inline constexpr std::uint32_t kBarSyncShift = 22;
     return op == Op::Bra;
 }
 
-// 浮点算术（FADD / FMUL）。从 switch 里抽出来是为了压 CCN：
-// word2_of_reg 与 format_reg_insn 各自已经贴着 12 的上限。
+// 浮点算术（FADD / FMUL）。抽成谓词是给 encode 的 w2 分派 / parse 的寄存器型解析共用：
+// 两个地方都要判「这是不是浮点二元算术」。
 [[nodiscard]] inline bool is_fp_arith(Op op) {
     return op == Op::FaddConst || op == Op::FaddImm || op == Op::FaddReg ||
            op == Op::FmulConst || op == Op::FmulReg;
