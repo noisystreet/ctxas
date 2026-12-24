@@ -1,0 +1,21 @@
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry k(.param .u64 p, .param .f32 n, .param .f32 m)
+{
+    .reg .b64 %rd<2>;
+    .reg .f32 %f<8>;
+    .reg .b32 %r<6>;
+    .reg .pred %p<4>;
+    ld.param.u64 %rd1, [p];
+    ld.param.f32 %f1, [n];
+    ld.param.f32 %f2, [m];
+    setp.gt.f32 %p1, %f1, %f2;
+    selp.f32 %f3, %f1, %f2, %p1;
+    selp.f32 %f4, 0f3FC00000, %f2, %p1;
+    selp.u32 %r1, 1, 0, %p1;
+    st.global.f32 [%rd1], %f3;
+    st.global.f32 [%rd1+4], %f4;
+    st.global.u32 [%rd1+8], %r1;
+    ret;
+}

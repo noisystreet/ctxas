@@ -1,0 +1,18 @@
+.version 7.0
+.target sm_80
+.address_size 64
+.visible .entry k(.param .u64 p, .param .f32 x, .param .f32 y)
+{
+    .reg .b64 %rd<2>;
+    .reg .f32 %f<4>;
+    .reg .b32 %r<8>;
+    ld.param.u64 %rd1, [p];
+    ld.param.f32 %f1, [x];
+    ld.param.f32 %f2, [y];
+    add.f32 %f3, %f1, %f2;
+    cvt.rzi.s32.f32 %r1, %f3;
+    cvt.rzi.u32.f32 %r2, %f3;
+    st.global.u32 [%rd1], %r1;
+    st.global.u32 [%rd1+4], %r2;
+    ret;
+}

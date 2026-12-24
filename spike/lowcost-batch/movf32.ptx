@@ -1,0 +1,22 @@
+// mov.f32 立即数 / 寄存器拷贝（hacc 的 mov.f32 %f21, 0f00000000 是**零初始化**）。
+.version 7.0
+.target sm_80
+.address_size 64
+
+.visible .entry k(.param .u64 p, .param .u32 n)
+{
+	.reg .b64 %rd<3>;
+	.reg .b32 %r<3>;
+	.reg .f32 %f<7>;
+
+	ld.param.u64 %rd1, [p];
+	ld.param.u32 %r1, [n];
+	mov.f32 %f1, 0f00000000;
+	mov.f32 %f2, 0f3f800000;
+	cvt.rn.f32.u32 %f3, %r1;
+	mov.f32 %f4, %f3;
+	add.f32 %f5, %f1, %f2;
+	add.f32 %f6, %f5, %f4;
+	st.global.f32 [%rd1], %f6;
+	ret;
+}

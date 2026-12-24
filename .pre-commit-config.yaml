@@ -6,10 +6,13 @@ repos:
       # 见 tests/cases/README.md），负例是人工注入样本。通用「修剪空白 / 补末行换行」
       # 会改写它们，把「快照」变成「快照+格式化」—— 实测就把 hacc_device_call.ptx 的
       # md5 从 8ef4e68 改成了 1ab5f51。故对用例目录整体豁免这两个钩子。
+      # 同一条道理也适用于 spike/：那里的 .ptx 是**探针输入**（多数是从 hacc 产物里
+      # 切出来的，如 spike/call/hacc_call_void.ptx 的 call.uni 折行就带行尾空格）。
+      # 修剪它同样把「快照」变成「快照+格式化」。2026-12-24 起一并豁免。
       - id: trailing-whitespace
-        exclude: ^tests/cases/
+        exclude: ^(tests/cases|spike)/
       - id: end-of-file-fixer
-        exclude: ^tests/cases/
+        exclude: ^(tests/cases|spike)/
       - id: check-yaml
       - id: check-added-large-files
       - id: detect-private-key

@@ -1,0 +1,42 @@
+//
+// I2F 探针：cvt.rn.f32.s32 / cvt.rn.f32.u32 + 其它舍入模式
+//
+.version 7.0
+.target sm_80
+.address_size 64
+
+.visible .entry k(
+	.param .u64 k_param_0,
+	.param .u64 k_param_1,
+	.param .u32 k_param_2,
+	.param .u32 k_param_3
+)
+{
+	.reg .b32 	%r<8>;
+	.reg .f32 	%f<9>;
+	.reg .b64 	%rd<4>;
+
+	ld.param.u64 	%rd1, [k_param_0];
+	ld.param.u64 	%rd2, [k_param_1];
+	ld.param.u32 	%r1, [k_param_2];
+	ld.param.u32 	%r2, [k_param_3];
+
+	// 有符号 → f32（rn）
+	cvt.rn.f32.s32 	%f1, %r1;
+	// 无符号 → f32（rn）
+	cvt.rn.f32.u32 	%f2, %r1;
+	// 其它舍入模式（看是否只换 word2 的舍入位）
+	cvt.rz.f32.s32 	%f3, %r1;
+	cvt.rm.f32.s32 	%f4, %r1;
+	cvt.rp.f32.s32 	%f5, %r1;
+	// 用第二个参数做加法，避免被折叠掉
+	cvt.rn.f32.s32 	%f6, %r2;
+	add.f32 	%f7, %f1, %f6;
+	add.f32 	%f8, %f2, %f7;
+	add.f32 	%f8, %f8, %f3;
+	add.f32 	%f8, %f8, %f4;
+	add.f32 	%f8, %f8, %f5;
+
+	st.global.f32 	[%rd1], %f8;
+	ret;
+}

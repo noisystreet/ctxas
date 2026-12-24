@@ -1,0 +1,32 @@
+//
+// I2F 探针（源 ≠ R0）：确认操作数落在 w0.byte3 还是 w1
+//
+.version 7.0
+.target sm_80
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+	.reg .b32 	%r<16>;
+	.reg .f32 	%f<10>;
+	.reg .b64 	%rd<4>;
+
+	ld.param.u64 	%rd1, [k_param_0];
+	mov.u32 	%r1, %tid.x;
+	mov.u32 	%r2, %ctaid.x;
+	mov.u32 	%r3, %ntid.x;
+
+	add.s32 	%r4, %r1, %r2;
+	add.s32 	%r5, %r4, %r3;
+	xor.b32 	%r6, %r5, %r1;
+
+	// 三条 cvt，源各不相同
+	cvt.rn.f32.s32 	%f1, %r4;
+	cvt.rn.f32.s32 	%f2, %r5;
+	cvt.rn.f32.s32 	%f3, %r6;
+
+	add.f32 	%f4, %f1, %f2;
+	add.f32 	%f5, %f4, %f3;
+	st.global.f32 	[%rd1], %f5;
+	ret;
+}
