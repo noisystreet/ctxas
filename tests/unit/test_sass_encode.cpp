@@ -167,6 +167,8 @@ const char* const kGoldenFiles[] = {
     "wmma",
     // cp.async：LDGSTS（0x7fae）+ LDGDEPBAR（0x79af）+ DEPBAR（0x791a）—— 2026-12-25。
     "cpasync",
+    // f16 ↔ f32：F2FP（0x723e）/ HADD2.F32（0x7230）+ 16 位截断的 LOP3 0xffff —— 2026-12-25。
+    "f16",
 };
 
 // 等待模型（spike/wait-model/）：相邻的「谓词写 → 读」把**前一条**的 stall 从 2 抬到 4。

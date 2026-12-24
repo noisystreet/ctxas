@@ -1,0 +1,7 @@
+# f16 ↔ f32 转换与 16 位截断（2026-12-25）—— ptxas -arch=sm_89 实测（spike/f16/）。
+#   F2FP 0x723e：w0 = opcode|dst<<16|0xff<<24（Ra=RZ）、w1 = 源、w2 = Rc（RZ=0xff）
+#   HADD2.F32 0x7230：w1 = 0x20000000（.H0_H0）| 源、w2 = 0x4100
+#   cvt.u16.u32 / cvt.u32.u16 → `LOP3 & 0xffff`（ptxas 同形）
+F2FP.F16.F32.PACK_AB R4, RZ, R0	3e7204ff00000000ff00000000c00f00
+HADD2.F32 R5, -RZ, R5.H0_H0	307205ff050000200041000000c00f00
+LOP3.LUT R5, R4, 0xffff, RZ, 0xc0, !PT	12780504ffff0000ffc08e0700c00f00

@@ -1,0 +1,35 @@
+.version 8.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 p0, .param .u64 p1)
+{
+	.reg .b64 %rd<6>;
+	.reg .b32 %r<8>;
+	.reg .f32 %f<4>;
+	.reg .b16 %rs<6>;
+	.reg .pred %p<3>;
+	.local .align 8 .b8 dep[8];
+	.shared .align 16 .b8 sh[64];
+
+	ld.param.u64 %rd1, [p0];
+	ld.param.u64 %rd2, [p1];
+	ld.global.f32 %f1, [%rd1];
+	cvt.rn.f16.f32 %rs1, %f1;
+	cvt.f32.f16 %f2, %rs1;
+	cvt.u16.u32 %rs2, %r1;
+	cvt.u32.u16 %r2, %rs1;
+	setp.eq.s32 %p1, %r1, 0;
+	selp.u16 %rs3, 1, 0, %p1;
+	setp.ne.s16 %p2, %rs2, 0;
+	add.s16 %rs4, %rs1, %rs2;
+	shl.b16 %rs5, %rs1, 1;
+	mov.u64 %rd3, sh;
+	st.shared.b16 [%rd3], %rs1;
+	mov.u64 %rd4, dep;
+	st.local.b16 [%rd4], %rs1;
+	ld.local.u8 %rs2, [%rd4];
+	st.local.u8 [%rd4+1], %rs2;
+	st.global.f32 [%rd2], %f2;
+	ret;
+}

@@ -304,6 +304,11 @@ std::uint32_t w1_imm_raw(const Insn& insn) {
 
 // ATOMG / ATOMG.E.CAS 的 w1：值寄存器（低 8 位）+ **地址偏移（高 24 位，原值）** ——
 // 与 STG 的 `mem_word1` 同一个字段（spike/atom/ §7：翻 w1 的 bit8 位 → `[R4.64+0x1]`）。
+// `HADD2.F32 Rd, -RZ, Ra.H0_H0` 的 w1：0x20000000（`.H0_H0`）| 源寄存器。
+std::uint32_t w1_hadd2(const Insn& insn) {
+    return 0x20000000u | static_cast<std::uint32_t>(insn.src2_reg);
+}
+
 // `LDGSTS` 的 w1：**共享内存偏移**在 bit 12 起（实测 `LDGSTS.E [R21+0x300], [R12.64]`
 // → w1 = 0x00300000，spike/cp.async/ 的 e2e_cp_async 产物）。
 std::uint32_t w1_ldgsts(const Insn& insn) {
@@ -340,7 +345,7 @@ std::uint32_t word1_for(const Insn& insn) {
         {Op::LdsE, mem_word1},     {Op::StlE, mem_word1},     {Op::LdlE, mem_word1},
         {Op::LdE, mem_word1},      {Op::Atomg, w1_atom},      {Op::AtomgCas, w1_atom},
         {Op::Warpsync, w1_ones},   {Op::Ldgsts, w1_ldgsts},   {Op::Depbar, w1_depbar},
-        {Op::Ldgdbar, w1_zero},
+        {Op::Ldgdbar, w1_zero},    {Op::Hadd2, w1_hadd2},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -800,6 +805,16 @@ std::uint32_t w2_ldgsts(const Insn& insn) {
     return 0x0b921844u + code - (insn.cp_bypass ? 0x20000u : 0u);
 }
 
+// `F2FP.F16.F32.PACK_AB` 的 w2 = Rc（低字节；我们恒填 RZ = 0xff）。
+std::uint32_t w2_f2fp(const Insn& insn) {
+    return static_cast<std::uint32_t>(insn.rc_reg);
+}
+
+// `HADD2.F32` 的 w2 恒 0x00004100（实测）。
+std::uint32_t w2_hadd2(const Insn&) {
+    return 0x00004100u;
+}
+
 std::uint32_t w2_exit(const Insn&) {  // EXIT 与 BRA 同值
     return kExitBraWord2;
 }
@@ -920,6 +935,8 @@ std::uint32_t word2_for(const Insn& insn) {
         {Op::Ldgsts, w2_ldgsts},
         {Op::Ldgdbar, w2_zero},
         {Op::Depbar, w2_zero},
+        {Op::F2fp, w2_f2fp},
+        {Op::Hadd2, w2_hadd2},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -1104,6 +1121,15 @@ std::string format_ldgsts(const Insn& insn) {
     }
     const std::string off = insn.imm == 0 ? "" : "+0x" + hex_u32(insn.imm);
     return head + " [" + reg_name(insn.dst) + off + "], [" + reg_name(insn.addr_reg) + ".64]";
+}
+
+// `cvt.rn.f16.f32` / `cvt.f32.f16` 的 SASS 形态（都带固定操作数：Ra = RZ）。
+std::string format_f2fp(const Insn& insn) {
+    return "F2FP.F16.F32.PACK_AB " + reg_name(insn.dst) + ", RZ, " + reg_name(insn.src2_reg);
+}
+
+std::string format_hadd2(const Insn& insn) {
+    return "HADD2.F32 " + reg_name(insn.dst) + ", -RZ, " + reg_name(insn.src2_reg) + ".H0_H0";
 }
 
 std::string format_depbar(const Insn& insn) {
@@ -1570,6 +1596,8 @@ bool to_string_special(const Insn& insn, std::string& out) {
         {Op::Ldgsts, format_ldgsts},
         {Op::Depbar, format_depbar},
         {Op::Ldgdbar, format_ldgdbar},
+        {Op::F2fp, format_f2fp},
+        {Op::Hadd2, format_hadd2},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {

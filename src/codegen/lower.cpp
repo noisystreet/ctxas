@@ -83,16 +83,17 @@ int bits_of_type(const std::string& type) {
     if (type == ".pred") {
         return 1;  // 用 1 表示谓词，跟 32/64 区分开
     }
-    if (type == ".b64" || type == ".u64" || type == ".s64") {
-        return 64;
-    }
-    if (type == ".b32" || type == ".u32" || type == ".s32") {
-        return 32;
-    }
-    // `.f32` 与 `.u32` 占同样的槽位：参数区里两者都是 4 字节，
-    // 读写指令也走同一条（ld.param.f32 → MOV，st.global.f32 → STG.E）。
-    if (type == ".f32") {
-        return 32;
+    // `.f32` 与 `.u32` 占同样的槽位（参数区里都是 4 字节，读写走同一条路）。
+    // 16 位（`%rs<N>`）：SASS 没有 16 位寄存器 → 值放 32 位槽的**低半**，分配按 1 槽
+    // （width 只对 64 位算 2）→ 不用另开池。
+    static const std::pair<const char*, int> kTable[] = {
+        {".b64", 64}, {".u64", 64}, {".s64", 64}, {".b32", 32}, {".u32", 32}, {".s32", 32},
+        {".f32", 32}, {".b16", 16}, {".u16", 16}, {".s16", 16}, {".f16", 16},
+    };
+    for (const auto& [name, bits] : kTable) {
+        if (type == name) {
+            return bits;
+        }
     }
     return 0;
 }
@@ -1402,6 +1403,36 @@ void setp_float_fixup(Insn& insn) {
 //         ISETP.<rel>.OR  Pd, PT, a_hi, b_hi, P6   → (高字 rel) OR 上面
 // 高字 rel 在 s64 是有符号、u64 无符号；低字一律**无符号**（符号位在高字）。
 // 临时谓词借 `kCarryPred`（P6）：它跟 add/sub 的进位只在各自那对指令里活，不撞。
+// `setp.*.s64` 的第二源：寄存器直接用；**立即数**先搬进一对合成寄存器
+// （`IMAD.MOV.U32` ×2，高字按 s64 符号扩展）—— 后面的三条 ISETP 复用寄存器那条路。
+bool Emitter::setp64_operand(const std::string& head, const std::string& tok, int& b,
+                             std::string& why) {
+    b = reg_of(tok, why);
+    if (b >= 0) {
+        return true;
+    }
+    std::uint32_t imm = 0;
+    if (!parse_u32(tok, imm)) {
+        why = "setp 的第二源既不是寄存器也不是立即数：" + tok;
+        return false;
+    }
+    b = synth_reg(1, 64, why);
+    if (b < 0) {
+        return false;
+    }
+    const bool sign_hi = head.find(".s64") != std::string::npos && (imm & 0x80000000u) != 0;
+    Insn lo_c;
+    lo_c.op = Op::ImadMovImm;
+    lo_c.dst = b;
+    lo_c.imm = imm;
+    insns.push_back(lo_c);
+    Insn hi_c = lo_c;
+    hi_c.dst = b + 1;
+    hi_c.imm = sign_hi ? 0xffffffffu : 0u;
+    insns.push_back(hi_c);
+    return true;
+}
+
 bool Emitter::emit_setp_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                            std::string& why) {
     const std::string& head = t[begin].text;
@@ -1422,9 +1453,8 @@ bool Emitter::emit_setp_64(const std::vector<Token>& t, std::size_t begin, std::
     if (a < 0) {
         return false;
     }
-    const int b = reg_of(t[begin + 5].text, why);
-    if (b < 0) {
-        why = "64 位比较只做了寄存器形态：" + t[begin + 5].text;
+    int b = 0;
+    if (!setp64_operand(head, t[begin + 5].text, b, why)) {
         return false;
     }
     Insn p6;  // p6 = (a_hi == b_hi)
@@ -1676,6 +1706,10 @@ bool Emitter::emit_frnd(const std::vector<Token>& t, std::size_t begin, std::siz
 // 抽出来是为了压 emit_cvt 的 CCN（它已经 9）。
 bool Emitter::emit_cvt_f32_family(const std::string& head, const std::vector<Token>& t,
                                   std::size_t begin, std::size_t end, std::string& why) {
+    if (head == "cvt.rn.f16.f32" || head == "cvt.f32.f16" || head == "cvt.u16.u32" ||
+        head == "cvt.u32.u16") {
+        return emit_cvt_f16(head, t, begin, end, why);
+    }
     std::uint8_t round = 0;
     bool is_unsigned = false;
     const int form = cvt_f32_form(head, round, is_unsigned);
@@ -1686,6 +1720,71 @@ bool Emitter::emit_cvt_f32_family(const std::string& head, const std::vector<Tok
         return emit_frnd(t, begin, end, round, why);
     }
     return false;
+}
+
+// `cvt.u32.u64` —— 64 位源取**低字**（`IMAD.MOV.U32 Rd, RZ, RZ, Ra_lo`）。
+bool Emitter::emit_cvt_trunc64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                               std::string& why) {
+    if (end - begin != 4) {
+        why = "cvt 语句形态不认识";
+        return false;
+    }
+    Insn insn;
+    insn.op = Op::ImadMovReg;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.rc_reg = reg_of(t[begin + 3].text, why);
+    if (insn.rc_reg < 0) {
+        return false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
+// f16 ↔ f32 的转换（2026-12-25，spike/f16/）：
+//   `cvt.rn.f16.f32 %rs1, %f1` → **`F2FP.F16.F32.PACK_AB Rd, RZ, Ra`**（0x723e，结果在低半）
+//   `cvt.f32.f16 %f2, %rs1`    → **`HADD2.F32 Rd, -RZ, Ra.H0_H0`**（0x7230，读 H0）
+// 两条的 Ra 槽都是**固定 RZ**（前者正、后者取负 → 0 + x），我们硬编码。
+// ptxas 对 `cvt.rn.f16.f32` 还有一条 `F2F.F16.F32`（0x7304）的走法，语义相同，不发。
+bool Emitter::emit_cvt_f16(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                           std::size_t end, std::string& why) {
+    if (end - begin != 4) {
+        why = "cvt 语句形态不认识";
+        return false;
+    }
+    if (head == "cvt.u16.u32" || head == "cvt.u32.u16") {
+        return emit_cvt_trunc16(t, begin, why);
+    }
+    Insn insn;
+    insn.op = head == "cvt.rn.f16.f32" ? Op::F2fp : Op::Hadd2;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    insn.src2_reg = reg_of(t[begin + 3].text, why);
+    if (insn.src2_reg < 0) {
+        return false;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
+// `cvt.u16.u32`（截断）/ `cvt.u32.u16`（零扩展）—— 都是**与 0xffff 按位与**：
+// `LOP3.LUT Rd, Ra, 0xffff, RZ, 0xc0, !PT`（ptxas 同形，spike/f16/ probe4）。
+bool Emitter::emit_cvt_trunc16(const std::vector<Token>& t, std::size_t begin, std::string& why) {
+    Insn insn;
+    insn.op = Op::Lop3;
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    insn.src_tail = reg_of(t[begin + 3].text, why);
+    insn.imm = 0xffffu;
+    insn.lut = 0xc0;
+    if (insn.dst < 0 || insn.src_tail < 0) {
+        return false;
+    }
+    insns.push_back(insn);
+    return true;
 }
 
 // `cvt.u64.u32` / `cvt.s64.s32` —— 32 位源 → **64 位目的**（2026-12-21，spike/cvt64/）。
@@ -1734,6 +1833,9 @@ bool Emitter::emit_cvt(const std::vector<Token>& t, std::size_t begin, std::size
     const std::string& head = t[begin].text;
     if (head == "cvt.u64.u32" || head == "cvt.s64.s32") {
         return emit_cvt_64(t, begin, end, head == "cvt.s64.s32", why);
+    }
+    if (head == "cvt.u32.u64") {
+        return emit_cvt_trunc64(t, begin, end, why);
     }
     if (emit_cvt_f32_family(head, t, begin, end, why)) {
         return true;
@@ -1815,11 +1917,23 @@ bool Emitter::emit_prmt(const std::vector<Token>& t, std::size_t begin, std::siz
 //   ① a 是立即数、b 是寄存器 → **换位 + 谓词取反**（`P ? imm : b` == `!P ? b : imm`）；
 //   ② 两个源都是立即数 → 先 `IMAD.MOV.U32 Rd, RZ, RZ, a` 把 a 放进 Rd，再
 //      `SEL Rd, Rd, b, P`（Ra == Rd 是合法的 —— ptxas 也发 `SEL R5, R5, …, !P1`）。
+// `selp` 的整数档（b32/u32/s32 与 16 位 b16/u16/s16 —— 16 位的值在低半，SEL 一样使）。
+bool selp_is_int(const std::string& head) {
+    static const char* const kInt[] = {"selp.b32", "selp.u32", "selp.s32",
+                                       "selp.b16", "selp.u16", "selp.s16"};
+    for (const char* name : kInt) {
+        if (head == name) {
+            return true;
+        }
+    }
+    return false;
+}
+
 bool Emitter::emit_selp(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why) {
     const std::string& head = t[begin].text;
     const bool is_f32 = head == "selp.f32";
-    const bool int_sel = head == "selp.b32" || head == "selp.u32" || head == "selp.s32";
+    const bool int_sel = selp_is_int(head);
     if ((!int_sel && !is_f32) || end < begin + 8) {
         why = "不支持的 selp 形态：" + head;
         return false;

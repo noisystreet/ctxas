@@ -273,6 +273,28 @@ bool Emitter::shared_addr(const std::string& tok, int& addr_reg, std::uint32_t& 
 // 只认语料里真出现过的（spike/lowcost-batch/）：
 //   u32/f32/b32/s32 → U32（不产宽度位）、b16/u16 → U16、u64/b64 → U64。
 // 别的宽度明确报错，不猜。
+// local（`st.local` / `ld.local`）的宽度表：`.u8/.s8` → U8、`.b16/.u16/.s16` → U16、
+// 32 位档 → U32（`.b16` 那档是 2026-12-25 加的：`%rs<N>` 16 位寄存器）。
+bool local_width_of(const std::string& head, MemWidth& out) {
+    static const std::pair<const char*, MemWidth> kTable[] = {
+        {".u8", MemWidth::U8},   {".s8", MemWidth::U8},   {".b16", MemWidth::U16},
+        {".u16", MemWidth::U16}, {".s16", MemWidth::U16}, {".u32", MemWidth::U32},
+        {".f32", MemWidth::U32}, {".b32", MemWidth::U32}, {".s32", MemWidth::U32},
+    };
+    const std::size_t dot = head.rfind('.');
+    if (dot == std::string::npos) {
+        return false;
+    }
+    const std::string tail = head.substr(dot);
+    for (const auto& [name, w] : kTable) {
+        if (tail == name) {
+            out = w;
+            return true;
+        }
+    }
+    return false;
+}
+
 bool shared_width_of(const std::string& head, MemWidth& out) {
     static const std::pair<const char*, MemWidth> kTable[] = {
         {".u32", MemWidth::U32}, {".f32", MemWidth::U32}, {".b32", MemWidth::U32},
@@ -345,10 +367,7 @@ bool Emitter::emit_st_local(const std::vector<Token>& t, std::size_t begin, std:
         return false;
     }
     MemWidth width = MemWidth::U32;
-    if (head == "st.local.u8") {
-        width = MemWidth::U8;
-    } else if (head != "st.local.u32" && head != "st.local.f32" && head != "st.local.b32" &&
-               head != "st.local.s32") {
+    if (!local_width_of(head, width)) {
         why = "不支持的 st.local 类型：" + head;
         return false;
     }
@@ -385,10 +404,7 @@ bool Emitter::emit_ld_local(const std::vector<Token>& t, std::size_t begin, std:
         return false;
     }
     MemWidth width = MemWidth::U32;
-    if (head == "ld.local.u8") {
-        width = MemWidth::U8;
-    } else if (head != "ld.local.u32" && head != "ld.local.f32" && head != "ld.local.b32" &&
-               head != "ld.local.s32") {
+    if (!local_width_of(head, width)) {
         why = "不支持的 ld.local 类型：" + head;
         return false;
     }

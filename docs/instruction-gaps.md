@@ -125,9 +125,12 @@ python3 tests/scripts/lower_coverage.py build/ctxas --baseline 56
 ~~位操作小件~~（`neg.s32`/`not.b32`/`popc`/`clz`/`brev` + 裸名字寄存器，同日）→
 ① ~~`wmma` 族（7 产物 / 32 处，+3）~~ **✅ 已落地（2026-12-25）**：`wmma.mma` → `WARPSYNC` +
 2 条 `HMMA.16816.F32`；`wmma.load/store` = lane 展开（`LD.E` / `LD.E.64` / `ST.E.64`）；真机与
-ptxas 逐字一致；覆盖率 63 / 86→ HMMA 操作数组的映射还没定** →
-② ~~`cp.async`（2）~~ **✅ 已落地（2026-12-25）**：`LDGSTS` / `LDGDEPBAR` / `DEPBAR`；真机与 ptxas 逐字一致→
-③ `%rs<N>` 16 位寄存器（7 产物 19 处，级联缺口，做 `cvt.u16.*` 之后才出现）→
+ptxas 逐字一致；覆盖率 63 / 86 →
+② ~~`cp.async`（2）~~ **✅ 已落地（2026-12-25）**：`LDGSTS` / `LDGDEPBAR` / `DEPBAR`；真机与 ptxas 逐字一致 →
+③ ~~`%rs<N>` 16 位寄存器（7 产物 19 处）~~ **部分落地（2026-12-25，65 → 68 / 86）**：`.b16` 声明 +
+`cvt.rn.f16.f32`（`F2FP`）/ `cvt.f32.f16`（`HADD2.F32`）/ `cvt.u16.u32`·`cvt.u32.u16`（`LOP3 0xffff`）/
+`cvt.u32.u64` / `selp.u16` / `setp.*.s64` 立即数 / `st.local.b16` → 还剩 `shl.b64`（`e2e_wmma_half`）
+与 `ld.local.s8`（`e2e_compound`）→
 ④ 其余小件（`selp.u16` / `ld.global.u16` / `ld.local.s8` / `mul.rn.f32` 立即数 / `and.b64` …）逐条清扫。
 ⑤ ~~`atom.*` 尾巴~~（`temp` 的裸名字寄存器 + `neg.s32` 都已落地 → `e2e_atomics` 通了）；
 ⑥ **`mul.lo.s64` 不是一条指令**（ptxas 发 3×`IMAD.WIDE.U32` + `IADD3`/`IADD3.X` 约 6 条，

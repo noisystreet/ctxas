@@ -3015,6 +3015,49 @@ void check_cp_async() {
     CHECK(has_text(got, "DEPBAR.LE SB0, 0x0"));
 }
 
+// `%rs<N>` 16 位寄存器族（2026-12-25，spike/f16/）：
+//   `cvt.rn.f16.f32` → F2FP.F16.F32.PACK_AB；`cvt.f32.f16` → HADD2.F32；
+//   `cvt.u16.u32` / `cvt.u32.u16` → `LOP3 & 0xffff`；`st.local.b16` → STL.U16。
+void check_f16() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<3>;
+    .reg .b32 %r<3>;
+    .reg .f32 %f<3>;
+    .reg .b16 %rs<4>;
+    .local .align 8 .b8 __local_depot0[8];
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.global.f32 %f1, [%rd1];
+    cvt.rn.f16.f32 %rs1, %f1;
+    mov.u64 %SPL, __local_depot0;
+    add.u64 %rd2, %SPL, 0;
+    st.local.b16 [%rd2], %rs1;
+    cvt.f32.f16 %f2, %rs1;
+    cvt.u16.u32 %rs2, %r1;
+    cvt.u32.u16 %r2, %rs2;
+    st.global.f32 [%rd1], %f2;
+    st.global.u32 [%rd1+4], %r2;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    CHECK(has_text(got, "F2FP.F16.F32.PACK_AB "));
+    CHECK(has_text(got, ", RZ, R"));  // F2FP 的 Ra 槽是 RZ
+    CHECK(has_text(got, "HADD2.F32 "));
+    CHECK(has_text(got, "-RZ, "));  // HADD2 的 Ra 是 -RZ
+    CHECK(has_text(got, ".H0_H0"));
+    CHECK(has_text(got, "0xffff"));   // 16 位截断的 LOP3
+    CHECK(has_text(got, "STL.U16"));  // st.local.b16
+}
+
 void check_bits() {
     const std::string ptx = R"PTX(
 .version 7.0
@@ -3449,6 +3492,7 @@ int main() {
     check_wmma();
     check_wmma_mem();
     check_cp_async();
+    check_f16();
     check_pinned_reg();
     check_call_ret_abi();
     check_device_call_abi();

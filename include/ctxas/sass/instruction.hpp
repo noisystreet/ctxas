@@ -271,6 +271,12 @@ enum class Op : std::uint16_t {
     Ldgsts = 0x7fae,
     Ldgdbar = 0x79af,
     Depbar = 0x791a,
+    // `cvt.rn.f16.f32` → **`F2FP.F16.F32.PACK_AB Rd, RZ, Ra`**（2026-12-25 实测，spike/f16/）：
+    //   w0 = opcode | dst<<16 | 0xff<<24（Ra 恒 RZ）、w1 = 源、w2 = 0xff（Rc 恒 RZ）。
+    F2fp = 0x723e,
+    // `cvt.f32.f16` → **`HADD2.F32 Rd, -RZ, Ra.H0_H0`**（同上实测）：
+    //   w0 = opcode | dst<<16 | 0xff<<24（Ra = -RZ）、w1 = 0x20000000 | 源（.H0_H0）、w2 = 0x4100。
+    Hadd2 = 0x7230,
 };
 
 // ISETP 的比较码，落在 word2 的 bit 12..14（`code << 12`）。

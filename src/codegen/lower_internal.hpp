@@ -303,6 +303,14 @@ class Emitter {
     bool emit_shf(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::string& why);
     // `cvt.*.f32` 这一族：F2I（→ 整数）与 FRND（f32 → f32 舍入）。
+    // `cvt.rn.f16.f32` → F2FP；`cvt.f32.f16` → HADD2.F32（2026-12-25，spike/f16/）。
+    // `cvt.u32.u64` → 取低字（`IMAD.MOV.U32`）。
+    bool emit_cvt_trunc64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                          std::string& why);
+    // `cvt.u16.u32` / `cvt.u32.u16` → `LOP3 & 0xffff`（16 位截断 / 零扩展）。
+    bool emit_cvt_trunc16(const std::vector<Token>& t, std::size_t begin, std::string& why);
+    bool emit_cvt_f16(const std::string& head, const std::vector<Token>& t, std::size_t begin,
+                      std::size_t end, std::string& why);
     bool emit_cvt_f32_family(const std::string& head, const std::vector<Token>& t,
                              std::size_t begin, std::size_t end, std::string& why);
     bool emit_frnd(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -393,6 +401,8 @@ class Emitter {
     bool arith_regs(const std::vector<Token>& t, std::size_t begin, Insn& insn, std::string& why);
     bool emit_bra(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::uint8_t pred, bool pred_not, std::string& why);
+    // `setp.*.s64` 的第二源：寄存器 / 立即数（立即数搬进合成寄存器对）。
+    bool setp64_operand(const std::string& head, const std::string& tok, int& b, std::string& why);
     bool emit_setp_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                       std::string& why);
     bool emit_setp(const std::vector<Token>& t, std::size_t begin, std::size_t end,

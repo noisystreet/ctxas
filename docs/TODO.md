@@ -305,9 +305,15 @@
 > - **疑似解析缺陷（不是「缺指令」）**：`e2e_sync_red`（立即数被当成虚拟寄存器）、
 >   `e2e_logical_ptr`（`%SP`）—— 先看一眼再定。
 >
-> **下一步顺序（2026-12-25，**cp.async 落地之后**）**：`%rs<N>` 16 位寄存器（7 / 19，级联）→
-> 其余小件（`selp.u16` / `ld.global.u16` / `ld.local.s8` / `mul.rn.f32` 立即数 / `and.b64` /
-> `setp.*.s64` 立即数 …）。
+> **下一步顺序（2026-12-25，**`%rs` 16 位第一批之后**）**：`shl.b64` 与 `ld.local.s8`
+> （`e2e_wmma_half` / `e2e_compound` 各差一条）→ 其余小件（`sqrt.rn.f32` / `ld.param.s32` /
+> `st.param.b32` / `trap` / `membar.gl` / `bar.warp.sync` / `ld.global.u64` …）。
+> ✅ **`%rs<N>` 16 位寄存器第一批（2026-12-25）**：`.b16/.u16/.s16/.f16` 声明进 `bits_of_type`（16 →
+> 占 32 位槽的低半）；`cvt.rn.f16.f32` → **`F2FP.F16.F32.PACK_AB`**（0x723e）、`cvt.f32.f16` →
+> **`HADD2.F32 Rd, -RZ, Ra.H0_H0`**（0x7230）、`cvt.u16.u32`/`cvt.u32.u16` → `LOP3 & 0xffff`、
+> `cvt.u32.u64` → 取低字；`selp.u16` → SEL；`setp.*.s64` 加**立即数**形态（搬进合成寄存器对）；
+> `st.local.b16`/`ld.local.b16` → `STL/LDL.U16`。真机对照：`spike/f16/cmp_half.py`（`e2e_half_convert`
+> 与 ptxas 的 cubin 逐字一致）；覆盖率 **65 → 68 / 86**。
 > ✅ **`cp.async` 族（2 / 8，+2）2026-12-25 落地**：`cp.async.ca|cg.shared.global [d],[s],N` →
 > `LDGSTS.E[.BYPASS][.64|.128]`；`commit_group` → `LDGDEPBAR`；`wait_group N` → `DEPBAR.LE SB0, N`；
 > 真机与 ptxas 逐字一致（`spike/cp.async/cmp_cp_async.py`）；覆盖率 **63 → 65 / 86**。

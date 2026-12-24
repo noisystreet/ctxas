@@ -1173,6 +1173,49 @@ ParseResult parse_warpsync(const std::string& /*mnemonic*/, const std::string& o
     return result;
 }
 
+// `F2FP.F16.F32.PACK_AB Rd, RZ, Ra` / `HADD2.F32 Rd, -RZ, Ra.H0_H0`（2026-12-25，spike/f16/）——
+// 两条的 Ra 槽都是固定 RZ（一个正、一个取负），只有 dst 与「源」在变。
+ParseResult parse_f2fp(const std::string& /*mnemonic*/, const std::string& operands) {
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    if (ops.size() != 3) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::F2fp;
+    insn.dst = parse_reg(ops[0]);
+    insn.src2_reg = parse_reg(ops[2]);
+    if (insn.dst < 0 || insn.src2_reg < 0) {
+        return result;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
+ParseResult parse_hadd2(const std::string& /*mnemonic*/, const std::string& operands) {
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    if (ops.size() != 3) {
+        return result;
+    }
+    std::string src = ops[2];
+    const std::size_t dot = src.find('.');  // 去掉 `.H0_H0`
+    if (dot != std::string::npos) {
+        src = src.substr(0, dot);
+    }
+    Insn insn;
+    insn.op = Op::Hadd2;
+    insn.dst = parse_reg(ops[0]);
+    insn.src2_reg = parse_reg(src);
+    if (insn.dst < 0 || insn.src2_reg < 0) {
+        return result;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
 // 取 `[ … ]` 里的内容（从 pos 起往后找）。
 bool take_bracket(const std::string& s, std::size_t pos, std::string& out, std::size_t& after) {
     const std::size_t lb = s.find('[', pos);
@@ -1391,7 +1434,8 @@ bool parse_by_table(const std::string& mnemonic, const std::string& operands, Pa
         {"F2I", parse_f2i},           {"FRND", parse_frnd},         {"ATOMG", parse_atomg},
         {"POPC", parse_unary_w1},     {"BREV", parse_unary_w1},     {"FLO.U32", parse_unary_w1},
         {"HMMA", parse_hmma},         {"WARPSYNC", parse_warpsync}, {"LDGSTS", parse_ldgsts},
-        {"LDGDEPBAR", parse_ldgdbar}, {"DEPBAR", parse_depbar},
+        {"LDGDEPBAR", parse_ldgdbar}, {"DEPBAR", parse_depbar},     {"F2FP", parse_f2fp},
+        {"HADD2", parse_hadd2},
     };
     for (const auto& [prefix, fn] : kTable) {
         if (mnemonic.rfind(prefix, 0) == 0) {

@@ -7,6 +7,14 @@
 
 ### Added
 
+- **`%rs<N>` 16 位寄存器第一批（f16 转换）**（2026-12-25，`spike/f16/`）—— 覆盖率 **65 → 68 / 86**（+3）。
+  `bits_of_type` 认 `.b16/.u16/.s16/.f16`（值放 32 位槽**低半**，分配仍 1 槽）；
+  `cvt.rn.f16.f32` → **`F2FP.F16.F32.PACK_AB`**（0x723e）、`cvt.f32.f16` → **`HADD2.F32 Rd, -RZ, Ra.H0_H0`**
+  （0x7230，`w1 = 0x20000000|源`、`w2 = 0x4100`）、`cvt.u16.u32`/`cvt.u32.u16` → `LOP3 & 0xffff`、
+  `cvt.u32.u64` → 取低字；`selp.u16` → `SEL`；`setp.*.s64` 加**立即数**形态（搬进合成寄存器对）；
+  `st.local.b16`/`ld.local.b16` → `STL/LDL.U16`（local 宽度表 `.b16` 档）。
+  **真机**（`spike/f16/cmp_half.py`）：`e2e_half_convert.ptx` 与 ptxas 的 cubin **逐字一致**。
+
 - **`cp.async.*` 落地**（2026-12-25，`spike/cp.async/`）—— 覆盖率 **63 → 65 / 86**（+2）。
   `cp.async.ca|cg.shared.global [d], [s], 16|8|4` → **`LDGSTS.E[.BYPASS][.64|.128]`**
   （`Op::Ldgsts = 0x7fae`：`w0` byte2 = **共享**地址、byte3 = global 地址、`w1 = 共享偏移<<12`、
