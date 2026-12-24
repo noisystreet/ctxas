@@ -262,6 +262,15 @@ enum class Op : std::uint16_t {
     Hmma = 0x723c,
     // `.sync.aligned` 的 `WARPSYNC 0xffffffff`（w1 = 0xffffffff、w2 与 EXIT/BRA 同骨架）。
     Warpsync = 0x7948,
+    // `cp.async.*`（2026-12-25 实测，spike/cp.async/）：
+    //   `cp.async.ca.shared.global [d], [s], 16` → `LDGSTS.E.128 [Rd], [Rs.64]`
+    //     w0 = opcode | Rd<<16 | Rs<<24、w1 = 共享偏移 << 12、
+    //     w2 = 0x0b921844 + 宽度码 − (cg ? 0x20000 : 0)（宽度码 4→0、8→0x200、16→0x400）
+    //   `cp.async.commit_group` → `LDGDEPBAR`（w1/w2 = 0）
+    //   `cp.async.wait_group N` → `DEPBAR.LE SB0, N`（w1 = 0x8000 | N<<6）
+    Ldgsts = 0x7fae,
+    Ldgdbar = 0x79af,
+    Depbar = 0x791a,
 };
 
 // ISETP 的比较码，落在 word2 的 bit 12..14（`code << 12`）。
@@ -455,6 +464,9 @@ struct Insn {
     /// = 0x400；`shr.u32` 的 `SHF.R.U32.HI` 用 w2 的 bit 9 = 0x200）——
     /// 字段名取「语义」不取「哪一位」，位域由各 op 的编码函数自己定。
     bool src_unsigned = false;
+    /// 仅 Ldgsts（`cp.async.*`）：拷贝字节数（4 / 8 / 16）与 `.cg` 档（`BYPASS`，绕 L1）。
+    std::uint8_t cp_bytes = 4;
+    bool cp_bypass = false;
     /// 仅 F2I：舍入模式（0 = rni、1 = rmi、2 = rpi、3 = rzi）→ w2 的 bit14..15。
     std::uint8_t f2i_round = 3;
     /// 仅 SHF：`shf.l.wrap.b32` / `shf.r.wrap.b32`（环绕档，2026-12-21 spike/shfwrap/）。

@@ -341,6 +341,13 @@ class Emitter {
     // wmma.load / wmma.store 的展开（lane 地址 + 4 子块访存；f32 成对 = LD.E.64 / ST.E.64）。
     bool emit_wmma_mem(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
+    // `cp.async.*`（LDGSTS / LDGDEPBAR / DEPBAR）。
+    bool emit_cp_async(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why);
+    bool cp_async_copy(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       const std::string& head, std::string& why);
+    bool cp_async_ldgsts(const std::vector<std::string>& addrs, std::uint32_t bytes, bool bypass,
+                         std::string& why);
     bool wmma_mem_addr(const std::vector<Token>& t, std::size_t lb, std::size_t end, int& base,
                        std::string& why);
     bool wmma_mem_frag(const std::vector<Token>& t, std::size_t ob, std::size_t end, bool store,

@@ -1,0 +1,34 @@
+//
+// `cp.async` 的最小真机 e2e：`out[0] = n`（先写 global → cp.async 搬到 shared →
+// 等完再读回来写回 out[0]）。
+//
+// 覆盖：`cp.async.ca.shared.global [d], [s], 16` → `LDGSTS.E.128`、
+// `cp.async.commit_group` → `LDGDEPBAR`、`cp.async.wait_group 0` → `DEPBAR.LE SB0, 0x0`。
+// 判据：与 u32_e2e.py 的容器 `k(unsigned long long o, unsigned n)` 对齐
+// （o = 0x160、n = 0x168），跑出来 out[0] == n。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+	.param .u64 k_param_0,
+	.param .u32 k_param_1
+)
+{
+	.reg .b64 %rd<3>;
+	.reg .b32 %r<3>;
+	.shared .align 16 .b8 __shared_scp[64];
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	st.global.u32 [%rd1], %r1;
+	mov.u64 %rd2, __shared_scp;
+	cp.async.ca.shared.global [%rd2], [%rd1], 16;
+	cp.async.commit_group;
+	cp.async.wait_group 0;
+	bar.sync 0;
+	ld.shared.u32 %r2, [%rd2];
+	st.global.u32 [%rd1], %r2;
+	ret;
+}

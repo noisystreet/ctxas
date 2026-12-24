@@ -181,8 +181,9 @@ std::uint32_t w0_isetp(const Insn& insn) {
 
 std::uint32_t w0_mem(const Insn& insn) {
     // STG/STS 的 word0 byte2 观测恒为 0；LDG/LDS/LDL 放目的寄存器。
-    const bool dst_in_w0 =
-        insn.op == Op::LdgE || insn.op == Op::LdsE || insn.op == Op::LdlE || insn.op == Op::LdE;
+    // LDGSTS 的 byte2 是**共享内存地址**寄存器（不是数据寄存器）—— 同一个位置。
+    const bool dst_in_w0 = insn.op == Op::LdgE || insn.op == Op::LdsE || insn.op == Op::LdlE ||
+                           insn.op == Op::LdE || insn.op == Op::Ldgsts;
     const std::uint32_t mid = dst_in_w0 ? static_cast<std::uint32_t>(insn.dst) : 0u;
     return static_cast<std::uint32_t>(insn.op) | (mid << 16) |
            (static_cast<std::uint32_t>(insn.addr_reg) << 24);
@@ -218,7 +219,8 @@ bool word0_special(const Insn& insn, std::uint32_t& out) {
         {Op::StlE, w0_mem},       {Op::LdlE, w0_mem},       {Op::LdE, w0_mem},
         {Op::Atomg, w0_atom},     {Op::AtomgCas, w0_atom},  {Op::Popc, w0_dst_only},
         {Op::Brev, w0_dst_only},  {Op::Flo, w0_dst_only},   {Op::Hmma, w0_hmma},
-        {Op::Warpsync, w0_call},
+        {Op::Warpsync, w0_call},  {Op::Ldgsts, w0_mem},     {Op::Ldgdbar, w0_call},
+        {Op::Depbar, w0_call},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -302,6 +304,17 @@ std::uint32_t w1_imm_raw(const Insn& insn) {
 
 // ATOMG / ATOMG.E.CAS 的 w1：值寄存器（低 8 位）+ **地址偏移（高 24 位，原值）** ——
 // 与 STG 的 `mem_word1` 同一个字段（spike/atom/ §7：翻 w1 的 bit8 位 → `[R4.64+0x1]`）。
+// `LDGSTS` 的 w1：**共享内存偏移**在 bit 12 起（实测 `LDGSTS.E [R21+0x300], [R12.64]`
+// → w1 = 0x00300000，spike/cp.async/ 的 e2e_cp_async 产物）。
+std::uint32_t w1_ldgsts(const Insn& insn) {
+    return insn.imm << 12;
+}
+
+// `DEPBAR.LE SB0, N` 的 w1：0x8000 | N<<6（实测 N=0/1/2 → 0x8000 / 0x8040 / 0x8080）。
+std::uint32_t w1_depbar(const Insn& insn) {
+    return 0x00008000u | (static_cast<std::uint32_t>(insn.imm) << 6);
+}
+
 // `WARPSYNC 0xffffffff` 的 w1 就是一个全 1（`.sync.aligned` 的掩码）。
 std::uint32_t w1_ones(const Insn&) {
     return 0xffffffffu;
@@ -326,7 +339,8 @@ std::uint32_t word1_for(const Insn& insn) {
         {Op::StgE, mem_word1},     {Op::LdgE, mem_word1},     {Op::StsE, mem_word1},
         {Op::LdsE, mem_word1},     {Op::StlE, mem_word1},     {Op::LdlE, mem_word1},
         {Op::LdE, mem_word1},      {Op::Atomg, w1_atom},      {Op::AtomgCas, w1_atom},
-        {Op::Warpsync, w1_ones},
+        {Op::Warpsync, w1_ones},   {Op::Ldgsts, w1_ldgsts},   {Op::Depbar, w1_depbar},
+        {Op::Ldgdbar, w1_zero},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -428,9 +442,15 @@ std::uint32_t w2_mem_local(const Insn& insn) {
     return 0x00100000u | mem_width_code(insn.width);
 }
 
-// shared（`STS` / `LDS`）：0x4000 | 宽度码（u32 = 0x4800，spike/sass-shared/ 实测）。
+// shared（`STS` / `LDS`）：**宽度码本身**，不带 0x4000（那是 `.X4` 缩放档）。
+//
+// ⚠️ 2026-12-25 订正：`spike/sass-shared/` 当年量到的是 ptxas 的 `[Ra.X4]` 形态
+// （寄存器里放的是**字索引**，字节 = R×4）；而 ctxas 的 lowering 一直往寄存器里放
+// **字节偏移**（`mov.u64 %rd, <shared符号>` 给的是字节、`add.s64` 也是字节）→
+// 两者一配就 4 倍化 → 真机 700。ptxas 对字节寻址的形态是 w2 = 宽度码
+// （实测 `STS [0x8], R0` → w2 = 0x800、`STS.64` → 0xa00、`LDS R16, [R9]` → 0x800）。
 std::uint32_t w2_mem_shared(const Insn& insn) {
-    return 0x00004000u | mem_width_code(insn.width);
+    return mem_width_code(insn.width);
 }
 
 // LDG.E（`ld.global.*`）：只读档（`ld.global.nc`）与普通档同 opcode，只差 bit15（0x8000）。
@@ -773,6 +793,13 @@ std::uint32_t w2_hmma(const Insn& insn) {
     return 0x00001800u | static_cast<std::uint32_t>(insn.rc_reg);
 }
 
+// `LDGSTS` 的 w2：0x0b921844 + 宽度码（4→0、8→0x200、16→0x400）− (cg ? 0x20000 : 0)。
+// 实测：`.E` 0x0b921844 / `.E.64` 0x0b921a44 / `.E.128` 0x0b921c44 / `.E.BYPASS.128` 0x0b901c44。
+std::uint32_t w2_ldgsts(const Insn& insn) {
+    const std::uint32_t code = insn.cp_bytes == 16 ? 0x400u : insn.cp_bytes == 8 ? 0x200u : 0u;
+    return 0x0b921844u + code - (insn.cp_bypass ? 0x20000u : 0u);
+}
+
 std::uint32_t w2_exit(const Insn&) {  // EXIT 与 BRA 同值
     return kExitBraWord2;
 }
@@ -890,6 +917,9 @@ std::uint32_t word2_for(const Insn& insn) {
         {Op::Flo, w2_flo},
         {Op::Hmma, w2_hmma},
         {Op::Warpsync, w2_exit},
+        {Op::Ldgsts, w2_ldgsts},
+        {Op::Ldgdbar, w2_zero},
+        {Op::Depbar, w2_zero},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -1051,6 +1081,37 @@ std::string format_iadd3(const Insn& insn) {
 std::string format_hmma(const Insn& insn) {
     return "HMMA.16816.F32 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
            reg_name(insn.src2_reg) + ", " + reg_name(insn.rc_reg);
+}
+
+// 十六进制小工具（LDGSTS 的共享偏移 / DEPBAR 的 N）。
+std::string hex_u32(std::uint32_t value) {
+    char buf[16];
+    std::snprintf(buf, sizeof(buf), "%x", value);
+    return buf;
+}
+
+// `LDGSTS.E[.BYPASS][.64|.128] [Rd], [Rs.64]` —— 第一个方括号是**共享**地址（+ 共享偏移）、
+// 第二个是 global 地址。`DEPBAR.LE SB0, N` / `LDGDEPBAR` 是 `cp.async` 的等待/提交组。
+std::string format_ldgsts(const Insn& insn) {
+    std::string head = "LDGSTS.E";
+    if (insn.cp_bypass) {
+        head += ".BYPASS";
+    }
+    if (insn.cp_bytes == 16) {
+        head += ".128";
+    } else if (insn.cp_bytes == 8) {
+        head += ".64";
+    }
+    const std::string off = insn.imm == 0 ? "" : "+0x" + hex_u32(insn.imm);
+    return head + " [" + reg_name(insn.dst) + off + "], [" + reg_name(insn.addr_reg) + ".64]";
+}
+
+std::string format_depbar(const Insn& insn) {
+    return "DEPBAR.LE SB0, 0x" + hex_u32(insn.imm);
+}
+
+std::string format_ldgdbar(const Insn&) {
+    return "LDGDEPBAR";
 }
 
 std::string format_warpsync(const Insn&) {
@@ -1506,6 +1567,9 @@ bool to_string_special(const Insn& insn, std::string& out) {
         {Op::Flo, format_bitop},
         {Op::Hmma, format_hmma},
         {Op::Warpsync, format_warpsync},
+        {Op::Ldgsts, format_ldgsts},
+        {Op::Depbar, format_depbar},
+        {Op::Ldgdbar, format_ldgdbar},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {

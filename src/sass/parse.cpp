@@ -766,6 +766,9 @@ bool parse_isetp_ops(const std::vector<std::string>& ops, Insn& insn) {
 
 // 助记符分类。抽成函数是为了让 parse_insn_body 的 CCN 只算一次分支。
 bool is_mem_mnemonic(const std::string& m) {
+    if (m.rfind("LDGSTS", 0) == 0) {
+        return false;  // cp.async 的 LDGSTS 走 parse_ldgsts（操作数形态不同）
+    }
     return m.rfind("STG", 0) == 0 || m.rfind("LDG", 0) == 0 || m.rfind("STS", 0) == 0 ||
            m.rfind("LDS", 0) == 0 || m.rfind("STL", 0) == 0 || m.rfind("LDL", 0) == 0 ||
            m.rfind("ST.", 0) == 0 || m.rfind("LD.", 0) == 0;  // generic（`ST.E` / `LD.E`）
@@ -1170,6 +1173,84 @@ ParseResult parse_warpsync(const std::string& /*mnemonic*/, const std::string& o
     return result;
 }
 
+// 取 `[ … ]` 里的内容（从 pos 起往后找）。
+bool take_bracket(const std::string& s, std::size_t pos, std::string& out, std::size_t& after) {
+    const std::size_t lb = s.find('[', pos);
+    const std::size_t rb = lb == std::string::npos ? std::string::npos : s.find(']', lb);
+    if (rb == std::string::npos) {
+        return false;
+    }
+    out = s.substr(lb + 1, rb - lb - 1);
+    after = rb + 1;
+    return true;
+}
+
+// 助记符里的宽度与 `.BYPASS`（`LDGSTS.E[.BYPASS][.64|.128]`）。
+void ldgsts_size(const std::string& mnemonic, Insn& insn) {
+    insn.cp_bytes = mnemonic.find(".128") != std::string::npos
+                        ? 16
+                        : (mnemonic.find(".64") != std::string::npos ? 8 : 4);
+    insn.cp_bypass = mnemonic.find("BYPASS") != std::string::npos;
+}
+
+// `LDGSTS.E[.BYPASS][.64|.128] [Rd(+off)], [Rs.64]`（`cp.async`，2026-12-25 spike/cp.async/）——
+// 两个方括号：第一个是**共享**地址（可带共享偏移），第二个是 global 地址。
+ParseResult parse_ldgsts(const std::string& mnemonic, const std::string& operands) {
+    ParseResult result;
+    std::string shared;
+    std::string global;
+    std::size_t pos = 0;
+    if (!take_bracket(operands, 0, shared, pos) || !take_bracket(operands, pos, global, pos)) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::Ldgsts;
+    ldgsts_size(mnemonic, insn);
+    const std::size_t plus = shared.find('+');  // 共享偏移 `R21+0x300`
+    if (plus != std::string::npos) {
+        if (!parse_hex(shared.substr(plus + 1), insn.imm)) {
+            return result;
+        }
+        shared = shared.substr(0, plus);
+    }
+    const std::size_t dot = global.find('.');  // 去掉 `.64`
+    if (dot != std::string::npos) {
+        global = global.substr(0, dot);
+    }
+    insn.dst = parse_reg(shared);
+    insn.addr_reg = parse_reg(global);
+    if (insn.dst < 0 || insn.addr_reg < 0) {
+        return result;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
+// `DEPBAR.LE SB0, N`（`cp.async.wait_group N`）：N 在第二个操作数。
+ParseResult parse_depbar(const std::string& /*mnemonic*/, const std::string& operands) {
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    std::uint32_t n = 0;
+    if (ops.size() != 2 || !parse_hex(ops[1], n)) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::Depbar;
+    insn.imm = n;
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
+// `LDGDEPBAR`（`cp.async.commit_group`）—— 无操作数。
+ParseResult parse_ldgdbar(const std::string& /*mnemonic*/, const std::string& /*operands*/) {
+    ParseResult result;
+    result.insn = Insn{Op::Ldgdbar};
+    result.ok = true;
+    return result;
+}
+
 // `POPC Rd, Rs` / `BREV Rd, Rs` / `FLO.U32 Rd, Rs` —— 两个操作数，源在 w1（`src2_reg`）、
 // dst 在 w0.byte2（2026-12-24 实测，spike/misc-batch/）。三者的差别只在 opcode + w2。
 ParseResult parse_unary_w1(const std::string& mnemonic, const std::string& operands) {
@@ -1304,12 +1385,13 @@ ParseResult parse_atomg(const std::string& mnemonic, const std::string& operands
 bool parse_by_table(const std::string& mnemonic, const std::string& operands, ParseResult& out) {
     using Fn = ParseResult (*)(const std::string&, const std::string&);
     static const std::pair<const char*, Fn> kTable[] = {
-        {"I2F", parse_i2f},       {"SHF.R", parse_shfr},        {"SHF.L.W", parse_shfr},
-        {"IMNMX", parse_imnmx},   {"FFMA", parse_ffma},         {"IABS", parse_iabs},
-        {"SEL", parse_sel},       {"FSEL", parse_sel},          {"PRMT", parse_prmt},
-        {"F2I", parse_f2i},       {"FRND", parse_frnd},         {"ATOMG", parse_atomg},
-        {"POPC", parse_unary_w1}, {"BREV", parse_unary_w1},     {"FLO.U32", parse_unary_w1},
-        {"HMMA", parse_hmma},     {"WARPSYNC", parse_warpsync},
+        {"I2F", parse_i2f},           {"SHF.R", parse_shfr},        {"SHF.L.W", parse_shfr},
+        {"IMNMX", parse_imnmx},       {"FFMA", parse_ffma},         {"IABS", parse_iabs},
+        {"SEL", parse_sel},           {"FSEL", parse_sel},          {"PRMT", parse_prmt},
+        {"F2I", parse_f2i},           {"FRND", parse_frnd},         {"ATOMG", parse_atomg},
+        {"POPC", parse_unary_w1},     {"BREV", parse_unary_w1},     {"FLO.U32", parse_unary_w1},
+        {"HMMA", parse_hmma},         {"WARPSYNC", parse_warpsync}, {"LDGSTS", parse_ldgsts},
+        {"LDGDEPBAR", parse_ldgdbar}, {"DEPBAR", parse_depbar},
     };
     for (const auto& [prefix, fn] : kTable) {
         if (mnemonic.rfind(prefix, 0) == 0) {
@@ -1352,6 +1434,12 @@ ParseResult parse_insn_body(const std::string& text) {
     if (mnemonic == "EXIT" || mnemonic == "NOP") {
         ParseResult result;
         result.insn = Insn{mnemonic == "EXIT" ? Op::Exit : Op::Nop};
+        result.ok = true;
+        return result;
+    }
+    if (mnemonic == "LDGDEPBAR") {  // `cp.async.commit_group` —— 无操作数
+        ParseResult result;
+        result.insn = Insn{Op::Ldgdbar};
         result.ok = true;
         return result;
     }

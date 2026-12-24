@@ -2979,6 +2979,42 @@ void check_wmma_mem() {
     CHECK(dup == 4);   // f16 的 4 条重复搬运
 }
 
+// `cp.async.*`（2026-12-25，spike/cp.async/）：
+//   `cp.async.ca.shared.global [d], [s], N` → `LDGSTS.E[.64|.128] [Rd], [Rs.64]`
+//   `cp.async.commit_group` → `LDGDEPBAR`；`cp.async.wait_group 0` → `DEPBAR.LE SB0, 0x0`
+void check_cp_async() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<3>;
+    .shared .align 16 .b8 sh[64];
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u64 %rd2, sh;
+    cp.async.ca.shared.global [%rd2], [%rd1], 16;
+    cp.async.ca.shared.global [%rd2], [%rd1], 8;
+    cp.async.ca.shared.global [%rd2], [%rd1], 4;
+    cp.async.commit_group;
+    cp.async.wait_group 0;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    CHECK(has_text(got, "LDGSTS.E.128 ["));  // 16 字节
+    CHECK(has_text(got, "LDGSTS.E.64 ["));   // 8 字节
+    CHECK(has_text(got, "LDGSTS.E ["));      // 4 字节（没后缀）
+    CHECK(has_text(got, "], [R"));           // 第二个方括号是 global 地址（.64）
+    CHECK(has_text(got, ".64]"));
+    CHECK(has_text(got, "LDGDEPBAR"));
+    CHECK(has_text(got, "DEPBAR.LE SB0, 0x0"));
+}
+
 void check_bits() {
     const std::string ptx = R"PTX(
 .version 7.0
@@ -3412,6 +3448,7 @@ int main() {
     check_bits();
     check_wmma();
     check_wmma_mem();
+    check_cp_async();
     check_pinned_reg();
     check_call_ret_abi();
     check_device_call_abi();

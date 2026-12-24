@@ -216,7 +216,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 63)
+            $<TARGET_FILE:ctxas> --baseline 65)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
@@ -240,6 +240,12 @@ add_test(NAME u32_shared_e2e
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_shared.ptx" 0 42)
 set_tests_properties(u32_shared_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
+
+# `cp.async`（LDGSTS / LDGDEPBAR / DEPBAR）：out[0] = n（global → cp.async → shared → 读回）。
+add_test(NAME u32_cp_async_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_cp_async.ptx" 42 42)
+set_tests_properties(u32_cp_async_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # local 空间（`%SPL` + `st.local`/`ld.local`）：out[0] = n = 42。
 # 覆盖 `.local .align 4 .b8 __local_depot0[16]` + `mov.u64 %SPL, __local_depot0`

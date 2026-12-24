@@ -1,0 +1,15 @@
+.version 7.0
+.target sm_80
+.address_size 64
+
+.visible .entry k(.param .u64 p0)
+{
+	.reg .b64 	%rd<4>;
+	.shared .align 16 .b8 smem[256];
+
+	ld.param.u64 	%rd1, [p0];
+	mov.u64 	%rd2, smem;
+	cp.async.ca.shared.global [%rd2+64], [%rd1], 16;
+	cp.async.ca.shared.global [%rd2+16], [%rd1], 4;
+	ret;
+}

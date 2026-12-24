@@ -7,6 +7,17 @@
 
 ### Added
 
+- **`cp.async.*` 落地**（2026-12-25，`spike/cp.async/`）—— 覆盖率 **63 → 65 / 86**（+2）。
+  `cp.async.ca|cg.shared.global [d], [s], 16|8|4` → **`LDGSTS.E[.BYPASS][.64|.128]`**
+  （`Op::Ldgsts = 0x7fae`：`w0` byte2 = **共享**地址、byte3 = global 地址、`w1 = 共享偏移<<12`、
+  `w2 = 0x0b921844 + 宽度码 − (cg ? 0x20000 : 0)`）；`cp.async.commit_group` → **`LDGDEPBAR`**（0x79af）；
+  `cp.async.wait_group N` → **`DEPBAR.LE SB0, N`**（0x791a，`w1 = 0x8000 | N<<6`）。
+  **真机语义对照**（`spike/cp.async/cmp_cp_async.py`）：hacc 的 `e2e_cp_async.ptx` 走 ctxas 与 ptxas，
+  输出 128 字**逐字一致**；新增 `tests/cases/min_cp_async.ptx` 的最小真机 e2e（42 → 42）。
+  **⚠️ 顺带修掉一个既有 bug**：`w2_mem_shared` 的 `0x4000`（`.X4` 字索引档）会让 shared 地址
+  4 倍化 —— lowering 传的是**字节偏移**。只要 shared 地址非零（由寄存器算出来）就真机 700；
+  现有的共享内存 e2e 全是「偏移 0」用例才一直没暴露。改为 `w2 = 宽度码`（ptxas 的字节寻址档）。
+
 - **wmma 第 3 步（完）：`wmma.load` / `wmma.store` 的 lane 展开**（2026-12-25，`spike/wmma/`）——
   覆盖率 **60 → 63 / 86（73%）**（wmma 族 7 个产物全过）。三种形态都是「lane 地址 + 4 个子块访存」：
   `S2R SR_LANEID` → `&3` / `>>2` → `IMAD`（×8 + 另一支）→ `IMAD.WIDE.U32`（×stride + base）→

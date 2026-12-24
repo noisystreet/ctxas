@@ -305,13 +305,14 @@
 > - **疑似解析缺陷（不是「缺指令」）**：`e2e_sync_red`（立即数被当成虚拟寄存器）、
 >   `e2e_logical_ptr`（`%SP`）—— 先看一眼再定。
 >
-> **下一步顺序（2026-12-25，**wmma 全落地之后**）**：`cp.async`（2，hacc 侧 C16 已落地的内建，编不过就是回归面）→
-> `%rs<N>` 16 位寄存器（7 / 19，级联）→ 其余小件（`selp.u16` / `ld.global.u16` /
-> `ld.local.s8` / `mul.rn.f32` 立即数 / `and.b64` / `setp.*.s64` 立即数 …）。
-> ✅ **wmma 族（7 / 32，+3）2026-12-25 全部落地**：`wmma.mma` → `WARPSYNC` + 2 条 `HMMA.16816.F32`；
-> `wmma.load/store` 是 **lane 展开**（`S2R SR_LANEID` → `&3`/`>>2` → `IMAD` → `IMAD.WIDE` 加 base →
-> 4 条 `LD.E` / `LD.E.64` / `ST.E.64`）；真机与 ptxas 的 cubin 逐字一致（`spike/wmma/cmp_wmma_prod.py`）；
-> 覆盖率 **60 → 63 / 86（73%）**。
+> **下一步顺序（2026-12-25，**cp.async 落地之后**）**：`%rs<N>` 16 位寄存器（7 / 19，级联）→
+> 其余小件（`selp.u16` / `ld.global.u16` / `ld.local.s8` / `mul.rn.f32` 立即数 / `and.b64` /
+> `setp.*.s64` 立即数 …）。
+> ✅ **`cp.async` 族（2 / 8，+2）2026-12-25 落地**：`cp.async.ca|cg.shared.global [d],[s],N` →
+> `LDGSTS.E[.BYPASS][.64|.128]`；`commit_group` → `LDGDEPBAR`；`wait_group N` → `DEPBAR.LE SB0, N`；
+> 真机与 ptxas 逐字一致（`spike/cp.async/cmp_cp_async.py`）；覆盖率 **63 → 65 / 86**。
+> ⚠️ 顺手订正既有 bug：shared 访存的 `w2` 去掉 `0x4000`（那是 `.X4` 字索引档）——
+> 以前 lowering 传字节偏移、编码按字索引缩放 → 只要 shared 地址非零就 4 倍化（真机 700）。
 > `%rs<N>` 16 位寄存器（7 / 19，级联）→ 其余小件（`selp.u16` / `ld.global.u16` /
 > `ld.local.s8` / `mul.rn.f32` 立即数 / `and.b64` / `setp.*.s64` 立即数 …）。
 > ⚠️ **`mul.lo.s64` 不是小件** —— ptxas 拿 3×`IMAD.WIDE.U32` + `IADD3`/`IADD3.X` 约 6 条展开

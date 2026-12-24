@@ -126,7 +126,7 @@ python3 tests/scripts/lower_coverage.py build/ctxas --baseline 56
 ① ~~`wmma` 族（7 产物 / 32 处，+3）~~ **✅ 已落地（2026-12-25）**：`wmma.mma` → `WARPSYNC` +
 2 条 `HMMA.16816.F32`；`wmma.load/store` = lane 展开（`LD.E` / `LD.E.64` / `ST.E.64`）；真机与
 ptxas 逐字一致；覆盖率 63 / 86→ HMMA 操作数组的映射还没定** →
-② `cp.async`（2，hacc 侧 C16 已落地的内建，编不过就是回归面）→
+② ~~`cp.async`（2）~~ **✅ 已落地（2026-12-25）**：`LDGSTS` / `LDGDEPBAR` / `DEPBAR`；真机与 ptxas 逐字一致→
 ③ `%rs<N>` 16 位寄存器（7 产物 19 处，级联缺口，做 `cvt.u16.*` 之后才出现）→
 ④ 其余小件（`selp.u16` / `ld.global.u16` / `ld.local.s8` / `mul.rn.f32` 立即数 / `and.b64` …）逐条清扫。
 ⑤ ~~`atom.*` 尾巴~~（`temp` 的裸名字寄存器 + `neg.s32` 都已落地 → `e2e_atomics` 通了）；

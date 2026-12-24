@@ -2015,6 +2015,8 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
         {"brev.", &Emitter::emit_bitop},
         {"clz.", &Emitter::emit_bitop},
         // `wmma.mma.sync.aligned.row.col.m16n16k16.f32.f32` → WARPSYNC + 2 条 HMMA（2026-12-25）。
+        // `cp.async.*` → LDGSTS / LDGDEPBAR / DEPBAR（2026-12-25）。
+        {"cp.async.", &Emitter::emit_cp_async},
         {"wmma.load.", &Emitter::emit_wmma_mem},
         {"wmma.store.", &Emitter::emit_wmma_mem},
         {"wmma.", &Emitter::emit_wmma_mma},
