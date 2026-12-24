@@ -478,6 +478,85 @@ bool Emitter::emit_mad(const std::vector<Token>& t, std::size_t begin, std::size
 // **b（第二个数据字 → w2 低字节）**、c（位移量 → w1）。
 // ⚠️ 与 `shr.*`（SHF.R…HI）的布局**不同**：那边只有一个数据字（在 w2 低字节）、
 //    w0.byte3 恒 RZ —— 别照抄。
+// ── 位操作小件（2026-12-24，第 1 步批，spike/misc-batch/）──────────────────────
+// `neg.s32 %d, %s` → `IADD3 Rd, RZ, -Rs, RZ`（w1 = 0x80000001 | Rs —— 负号就是 w1 bit31）
+// `not.b32 %d, %s` → `LOP3.LUT Rd, RZ, Rs, RZ, 0x33, !PT`（0x33 = 按位非的 LUT）
+// 两条都**不产新编码**：复用已有的 IADD3（negate 位）与 LOP3（lut 0x33）。
+bool Emitter::emit_unary_logic(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                               std::string& why) {
+    const std::string& head = t[begin].text;
+    if (head != "neg.s32" && head != "not.b32") {
+        why = "不支持的语句：" + head;
+        return false;
+    }
+    if (end < begin + 4) {
+        why = head + " 形态不认识";
+        return false;
+    }
+    const int dst = reg_of(t[begin + 1].text, why, true);
+    if (dst < 0) {
+        return false;
+    }
+    const int src = reg_of(t[begin + 3].text, why);
+    if (src < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.dst = dst;
+    insn.src_tail = sass::kRz;
+    insn.src2_reg = src;
+    if (head == "neg.s32") {
+        insn.op = Op::Iadd3;
+        insn.negate = true;  // 0 − Rs（w1 的 bit31）
+    } else {
+        insn.op = Op::Lop3;
+        insn.lut = 0x33;
+    }
+    insns.push_back(insn);
+    return true;
+}
+
+// `popc.b32` / `brev.b32` / `clz.b32`（2026-12-24，spike/misc-batch/）：
+//   popc → `POPC Rd, Rs`；brev → `BREV Rd, Rs`；
+//   clz  → `FLO.U32 Rd, Rs` + `IADD3 Rd, -Rd, 0x1f, RZ`（clz = 31 − flo，**不是一条指令**）。
+bool Emitter::emit_bitop(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                         std::string& why) {
+    const std::string& head = t[begin].text;
+    if (head != "popc.b32" && head != "brev.b32" && head != "clz.b32") {
+        why = "不支持的位操作：" + head;
+        return false;
+    }
+    if (end < begin + 4) {
+        why = head + " 形态不认识";
+        return false;
+    }
+    const int dst = reg_of(t[begin + 1].text, why, true);
+    if (dst < 0) {
+        return false;
+    }
+    const int src = reg_of(t[begin + 3].text, why);
+    if (src < 0) {
+        return false;
+    }
+    Insn insn;
+    insn.dst = dst;
+    insn.src2_reg = src;
+    insn.op = head == "popc.b32" ? Op::Popc : (head == "brev.b32" ? Op::Brev : Op::Flo);
+    insns.push_back(insn);
+    if (insn.op != Op::Flo) {
+        return true;
+    }
+    Insn fix;  // clz 的第二条：`IADD3 Rd, -Rd, 0x1f, RZ`（第一源取负 = w2 的 bit8）
+    fix.op = Op::Iadd3;
+    fix.dst = dst;
+    fix.src_tail = dst;
+    fix.iadd3_neg_a = true;
+    fix.imm = 0x1fu;
+    fix.imm_is_const = false;
+    insns.push_back(fix);
+    return true;
+}
+
 bool Emitter::emit_shf(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why) {
     const std::string& head = t[begin].text;

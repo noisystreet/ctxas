@@ -12,11 +12,11 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **73/73**，零 SKIP |
+| `make check` | **74/74**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
-| 真机 e2e | `u32_shared_f32_e2e` / `u32_shared64_e2e` / `u32_generic_ld_e2e` / `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e` / `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e` / `u32_atom_e2e` / `u32_atom_off_e2e` / `u32_atom_cas_e2e`；无卡时记 SKIP（rc=77） |
-| 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用。⚠️ **跑真机 e2e 要 `PATH` 里有 `nvcc`**（harness 用它造容器模板）：不在 PATH 时 **45 条 e2e（#28 起）全记 SKIP（73 条里 28 条通过），而 `make check` 仍打印 `100% tests passed`、rc=0** → 判据必须看 SKIP 计数；`PATH=/usr/local/cuda/bin:$PATH make check` 才是 73/73 零 SKIP（2026-12-24 实测） |
+| 真机 e2e | `u32_shared_f32_e2e` / `u32_shared64_e2e` / `u32_generic_ld_e2e` / `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e` / `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e` / `u32_atom_e2e` / `u32_atom_off_e2e` / `u32_atom_cas_e2e` / `u32_bits_e2e`；无卡时记 SKIP（rc=77） |
+| 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用。⚠️ **跑真机 e2e 要 `PATH` 里有 `nvcc`**（harness 用它造容器模板）：不在 PATH 时 **46 条 e2e（#28 起）全记 SKIP（74 条里 28 条通过），而 `make check` 仍打印 `100% tests passed`、rc=0** → 判据必须看 SKIP 计数；`PATH=/usr/local/cuda/bin:$PATH make check` 才是 **74/74** 零 SKIP（2026-12-24 实测） |
 
 ## M0 · PTX 校验（✅ 规则面完成 2026-12-13，口径收尾 2026-12-22）
 
@@ -287,7 +287,8 @@
 > `mul.lo.s32` **38 → 39** → `abs`+`selp` **39 → 41** → `prmt`+`shf.wrap` **41 → 43** → F2I **43 → 45** →
 > FSETP+`abs.f32` **45 → 46** → `sub.s64` **46 → 47** → `setp.*.s64` **47 → 49** →
 > device call 内联 **49 → 50** → 全局变量区（`c[0x4]`）**50 → 51** → `.const`（`c[0x3]`）**51 → 52** →
-> `atom.global.*`（ATOMG / ATOMG.E.CAS）**56 → 58**。
+> `atom.global.*`（ATOMG / ATOMG.E.CAS）**56 → 58** → 位操作小件（not / popc / clz / brev /
+> neg.s32 + 裸名字寄存器）**58 → 60**。
 > 后六步里前五步是**阻塞下移**（谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、
 > `mov` reg 4→0、mad 5→0），**最后一步是真解锁**：`tests/e2e_incrdecr` +
 > `spike_gaps/incrdecr_e2e`（`cvt.rn.f32.s32`）、`tests/template_device_naming`
@@ -304,10 +305,25 @@
 > - **疑似解析缺陷（不是「缺指令」）**：`e2e_sync_red`（立即数被当成虚拟寄存器）、
 >   `e2e_logical_ptr`（`%SP`）—— 先看一眼再定。
 >
-> **下一步顺序（2026-12-24，**atom 落地之后**）**：`wmma` 族（7 / 32，+3）→
+> **下一步顺序（2026-12-24，**atom + 位操作小件批落地之后**）**：`wmma` 族（7 / 32，+3）→
 > `cp.async`（2，hacc 侧 C16 已落地的内建，编不过就是回归面）→
-> `%rs<N>` 16 位寄存器（7 / 19，级联）→ 其余小件（`not.b32` / `mul.lo.s64` / `selp.u16` /
-> `ld.global.u16·u64` …）。完整的「只差它」表见 [instruction-gaps.md](instruction-gaps.md) §7。
+> `%rs<N>` 16 位寄存器（7 / 19，级联）→ 其余小件（`selp.u16` / `ld.global.u16` /
+> `ld.local.s8` / `mul.rn.f32` 立即数 / `and.b64` / `setp.*.s64` 立即数 …）。
+> ⚠️ **`mul.lo.s64` 不是小件** —— ptxas 拿 3×`IMAD.WIDE.U32` + `IADD3`/`IADD3.X` 约 6 条展开
+> （`spike/misc-batch/` §5），要单独一轮。
+> 完整的「只差它」表见 [instruction-gaps.md](instruction-gaps.md) §7。
+>
+> ✅ **第 1 步小件批（2026-12-24）**：`neg.s32`（IADD3 三源取负）/ `not.b32`（LOP3 LUT 0x33）
+> / `popc.b32`（POPC 0x7309）/ `brev.b32`（BREV 0x7301）/ `clz.b32`（**FLO.U32 0x7300 +
+> `IADD3 Rd,-Rd,0x1f,RZ`**，不是一条指令；一源取负 = **w2 bit8**，与 neg 的 w1 bit31 不同位）
+> + **裸名字寄存器**（块作用域 `.reg .s32 temp;`：`parse_reg_decl` / `Emitter::vreg_key`，
+> 只认**声明过**的裸名）。判据：golden `bits.txt`（6 行 ptxas -O0 实测）+ `test_lower:
+> check_bits` + 真机 `u32_bits_e2e`（n=10 → 148）。反向验证两次（去 `iadd3_neg_a` 的 0x100 →
+> golden + e2e 双红；`w2_flo` 写 0 → golden 红、**e2e 抓不到**）。
+> **覆盖率 58 → 60**（`e2e_int_builtins` / `e2e_atomics` 通了）。
+> review 后补三处：① 裸名字 key 加 `@`（防与 `%temp1` 撞）；② `iadd3_neg_a` + 进位形态
+> **没量过 → 编码器拒**（`EncodeError::BadOperandCombo` + `test_neg_a_combo_rejected`）；
+> ③ 订正 SKIP 数（没 `nvcc` 时 **46 条 e2e / 74 条里 28 条通过**）。
 >
 > ✅ **`atom.global.*` → ATOMG 已落地（2026-12-24）** —— `Op::Atomg`(0x79a8) /
 > `Op::AtomgCas`(0x73a9) + `Insn::{atom_op, atom_type, atom_new}`；`w0_atom` / `w1_atom` /

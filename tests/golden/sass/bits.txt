@@ -1,0 +1,15 @@
+# 位操作小件（第 1 步批，2026-12-24）—— ptxas --opt-level=0 -arch=sm_80 实测。
+# 证据：spike/misc-batch/（probe.ptx + probe.sh → misc-sass.txt）。
+#   POPC  0x7309：w0 = opcode | dst<<16、w1 = 源、w2 = 0
+#   BREV  0x7301：同上（w2 = 0）
+#   FLO.U32 0x7300：同形，但 **w2 = 0x000e0000**（clz 的第一条）
+#   `IADD3 Rd, -Ra, imm, RZ`：**第一源（Ra）取负 = w2 的 bit8（0x100）** → 0x07ffe1ff
+#   `IADD3 Rd, RZ, -Rb, RZ`（= `neg.s32`）：**第三源取负 = w1 的 bit31** → 0x80000001
+#   `LOP3.LUT Rd, RZ, Rs, RZ, 0x33, !PT`（= `not.b32`）：LUT 0x33 = 按位非，w2 = 0x078e33ff
+# ⚠️ `clz.b32` **不是一条指令**：FLO.U32 + 上面那条 IADD3（clz = 31 − flo）。
+POPC R8, R6	09730800060000000000000000c00f00
+BREV R7, R1	01730700010000000000000000c00f00
+FLO.U32 R6, R1	007306000100000000000e0000c00f00
+IADD3 R6, -R6, 0x1f, RZ	107806061f000000ffe1ff0700c00f00
+IADD3 R12, RZ, -R1, RZ	10720cff01000080ffe0ff0700c00f00
+LOP3.LUT R9, RZ, R1, RZ, 0x33, !PT	127209ff01000000ff338e0700c00f00

@@ -1,0 +1,28 @@
+.version 7.0
+.target sm_80
+.address_size 64
+
+// 第 1 步小件批的探针：mul.lo.s64 / neg.s32 / not.b32 / popc / clz / brev。
+// 每条结果都 st.global 回去（否则 ptxas 会把整条优化掉）。
+.visible .entry k(.param .u64 p, .param .u64 q)
+{
+	.reg .b64 	%rd<20>;
+	.reg .b32 	%r<20>;
+	ld.param.u64 	%rd1, [p];
+	ld.param.u64 	%rd2, [q];
+	mul.lo.s64 	%rd3, %rd1, %rd2;
+	mul.lo.s64 	%rd4, %rd1, 3;
+	neg.s32 	%r1, %r2;
+	not.b32 	%r3, %r4;
+	popc.b32 	%r5, %r6;
+	clz.b32 	%r7, %r8;
+	brev.b32 	%r9, %r10;
+	st.global.u64 	[%rd1], %rd3;
+	st.global.u64 	[%rd1+8], %rd4;
+	st.global.u32 	[%rd1+16], %r1;
+	st.global.u32 	[%rd1+20], %r3;
+	st.global.u32 	[%rd1+24], %r5;
+	st.global.u32 	[%rd1+28], %r7;
+	st.global.u32 	[%rd1+32], %r9;
+	ret;
+}

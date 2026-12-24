@@ -7,6 +7,19 @@
 
 ### Added
 
+- **位操作小件批：`neg.s32` / `not.b32` / `popc` / `clz` / `brev` + 裸名字寄存器**（2026-12-24，
+  `spike/misc-batch/`）—— `lower` 覆盖率 **58 → 60 / 86（71%）**、`make check` **73 → 74/74**。
+  `Op::Popc`(0x7309) / `Op::Brev`(0x7301) / `Op::Flo`(0x7300) + `Insn::iadd3_neg_a`
+  （IADD3 的**第一源**取负 = w2 bit8；与 `negate` 的 w1 bit31 不是同一位）。
+  `clz.b32` **不是一条指令**：`FLO.U32` + `IADD3 Rd,-Rd,0x1f,RZ`；`neg.s32` 复用 IADD3
+  （`Rd, RZ, -Rs, RZ`）、`not.b32` 复用 LOP3（LUT 0x33）。另加**裸名字寄存器**
+  （块作用域 `.reg .s32 temp;`，`parse_reg_decl` / `Emitter::vreg_key`，只认声明过的）。
+  判据：golden `bits.txt`（6 行 ptxas -O0）、`test_lower: check_bits`、真机 `u32_bits_e2e`
+  （n=10 → 148）；反向验证两次（去 `iadd3_neg_a` → golden + e2e 双红；`w2_flo` 写 0
+  → golden 红、e2e 抓不到）。⚠️ **`mul.lo.s64` 是一串（≈6 条）不是一条** —— 本轮没做。
+  另：裸名字寄存器的 key 带 `@` 前缀（防与 `%temp1` 撞）；`iadd3_neg_a` + 进位形态的组合
+  **没量过 → 编码器拒**（`EncodeError::BadOperandCombo` + `test_neg_a_combo_rejected`）。
+
 - **`atom.global.*` → `ATOMG` / `ATOMG.E.CAS`**（2026-12-24，`spike/atom/`）——
   `lower` 覆盖率 **56 → 58 / 86（67%）**、`make check` **70 → 73/73**。
   `Op::Atomg`(0x79a8) / `Op::AtomgCas`(0x73a9) + `Insn::{atom_op, atom_type, atom_new}`；

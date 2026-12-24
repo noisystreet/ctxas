@@ -97,9 +97,13 @@ int bits_of_type(const std::string& type) {
     return 0;
 }
 
+bool parse_bare_reg_decl(const std::string& name, RegDecl& out);  // 定义在下面（裸名字那节）
+
 bool parse_reg_decl(const std::string& name, RegDecl& out) {
-    if (name.size() < 2 || name[0] != '%') {
-        return false;
+    // **裸名字**（块作用域 `.reg .s32 temp;`，hacc 的 e2e_atomics 里有）走另一条路；
+    // 空串与 `%` 以外的怪东西也交给它（它返回 false）。
+    if (name.empty() || name[0] != '%') {
+        return parse_bare_reg_decl(name, out);
     }
     std::string body = name.substr(1);
     const std::size_t lt = body.find('<');
@@ -872,6 +876,51 @@ int Emitter::fixed_phys(const std::string& tok, bool is_def) {
     return -1;
 }
 
+// 裸名字寄存器（hacc 的**块作用域** `.reg .s32 temp;`，e2e_atomics 里就有）：
+// 形如标识符（首字符非数字、其余字母数字下划线）—— **不是** `%` 前缀那种。
+// 只有「声明过」的裸名字才被认（reg_of 里查 regs_）—— 别的照旧报「不是合法的虚拟寄存器」。
+bool ident_char(char c) {
+    return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c == '_';
+}
+
+bool bare_reg_name(const std::string& tok) {
+    if (tok.empty() || (tok[0] >= '0' && tok[0] <= '9')) {
+        return false;
+    }
+    for (char ch : tok) {
+        if (!ident_char(ch)) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// `.reg .s32 temp;` 那种**裸名字**声明（只认单实例）。不是裸名字 → false（交给 `%` 那条路）。
+// key 加 `@` 前缀：`%temp1` 的 key 也是 `temp`（split_vreg 剥掉 `%` 与编号），不加前缀
+// 两者会撞进同一张 `regs_` / `ranges_`（`temp#1` == `temp#1`）→ 静默错值。
+bool parse_bare_reg_decl(const std::string& name, RegDecl& out) {
+    if (name.empty() || name[0] == '%' || !bare_reg_name(name)) {
+        return false;
+    }
+    out.key = "@" + name;
+    out.count = 1;
+    return true;
+}
+
+// `%rd12` → ("rd", 12)；裸名字 `temp` → ("@temp", 1)。两条路合一处，`reg_of` 的 CCN 不涨。
+// ⚠️ 裸名字的 key 必须带 `@`（见 `parse_bare_reg_decl`）—— 否则与 `%temp1` 撞 key。
+bool Emitter::vreg_key(const std::string& tok, std::string& key, int& index) const {
+    if (split_vreg(tok, key, index) && index >= 1) {
+        return true;
+    }
+    if (!bare_reg_name(tok) || regs_.find("@" + tok) == regs_.end()) {
+        return false;
+    }
+    key = "@" + tok;
+    index = 1;
+    return true;
+}
+
 int Emitter::reg_of(const std::string& tok, std::string& why, bool is_def) {
     const int fixed = fixed_phys(tok, is_def);
     if (fixed >= 0) {
@@ -879,7 +928,7 @@ int Emitter::reg_of(const std::string& tok, std::string& why, bool is_def) {
     }
     std::string key;
     int index = 0;
-    if (!split_vreg(tok, key, index) || index < 1) {
+    if (!vreg_key(tok, key, index)) {
         why = "不是合法的虚拟寄存器：" + tok;
         return -1;
     }
@@ -1738,7 +1787,7 @@ bool Emitter::emit_selp(const std::vector<Token>& t, std::size_t begin, std::siz
                         std::string& why) {
     const std::string& head = t[begin].text;
     const bool is_f32 = head == "selp.f32";
-    const bool int_sel = head == "selp.b32" || head == "selp.u32";
+    const bool int_sel = head == "selp.b32" || head == "selp.u32" || head == "selp.s32";
     if ((!int_sel && !is_f32) || end < begin + 8) {
         why = "不支持的 selp 形态：" + head;
         return false;
@@ -1927,6 +1976,12 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
         {"prmt.", &Emitter::emit_prmt},
         {"cvt.", &Emitter::emit_cvt},
         {"mov.pred", &Emitter::emit_mov_pred},
+        // `neg.s32` / `not.b32`（复用 IADD3 / LOP3）；`popc` / `brev` / `clz`（新编码）。
+        {"neg.s32", &Emitter::emit_unary_logic},
+        {"not.", &Emitter::emit_unary_logic},
+        {"popc.", &Emitter::emit_bitop},
+        {"brev.", &Emitter::emit_bitop},
+        {"clz.", &Emitter::emit_bitop},
         // `atom.global.*` → ATOMG / ATOMG.E.CAS（2026-12-24，spike/atom/）。
         {"atom.", &Emitter::emit_atom},
         // device call ABI 的合成语句（见 `emit_call_abi` 的注释）。

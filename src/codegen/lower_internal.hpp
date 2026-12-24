@@ -324,6 +324,12 @@ class Emitter {
     // `abs.s32` → IABS（与 I2F 同形：源在 w1）。
     bool emit_abs(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                   std::string& why);
+    // `neg.s32`（IADD3 的 negate）/ `not.b32`（LOP3 的 LUT 0x33）—— 2026-12-24。
+    bool emit_unary_logic(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                          std::string& why);
+    // `popc.b32` / `brev.b32` / `clz.b32`（clz = FLO + IADD3 两条）—— 2026-12-24。
+    bool emit_bitop(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                    std::string& why);
     // `mul.lo.s32` 的三操作数形态（IMAD + RZ，与 mad 同一条指令）。
     bool emit_mul_lo(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                      std::string& why);
@@ -388,6 +394,9 @@ class Emitter {
     // `is_def` = 这条语句**写**这个寄存器。活跃性分析必须分清 def 与 use：
     // 不分的话活跃集会一路回溯到函数开头，所有区间都变成 [0, n-1]，寄存器复用就没了。
     int reg_of(const std::string& tok, std::string& why, bool is_def = false);
+    // 虚拟寄存器名 → (key, index)：`%rd12` → ("rd",12)；**裸名字** `temp` → ("temp",1)
+    // （块作用域 `.reg .s32 temp;`，只认声明过的）。
+    bool vreg_key(const std::string& tok, std::string& key, int& index) const;
     void record_live_range(const std::string& rk, const std::string& key, int index, int bits,
                            int pinned = -1);
     // `%pin<K>`（钉死物理号）—— 见定义处。
@@ -445,6 +454,8 @@ std::vector<Param> collect_params(const std::vector<Token>& tokens, std::size_t 
                                   std::size_t end);
 const Param* find_param(const std::vector<Param>& params, const std::string& name);
 bool split_vreg(const std::string& tok, std::string& key, int& index);
+// 裸名字寄存器（块作用域 `.reg .s32 temp;`）的判断：标识符形状。
+bool bare_reg_name(const std::string& tok);
 bool split_ptx_pred(const std::string& tok, std::string& pred_tok, bool& negate);
 bool setp_cmp(const std::string& head, sass::CmpCode& out);
 bool parse_u32(const std::string& tok, std::uint32_t& out);

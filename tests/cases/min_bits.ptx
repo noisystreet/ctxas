@@ -1,0 +1,36 @@
+//
+// 位操作小件（第 1 步批，2026-12-24，见 spike/misc-batch/）—— 一条用例把四条都算一遍：
+//   `not.b32` → `LOP3.LUT … 0x33`；`popc` → `POPC`；`clz` → `FLO.U32` + `IADD3 Rd,-Rd,0x1f,RZ`；
+//   `brev` → `BREV`；`neg.s32` → `IADD3 Rd, RZ, -Rs, RZ`。
+// n=10（0b1010）：
+//   ~n = 0xFFFFFFF5 → popc = 30；clz(n) = 28；brev(n) = 0x50000000 → >>24 = 0x50 = 80；
+//   neg(neg(n)) = 10。
+// out[0] = 30 + 28 + 80 + 10 = **148**。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+	.param .u64 k_param_0,
+	.param .u32 k_param_1
+)
+{
+	.reg .b64 %rd<2>;
+	.reg .b32 %r<10>;
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	not.b32 %r2, %r1;         // 0xFFFFFFF5
+	popc.b32 %r3, %r2;        // 30
+	clz.b32 %r4, %r1;         // 28
+	brev.b32 %r5, %r1;        // 0x50000000
+	shr.u32 %r6, %r5, 24;     // 0x50 = 80
+	neg.s32 %r8, %r1;         // -10
+	neg.s32 %r8, %r8;         // 10（负负回正）
+	add.u32 %r7, %r3, %r4;
+	add.u32 %r7, %r7, %r6;
+	add.u32 %r7, %r7, %r8;
+	st.global.u32 [%rd1], %r7;
+	ret;
+}

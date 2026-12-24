@@ -24,6 +24,10 @@ enum class EncodeError {
     BadRegister,     // 寄存器号不在 0..255
     BadConstOffset,  // 常量 bank 偏移不是 4 字节对齐，或超出 26 位
     BadMemOffset,    // 访存偏移超出 24 位（word1 的 bit 8..31）
+    // **没量过的字段组合**（例：`IADD3` 的「第一源取负」＋进位形态）——
+    // 分开两个都给过实测字节，**合起来**没有；宁可编不过，也不静默丢一位
+    // （见 spike/misc-batch/ §2：`-Ra` 在 w2 的 bit8，而 `.X` 的骨架里那个位没见过）。
+    BadOperandCombo,
 };
 
 struct EncodeResult {

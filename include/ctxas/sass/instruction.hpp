@@ -249,6 +249,13 @@ enum class Op : std::uint16_t {
     // **ATOMG 没有立即数槽** → 立即数先 `MOV` 进寄存器（lower 的 emit_atom 做）。
     Atomg = 0x79a8,
     AtomgCas = 0x73a9,
+    // 位操作三兄弟（`popc.b32` / `brev.b32` / `clz.b32` 的 FLO 那一半）—— 2026-12-24 实测：
+    //   w0 = opcode | dst<<16（byte3 恒 0）、w1 = 源、w2 = 0（FLO 是 0x000e0000）。
+    //   ptxas 的 `POPC R8, R6` / `BREV R7, R1` / `FLO.U32 R6, R1` 逐字节见 golden/bits.txt。
+    // ⚠️ `clz.b32` **不是一条指令**：ptxas 发 `FLO.U32 Rd, Rs` + `IADD3 Rd, -Rd, 0x1f, RZ`。
+    Popc = 0x7309,
+    Brev = 0x7301,
+    Flo = 0x7300,
 };
 
 // ISETP 的比较码，落在 word2 的 bit 12..14（`code << 12`）。
@@ -451,6 +458,10 @@ struct Insn {
     bool shf_left = false;
     /// 仅 Imnmx：`max.*`（w2 的 bit 26 = 0x04000000）—— `false` = `min.*`（SASS 的 `PT` 那一档）。
     bool imnmx_max = false;
+    /// 仅 Iadd3：**第一源（Ra，w0.byte3）取负**（w2 的 bit8 = 0x100）——
+    /// `clz.b32` 的第二条 `IADD3 Rd, -Rd, 0x1f, RZ`（ptxas 实测 w2 = 0x07ffe1ff）。
+    /// 与 `negate`（第三源 Rb 取负，w1 的 bit31）**不是同一位**，别混。
+    bool iadd3_neg_a = false;
     /// 仅 Atomg：原子操作码（w2 的 bit23..26）—— 0 ADD / 1 MIN / 2 MAX / 3 INC / 4 DEC /
     /// 5 AND / 6 OR / 7 XOR / 8 EXCH。CAS 是另一个 opcode（`AtomgCas`），不看这个字段。
     std::uint8_t atom_op = 0;

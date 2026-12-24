@@ -83,6 +83,8 @@ void test_fp_arith();
 void test_ffma();
 void test_isetp();
 void test_bra_cond_golden();
+void test_neg_a_combo_rejected();
+void run_sub_tests();
 
 // golden 表清单（M-a 的寄存器型/访存型）。main 长度已经贴着阈值，放外面省地方。
 const char* const kGoldenFiles[] = {
@@ -157,6 +159,9 @@ const char* const kGoldenFiles[] = {
     // ATOMG / ATOMG.E.CAS（`atom.global.*`）：opcode 0x79a8 / 0x73a9，op 在 w2 的 bit23..26、
     // type 在 bit9..11（spike/atom/）。
     "atomg",
+    // 位操作小件：POPC / BREV / FLO.U32（clz 的一半）+ IADD3 的一源取负（clz 的另一半）
+    // + `neg.s32`（IADD3 的三源取负）+ `not.b32`（LOP3 LUT 0x33）—— 2026-12-24。
+    "bits",
 };
 
 // 等待模型（spike/wait-model/）：相邻的「谓词写 → 读」把**前一条**的 stall 从 2 抬到 4。
@@ -401,12 +406,33 @@ int main() {
         CHECK_EQ(static_cast<long long>(b[7]), 0xFF);
     }
 
+    run_sub_tests();
+    return ctxas::test::summary("sass_encode");
+}
+
+// `main` 已经顶到 200 行的门限 —— 尾巴这几个 case 收进一个小函数。
+void run_sub_tests() {
     test_branch_parse();
     test_fp_arith();
     test_ffma();
     test_isetp();
     test_bra_cond_golden();
-    return ctxas::test::summary("sass_encode");
+    test_neg_a_combo_rejected();
+}
+
+// `iadd3_neg_a`（第一源取负 = w2 bit8）只在**普通** IADD3 上量过字节；与进位形态
+// （`.X` 的 `carry_in` / 带 `carry_out` 的低半）**组合**没量过 —— 编码必须拒，
+// 否则 `iadd3_word2` 会静默丢一位（错值）。见 `encode.cpp: validate`。
+void test_neg_a_combo_rejected() {
+    const ctxas::sass::Insn base = ctxas::sass::parse_insn("IADD3 R6, -R6, 0x1f, RZ").insn;
+    CHECK(base.iadd3_neg_a);
+    CHECK(ctxas::sass::encode(base).ok());  // 单独用：能编
+    ctxas::sass::Insn with_carry_in = base;
+    with_carry_in.carry_in = 0;
+    CHECK(ctxas::sass::encode(with_carry_in).error == ctxas::sass::EncodeError::BadOperandCombo);
+    ctxas::sass::Insn with_carry_out = base;
+    with_carry_out.carry_out = 6;
+    CHECK(ctxas::sass::encode(with_carry_out).error == ctxas::sass::EncodeError::BadOperandCombo);
 }
 
 // 分支解析的用例单独成函数：全塞进 main 会把它顶过 CCN 阈值。

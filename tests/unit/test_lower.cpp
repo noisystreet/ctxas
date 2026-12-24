@@ -2811,6 +2811,49 @@ void check_atom() {
     CHECK(bad[0].find("原子") != std::string::npos);
 }
 
+// 位操作小件（2026-12-24，spike/misc-batch/）：
+//   `neg.s32` → `IADD3 Rd, RZ, -Rs, RZ`（w1 bit31 = 第三源取负）
+//   `not.b32` → `LOP3.LUT Rd, RZ, Rs, RZ, 0x33, !PT`
+//   `popc.b32` → `POPC`；`brev.b32` → `BREV`；`clz.b32` → `FLO.U32` + `IADD3 Rd, -Rd, 0x1f, RZ`
+//   （注意 clz 的 `-Rd` 是**第一源**取负 = w2 的 bit8，与 neg 的 w1 bit31 不是同一位）
+// 外加：**裸名字寄存器**（块作用域 `.reg .s32 temp;`，hacc 的 e2e_atomics 里有）。
+void check_bits() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<5>;
+    .reg .s32 temp;
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    neg.s32 %r2, %r1;
+    not.b32 %r3, %r1;
+    popc.b32 %r4, %r1;
+    clz.b32 %r2, %r1;
+    brev.b32 %r3, %r1;
+    neg.s32 temp, %r1;
+    st.global.u32 [%rd1], temp;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    CHECK(has_text(got, "IADD3 R"));   // neg.s32 → IADD3 Rd, RZ, -Rs, RZ
+    CHECK(has_text(got, ", RZ, -R"));  // 第三源取负（w1 bit31）
+    CHECK(has_text(got, "0x33"));      // not.b32 → LOP3 LUT 0x33
+    CHECK(has_text(got, "POPC R"));
+    CHECK(has_text(got, "BREV R"));
+    CHECK(has_text(got, "FLO.U32 R"));
+    CHECK(has_text(got, ", -R"));  // clz 的第二条：第一源取负（w2 bit8）
+    CHECK(has_text(got, "0x1f"));
+}
+
 }  // namespace
 
 int main() {
@@ -3204,6 +3247,7 @@ int main() {
     check_ldg_nc_and_generic_ld();
     check_mov_f32();
     check_atom();
+    check_bits();
     check_pinned_reg();
     check_call_ret_abi();
     check_device_call_abi();

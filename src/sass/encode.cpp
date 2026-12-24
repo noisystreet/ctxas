@@ -108,6 +108,12 @@ EncodeError validate(const Insn& insn) {
     if (reg_error != EncodeError::None) {
         return reg_error;
     }
+    // `iadd3_neg_a`（第一源取负）只在**普通** IADD3 上量过字节；加上进位形态
+    // （`.X` 的 `carry_in` / 带 `carry_out` 的低半）时 `iadd3_word2` 会把它丢掉
+    // —— 那是静默错值，直接拒（两个位各自量过 ≠ 组合量过）。
+    if (insn.iadd3_neg_a && (insn.carry_in >= 0 || insn.carry_out != 7)) {
+        return EncodeError::BadOperandCombo;
+    }
     return validate_operand(insn);
 }
 
@@ -204,7 +210,8 @@ bool word0_special(const Insn& insn, std::uint32_t& out) {
         {Op::FsetpImm, w0_isetp}, {Op::StE, w0_mem},        {Op::StgE, w0_mem},
         {Op::LdgE, w0_mem},       {Op::StsE, w0_mem},       {Op::LdsE, w0_mem},
         {Op::StlE, w0_mem},       {Op::LdlE, w0_mem},       {Op::LdE, w0_mem},
-        {Op::Atomg, w0_atom},     {Op::AtomgCas, w0_atom},
+        {Op::Atomg, w0_atom},     {Op::AtomgCas, w0_atom},  {Op::Popc, w0_dst_only},
+        {Op::Brev, w0_dst_only},  {Op::Flo, w0_dst_only},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -348,9 +355,13 @@ std::uint32_t imad_word2(const Insn& insn) {
 // 高半用「改字节让 nvdisasm 判定」扫过 0..7（P0..P6 + PT）。
 std::uint32_t iadd3_word2(const Insn& insn) {
     if (insn.carry_in >= 0) {
+        // ⚠️ 这个分支**不看** `iadd3_neg_a`：`.X` 的骨架（0x007fe4ff）里那个位没量过。
+        // 组合形态被 `validate` 挡在门外（`BadOperandCombo`），不会走到这里带 neg_a。
         return 0x007fe4ffu | (static_cast<std::uint32_t>(insn.carry_in) << 23);
     }
-    return 0x07f1e0ffu | (static_cast<std::uint32_t>(insn.carry_out) << 17);
+    // 第一源（Ra）取负 = bit8（0x100）：`IADD3 Rd, -Rd, 0x1f, RZ` → 0x07ffe1ff（ptxas 实测）。
+    const std::uint32_t neg_a = insn.iadd3_neg_a ? 0x100u : 0u;
+    return 0x07f1e0ffu | neg_a | (static_cast<std::uint32_t>(insn.carry_out) << 17);
 }
 
 // 寄存器型的 word2 修饰字，逐 op 实测所得：
@@ -732,6 +743,11 @@ std::uint32_t w2_zero(const Insn&) {  // NOP 与 IABS 的 w2 实测恒 0
     return 0x00000000u;
 }
 
+// FLO.U32 的 w2 = 0x000e0000（ptxas 实测：`FLO.U32 R6, R1` → 0x000fc000 000e0000）。
+std::uint32_t w2_flo(const Insn&) {
+    return 0x000e0000u;
+}
+
 std::uint32_t w2_exit(const Insn&) {  // EXIT 与 BRA 同值
     return kExitBraWord2;
 }
@@ -843,6 +859,10 @@ std::uint32_t word2_for(const Insn& insn) {
         // ── 原子（`atom.global.*` → ATOMG / ATOMG.E.CAS）
         {Op::Atomg, w2_atomg},
         {Op::AtomgCas, w2_atomg},
+        // ── 位操作：popc / brev 的 w2 恒 0；FLO（clz 的第一条）是 0x000e0000
+        {Op::Popc, w2_zero},
+        {Op::Brev, w2_zero},
+        {Op::Flo, w2_flo},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -982,16 +1002,27 @@ std::string format_imad(const Insn& insn) {
 std::string format_iadd3(const Insn& insn) {
     // 第三源的修饰：`-Rb`（减法）/ `~Rb`（64 位减法高半的按位非）。
     const char* const mod = insn.negate ? "-" : (insn.not_b ? "~" : "");
+    // 第一源（Ra）取负：`clz.b32` 的第二条 `IADD3 Rd, -Rd, 0x1f, RZ`（w2 的 bit8）。
+    std::string ra = reg_name(insn.src_tail);
+    if (insn.iadd3_neg_a) {
+        ra = "-" + ra;
+    }
     if (insn.carry_in >= 0) {
-        return "IADD3.X " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + mod +
-               src_of(insn) + ", RZ, P" + std::to_string(insn.carry_in) + ", !PT";
+        return "IADD3.X " + reg_name(insn.dst) + ", " + ra + ", " + mod + src_of(insn) + ", RZ, P" +
+               std::to_string(insn.carry_in) + ", !PT";
     }
     if (insn.carry_out != 7) {
-        return "IADD3 " + reg_name(insn.dst) + ", P" + std::to_string(insn.carry_out) + ", " +
-               reg_name(insn.src_tail) + ", " + mod + src_of(insn) + ", RZ";
+        return "IADD3 " + reg_name(insn.dst) + ", P" + std::to_string(insn.carry_out) + ", " + ra +
+               ", " + mod + src_of(insn) + ", RZ";
     }
-    return "IADD3 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + mod +
-           src_of(insn) + ", RZ";
+    return "IADD3 " + reg_name(insn.dst) + ", " + ra + ", " + mod + src_of(insn) + ", RZ";
+}
+
+// `POPC Rd, Rs` / `BREV Rd, Rs` / `FLO.U32 Rd, Rs` —— 源在 w1（`src2_reg`）、dst 在 w0.byte2。
+// 三个共用（`clz.b32` 的第一条就是 FLO.U32，见 spike/misc-batch/）。
+std::string format_bitop(const Insn& insn) {
+    const char* name = insn.op == Op::Popc ? "POPC " : (insn.op == Op::Brev ? "BREV " : "FLO.U32 ");
+    return std::string(name) + reg_name(insn.dst) + ", " + reg_name(insn.src2_reg);
 }
 
 std::string format_mov_const(const Insn& insn) {
@@ -1167,6 +1198,8 @@ const char* to_string(EncodeError error) {
             return "constant offset must be 4-byte aligned and fit in 26 bits";
         case EncodeError::BadMemOffset:
             return "memory offset must fit in 24 bits";
+        case EncodeError::BadOperandCombo:
+            return "unsupported field combination (e.g. IADD3 -Ra with carry forms)";
     }
     return "unknown";
 }
@@ -1429,6 +1462,9 @@ bool to_string_special(const Insn& insn, std::string& out) {
         {Op::FmulReg, format_fp_arith},
         {Op::Atomg, format_atomg},
         {Op::AtomgCas, format_atomg},
+        {Op::Popc, format_bitop},
+        {Op::Brev, format_bitop},
+        {Op::Flo, format_bitop},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {

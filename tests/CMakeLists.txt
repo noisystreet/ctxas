@@ -155,6 +155,15 @@ add_test(NAME u32_atom_cas_e2e
             $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_atom_cas.ptx" 10 94)
 set_tests_properties(u32_atom_cas_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
+# 位操作小件（2026-12-24，spike/misc-batch/）：not / popc / clz / brev / neg.s32 全在这条里。
+# n=10 → out[0] = popc(~n)=30 + clz(n)=28 + (brev(n)>>24)=80 + neg(neg(n))=10 = **148**。
+add_test(NAME u32_bits_e2e
+    COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_bits.ptx" 10 148)
+# 本用例 17 条 > 默认容器的 16 槽 → 用 mov_pred_cont.cu（同签名、体更长）。
+set_tests_properties(u32_bits_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300
+    ENVIRONMENT "CTXAS_E2E_CONTAINER=${CTXAS_CASES}/mov_pred_cont.cu")
+
 # 64 位乘法（mul.wide.s32 → IMAD.WIDE）：out[0] = low32(n * 5)，n=7 → 35。
 # 顺带钉住「64 位目的必须偶数对齐」—— 奇数起始的 R5:R6 实测 sync 700。
 # 守卫谓词（`@%p bra`）：ISETP 写谓词 → 紧接着的 BRA 读它当守卫。
@@ -207,7 +216,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 58)
+            $<TARGET_FILE:ctxas> --baseline 60)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。

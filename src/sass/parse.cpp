@@ -272,8 +272,14 @@ void find_lut(const std::vector<std::string>& ops, Insn& insn) {
 // 否则（`MOV Rd, c[...]`）byte3 为 0。
 void parse_dst_and_tail(const std::vector<std::string>& ops, Insn& insn) {
     insn.dst = parse_reg(ops[0]);
-    const int tail = ops.size() > 1 ? parse_reg(ops[1]) : -1;
-    insn.src_tail = tail >= 0 ? tail : 0;
+    // `IADD3 Rd, -Ra, …`：第一源（Ra）可以是负的（`clz.b32` 的第二条，w2 的 bit8）。
+    std::string tail = ops.size() > 1 ? ops[1] : std::string();
+    if (!tail.empty() && tail[0] == '-') {
+        insn.iadd3_neg_a = true;
+        tail = tail.substr(1);
+    }
+    const int reg = tail.empty() ? -1 : parse_reg(tail);
+    insn.src_tail = reg >= 0 ? reg : 0;
 }
 
 // `ULDC.64 UR4, c[0x0][0x118]`：目标是 uniform register，源一定是常量 bank。
@@ -1101,6 +1107,26 @@ ParseResult parse_frnd(const std::string& mnemonic, const std::string& operands)
     return result;
 }
 
+// `POPC Rd, Rs` / `BREV Rd, Rs` / `FLO.U32 Rd, Rs` —— 两个操作数，源在 w1（`src2_reg`）、
+// dst 在 w0.byte2（2026-12-24 实测，spike/misc-batch/）。三者的差别只在 opcode + w2。
+ParseResult parse_unary_w1(const std::string& mnemonic, const std::string& operands) {
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    if (ops.size() != 2) {
+        return result;
+    }
+    Insn insn;
+    insn.op = mnemonic == "POPC" ? Op::Popc : (mnemonic == "BREV" ? Op::Brev : Op::Flo);
+    insn.dst = parse_reg(ops[0]);
+    insn.src2_reg = parse_reg(ops[1]);
+    if (insn.dst < 0 || insn.src2_reg < 0) {
+        return result;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
 // 助记符按 `.` 切段：`ATOMG.E.ADD.F32.FTZ.RN.STRONG.GPU` → 8 段。
 std::vector<std::string> split_dots(const std::string& s) {
     std::vector<std::string> parts;
@@ -1215,10 +1241,11 @@ ParseResult parse_atomg(const std::string& mnemonic, const std::string& operands
 bool parse_by_table(const std::string& mnemonic, const std::string& operands, ParseResult& out) {
     using Fn = ParseResult (*)(const std::string&, const std::string&);
     static const std::pair<const char*, Fn> kTable[] = {
-        {"I2F", parse_i2f},     {"SHF.R", parse_shfr}, {"SHF.L.W", parse_shfr},
-        {"IMNMX", parse_imnmx}, {"FFMA", parse_ffma},  {"IABS", parse_iabs},
-        {"SEL", parse_sel},     {"FSEL", parse_sel},   {"PRMT", parse_prmt},
-        {"F2I", parse_f2i},     {"FRND", parse_frnd},  {"ATOMG", parse_atomg},
+        {"I2F", parse_i2f},       {"SHF.R", parse_shfr},    {"SHF.L.W", parse_shfr},
+        {"IMNMX", parse_imnmx},   {"FFMA", parse_ffma},     {"IABS", parse_iabs},
+        {"SEL", parse_sel},       {"FSEL", parse_sel},      {"PRMT", parse_prmt},
+        {"F2I", parse_f2i},       {"FRND", parse_frnd},     {"ATOMG", parse_atomg},
+        {"POPC", parse_unary_w1}, {"BREV", parse_unary_w1}, {"FLO.U32", parse_unary_w1},
     };
     for (const auto& [prefix, fn] : kTable) {
         if (mnemonic.rfind(prefix, 0) == 0) {
