@@ -171,3 +171,22 @@ bit14..16 / bit20..25）；反向验证：把 `word3_for` 里合并 wbar/wait �
    说明 `I2F` 这类转换指令不是「固定延迟 + stall」能覆盖的；**要么它要 scoreboard 但
    我们放的位置不对，要么还有别的机制**。在查清之前：凡含 `I2F` 的链都只能靠
    **stall 0**（等一切）兜底 —— 即**不能把这类指令的 stall 抬起来**。
+
+## 9. 把 4/5 拍写进模型（2026-12 续 3）
+
+`apply_wait_model` 现在除了谓词 RAW（4 拍），也管**寄存器 RAW**：
+
+- `register_latency(op)`：**只给量过的族**（§8）——整数管线（`IADD3` / `LOP3` / `SHF` /
+  `IMNMX` / `SEL` / `PRMT` / `IMAD.*` / `IABS`）**5 拍**、`FMUL` **4 拍**；
+  其余 **0 = 不动**（默认 stall 0 = 等到一切，安全）。
+  ⚠️ **`I2F` 不在表里**（§8 第 3 条：任何 stall 都盖不住）。
+- 判定：`writes_gpr(a)`（谓词/UR/无操作数/分支/访存读不算）× `scoreboard_uses(b)` 里有
+  `a.dst` → 目标总拍数；再减去该 op 的基准 stall（ISETP/FSETP 自带 2，其余 0）= `stall_extra`。
+- 判据：单测 `test_wait_model`（相邻整数 RAW → `stall_extra=5`；无依赖的一对 → 0）。
+
+**这次有了数值判据**（上一轮还写着「缺 scoreboard 抓不到」——那是因为 stall 全是 0）：
+反向验证把 `IADD3`/`LOP3` 的 5 改成 4 → **3 条真机 e2e 红**
+（`u32_device_call_e2e` / `u32_fsetp_e2e` / `u32_mullo_e2e`）+ `test_sass_encode` 红 → 回滚绿。
+
+剩下没覆盖的（下一步）：`FADD`/`FFMA`/`I2F`/`F2I`/`FRND` 的延迟没量 —— 它们现在**不抬 stall**
+（= 仍走「等到一切」，安全但慢）；`I2F` 那条还挡着（`spike/wait-model` §8 第 3 条）。

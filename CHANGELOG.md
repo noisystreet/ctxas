@@ -22,6 +22,15 @@
 
 ### Fixed
 
+- **等待模型扩到寄存器 RAW（4/5 拍）**（2026-12 续）——`register_latency(op)`：整数管线
+  （IADD3 / LOP3 / SHF / IMNMX / SEL / PRMT / IMAD.* / IABS）**5 拍**、`FMUL` **4 拍**，
+  **没量过的一律 0（不动）**；`apply_wait_model` 先看谓词 RAW（`kPredReadStall`=4，按总拍数
+  记），再看寄存器 RAW（`writes_gpr(a)` × b 读 `a.dst`），减去基准 stall 得 `stall_extra`。
+  单测 `test_wait_model` 扩了寄存器 RAW 的正反两条。
+  ✅ **反向验证**：把 IADD3/LOP3 的 5 改 4 → 3 条真机 e2e 红（`u32_device_call` /
+  `u32_fsetp` / `u32_mullo`）+ 单测红 → 回滚绿 —— 这次**有数值判据**了
+  （stall 不再是 0，模型错了 e2e 就红）。
+  ⚠️ `I2F` 不在表里（实测任何 stall ≤15 都盖不住，见 `spike/wait-model/` §8）。
 - **守卫谓词 + scoreboard（`wbar` + `wait` 掩码）**（2026-12 续）——
   ① 新 e2e `u32_bra_guard_{hit,miss}_e2e`（`tests/cases/min_bra_guard.ptx`）：
   **sm_89 上守卫谓词 stall 2 就够**（与「谓词当数据读」不同，那要 4）；

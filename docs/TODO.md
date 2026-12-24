@@ -173,6 +173,16 @@
 > **「缺哪些」看 [instruction-gaps.md](instruction-gaps.md)**（2026-12-22 登记：39 类 / 333 处，
 > 脚本 `tests/scripts/lower_gaps.py`）。本节只留「阻塞第一条」的口径与逐条落地记录。
 
+> **本轮（2026-12 续 3，把 4/5 拍写进 `apply_wait_model` 的寄存器 RAW）**：
+> `register_latency(op)` 查表 —— 整数管线 **5** 拍、`FMUL` **4** 拍、**没量过的一律 0（不动）**；
+> `needed_stall(a, b)` 判「谓词 RAW（4 拍）/ 寄存器 RAW（`writes_gpr(a)` × `b` 读 `a.dst`）」，
+> 减去基准 stall（ISETP/FSETP=2）得 `stall_extra`。`kWaitsAfterPred` 改名 `kPredReadStall`
+> （改按**总拍数**记，4）。`make check` 仍 70/70。
+> **✅ 这次有数值判据了**：把 `IADD3`/`LOP3` 的 5 改 4 → 3 条真机 e2e 红
+> （`u32_device_call` / `u32_fsetp` / `u32_mullo`）+ 单测红 → 回滚绿。
+> 还没量/没抬的：`FADD` / `FFMA` / `I2F` / `F2I` / `FRND`（都不抬 → 仍安全但慢）；
+> `I2F` 那条**不能**抬（任何 stall 都盖不住，§8）。
+
 > **本轮（2026-12 续 2，stall 拍数实测）**：**只做测量**，代码没动（`make check` 70/70）。
 > 用临时 `CTXAS_FORCE_STALL=<n>` 旋钮 + 真机 e2e 量（用例 `spike/wait-model/dep_*.ptx`）：
 > - ✅ **`stall 0` = 「等到一切都就绪」在本机 sm_89 上确认**（所有用例 n=0 都对）——
