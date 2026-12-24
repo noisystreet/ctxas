@@ -18,7 +18,7 @@
 | [`imnmx`](imnmx/README.md) | `IMNMX`：w2 的 `0x04000000` = max、`0x200` = 有符号；字段与 IADD3 同套 | `sh probe.sh` |
 | [`atom`](atom/README.md) | `ATOMG` = 0x79a8（`w2 = 0x081ee1c4 \| op<<23 \| type<<9`）、`CAS` = 0x73a9（w2 低字节是新值）；无立即数槽；generic atom 是重试循环（不做） | `sh probe.sh` |
 | [`misc-batch`](misc-batch/README.md) | `POPC` 0x7309 / `BREV` 0x7301 / `FLO.U32` 0x7300（w2 0x000e0000）；`clz` = FLO + `IADD3 Rd,-Rd,0x1f`（**第一源**取负 = w2 bit8）；`neg.s32` = IADD3 三源取负（w1 bit31）；`not.b32` = LOP3 LUT 0x33；**`mul.lo.s64` 是 6 条、不是一条** | `sh probe.sh` |
-| [`wmma`](wmma/README.md) | `wmma.mma` → **2 条 `HMMA.16816.F32`**（0x723c、w2 = 0x1800|Rc、操作数 4/2 连号组）+ `WARPSYNC`；fragment 映射已钉死（A 用 a0..a3 …）；**mma 已落地**（codec + lower + 分配器组，真机与 ptxas 逐字一致）；`wmma.load/store` 是 lane 展开（不是 LDSM）→ 下一轮 | `sh probe.sh` / `python3 cmp_sem.py` |
+| [`wmma`](wmma/README.md) | **全落地**：`mma` → `WARPSYNC` + 2 条 `HMMA`；`load/store` 是 lane 展开（4 条 `LD.E` / `.64`） | `cmp_wmma_prod.py` |
 | [`movpred`](movpred/README.md) | ISETP 的**合并谓词**在 w2 的 bit23..25（7 = PT）、bit26 取反 → `mov.pred` 三种形态的编法 | `python3 probe.py` |
 | [`add64`](add64/README.md) | 64 位加法：低半 `IADD3 Rd, Pn, …` 写进位、高半 `IADD3.X …, Pn, !PT` | `sh probe.sh` |
 | [`mul-wide`](mul-wide/README.md) | `mul.wide` → `IMAD.WIDE[.U32]`：signed/unsigned 只差 w2 的 bit 9 | `sh probe.sh` |

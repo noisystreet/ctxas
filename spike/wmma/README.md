@@ -112,3 +112,38 @@ sh probe.sh        # → wmma-sass.txt
 
 - `wmma.load` / `wmma.store` 的 **lane 展开**（4 类 layout × f16/f32）+ `LEA` / `LEA.HI.X`；
 - 因此覆盖率**没动**（仍 60/86）—— 产物卡在 `wmma.load.a` 上，不在 mma。
+
+## 2026-12-25 下半：`wmma.load` / `wmma.store` 落地（覆盖率 60 → 63 / 86）
+
+探针：`ld_a.ptx` / `ld_b.ptx` / `ld_c.ptx` / `st_d.ptx`（各一条 wmma 访存语句，ptxas
+`-arch=sm_89`）。三种形态统一成「**lane 地址 + 4 个子块**」：
+
+```
+addr = base + ((lane>>2)*8 + (lane&3)) * stride        # f16 stride=4、f32 stride=8
+  S2R SR_LANEID → LOP3 (&3) → SHF.R (>>2) → IMAD (×8 + 另一支) → IMAD.WIDE.U32 (×stride + base)
+```
+
+| 形态 | 4 个子块的偏移 | 指令 |
+| --- | --- | --- |
+| `a.row f16` | 0 / 0x100 / 0x10 / 0x110 | 4 × `LD.E`，**后 4 个寄存器 = 前 4 个的重复** |
+| `b.col f16` | 0 / 0x10 / 0x100 / 0x110 | 4 × `LD.E`（同样重复） |
+| `c.row f32` | 0 / 0x200 / 0x20 / 0x220 | 4 × `LD.E.64`（成对） |
+| `d.row f32` | 同 c | 4 × `ST.E.64`（成对） |
+
+**与 ptxas 不同的地方（语义等价，不改判定）**：ptxas 用 `LEA` / `LEA.HI.X` 把偏移加到
+参数指针上；我们换成 **`IMAD.WIDE.U32`（第三源 Rc = base 那对寄存器）** —— 少两条指令，
+而且不用新造 `LEA` 编码。代价：`IMAD.WIDE` 得支持非 RZ 的 Rc（w2 低字节，实测 0x078e0002）。
+
+**新增的编码**（`tests/golden/sass/wmma.txt` 后 10 行，字节对 ptxas -hex）：
+
+- `LD.E.64` w2 = 0x0c101b00（u32 的 0x0c101900 | 0x200）、`ST.E.64` w2 = 0x0c101b04；
+- `IMAD.WIDE.U32 Rd, Ra, imm, Rc`：Rc 在 w2 低字节；
+- `S2R Rd, SR_LANEID`（SR 编号 0）+ lower 的 `%laneid` 表项。
+
+**分配器**：`note_group` 做了**合并/去重** —— f32 的成对 2 连号（`c0,c1` 之类）会先被
+`wmma.load.c` 记下，随后 HMMA 的 4 连号组把它们吞掉；不合并就会两个组各自占号、互相踩。
+
+**真机语义对照**（`cmp_wmma_prod.py`）：hacc 的**真产物** `e2e_wmma.ptx`（load a/b/c + mma +
+store d，4 个 u64 参数）走 ctxas 与 ptxas，16×16 的 D（256 字）**逐字一致**。
+（`rebuild-cubin` 要求 `.text` 同尺寸 → 用一个 80 条 `add` 的 stub、`ptxas --opt-level=0` 撑到
+112 条，`--regcount=64`。）

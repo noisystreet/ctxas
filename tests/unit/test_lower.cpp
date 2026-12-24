@@ -2917,6 +2917,68 @@ void check_wmma() {
     CHECK(sync_at < got.size() && got[sync_at + 1].rfind("HMMA", 0) == 0);  // WARPSYNC 在前
 }
 
+// `wmma.load` / `wmma.store` 的展开（2026-12-25，spike/wmma/）：
+//   lane 地址 = base + ((lane>>2)*8 + (lane&3)) * stride（S2R → &3 / >>2 → IMAD → IMAD.WIDE）
+//   f16（a.row / b.col）→ 4 条 `LD.E` + 4 条**重复**的 MOV（后 4 个 = 前 4 个）
+//   f32（c.row / d.row）→ 4 条 `LD.E.64` / `ST.E.64`（成对，目的/源是 2 连号的偶数号）
+void check_wmma_mem() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u64 k_param_1)
+{
+    .reg .b64 %rd<3>;
+    .reg .b32 %r<17>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u64 %rd2, [k_param_1];
+    wmma.load.a.sync.aligned.row.m16n16k16.f16 {%r1, %r2, %r3, %r4, %r5, %r6, %r7, %r8}, [%rd1];
+    wmma.load.c.sync.aligned.row.m16n16k16.f32 {%r9, %r10, %r11, %r12, %r13, %r14, %r15, %r16}, [%rd1];
+    wmma.store.d.sync.aligned.row.m16n16k16.f32 [%rd2], {%r9, %r10, %r11, %r12, %r13, %r14, %r15, %r16};
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    CHECK(has_text(got, "S2R R"));
+    CHECK(has_text(got, "SR_LANEID"));
+    CHECK(has_text(got, "0x8, R"));         // IMAD off, hi, 0x8, low
+    CHECK(has_text(got, "IMAD.WIDE.U32"));  // addr = off*stride + base
+    CHECK(has_text(got, "LD.E R"));         // f16 的 4 条
+    CHECK(has_text(got, "LD.E.64 R"));      // f32 的 4 条（成对）
+    CHECK(has_text(got, "ST.E.64 ["));      // store 的 4 条（成对）
+    CHECK(has_text(got, "+0x100"));         // a.row 的第二个子块
+    CHECK(has_text(got, "+0x110"));
+    CHECK(has_text(got, "+0x200"));  // c.row / d.row 的第二个子块
+    int ld32 = 0, ld64 = 0, st64 = 0, wide = 0, dup = 0;
+    for (const std::string& line : got) {
+        if (line.rfind("LD.E R", 0) == 0) {
+            ++ld32;
+        }
+        if (line.rfind("LD.E.64 R", 0) == 0) {
+            ++ld64;
+        }
+        if (line.rfind("ST.E.64 [", 0) == 0) {
+            ++st64;
+        }
+        if (line.rfind("IMAD.WIDE.U32", 0) == 0) {
+            ++wide;
+        }
+        // 不算函数头那条 `IMAD.MOV.U32 R1, RZ, RZ, c[0x0][0x28]`（栈指针）
+        if (line.rfind("IMAD.MOV.U32 R", 0) == 0 && line.find("c[0x0]") == std::string::npos) {
+            ++dup;
+        }
+    }
+    CHECK(ld32 == 4);  // wmma.load.a 的 4 个子块
+    CHECK(ld64 == 4);  // wmma.load.c 的 4 个（成对）
+    CHECK(st64 == 4);  // wmma.store.d 的 4 个（成对）
+    CHECK(wide == 3);  // 三条 wmma 语句各一条 lane 地址
+    CHECK(dup == 4);   // f16 的 4 条重复搬运
+}
+
 void check_bits() {
     const std::string ptx = R"PTX(
 .version 7.0
@@ -3349,6 +3411,7 @@ int main() {
     check_atom();
     check_bits();
     check_wmma();
+    check_wmma_mem();
     check_pinned_reg();
     check_call_ret_abi();
     check_device_call_abi();

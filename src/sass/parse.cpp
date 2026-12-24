@@ -386,6 +386,33 @@ bool parse_carry_forms(const std::string& mnemonic, const std::vector<std::strin
 // 专属操作数布局（命中就不走 find_source）：
 //   IADD3 的带进位形态（parse_carry_forms）/ 通用 `IMAD Rd, Ra, Rb, Rc`（parse_imad_operands）。
 // 抽出来压 parse_reg_insn 的 CCN（加 IMAD 后它到了 11）。
+// `IMAD.WIDE[.U32] Rd, Ra, Rb|imm, Rc` —— 第三源 Rc 是 **64 位加数**（在 w2 低字节），
+// 实测：`IMAD.WIDE.U32 R2, R5, 0x8, R2` → w2 = 0x078e0002（spike/wmma/ ld_a）。
+bool parse_wide_operands(const std::vector<std::string>& ops, Insn& insn) {
+    if (ops.size() < 4) {
+        return false;
+    }
+    const int ra = parse_reg(ops[1]);
+    const int rc = parse_reg(ops[3]);
+    if (ra < 0 || rc < 0) {
+        return false;
+    }
+    insn.src_tail = ra;
+    insn.rc_reg = rc;
+    const int rb = parse_reg(ops[2]);
+    if (rb >= 0) {
+        insn.src2_reg = rb;
+        return true;
+    }
+    std::uint32_t imm = 0;
+    if (!parse_hex(ops[2], imm)) {
+        return false;
+    }
+    insn.imm = imm;
+    insn.imm_is_const = false;
+    return true;
+}
+
 bool parse_special_forms(const std::string& mnemonic, const std::vector<std::string>& ops,
                          Insn& insn) {
     if (insn.op == Op::Iadd3) {
@@ -393,6 +420,9 @@ bool parse_special_forms(const std::string& mnemonic, const std::vector<std::str
     }
     if (insn.op == Op::ImadImm) {
         return parse_imad_operands(ops, insn);
+    }
+    if (insn.op == Op::ImadWide) {
+        return parse_wide_operands(ops, insn);
     }
     return false;
 }

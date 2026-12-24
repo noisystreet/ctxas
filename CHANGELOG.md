@@ -7,6 +7,17 @@
 
 ### Added
 
+- **wmma 第 3 步（完）：`wmma.load` / `wmma.store` 的 lane 展开**（2026-12-25，`spike/wmma/`）——
+  覆盖率 **60 → 63 / 86（73%）**（wmma 族 7 个产物全过）。三种形态都是「lane 地址 + 4 个子块访存」：
+  `S2R SR_LANEID` → `&3` / `>>2` → `IMAD`（×8 + 另一支）→ `IMAD.WIDE.U32`（×stride + base）→
+  `a.row f16` 4 条 `LD.E`（偏移 0 / 0x100 / 0x10 / 0x110，**后 4 个寄存器 = 前 4 个的重复**）、
+  `b.col f16` 4 条 `LD.E`（0 / 0x10 / 0x100 / 0x110）、`c.row f32` 4 条 `LD.E.64`、
+  `d.row f32` 4 条 `ST.E.64`（f32 成对，偏移 0 / 0x200 / 0x20 / 0x220）。
+  **编码新增**：`LD.E.64` 0x0c101b00、`ST.E.64` 0x0c101b04（宽度 = w2 | 0x200）、`IMAD.WIDE` 的 Rc
+  （64 位加数，w2 低字节）、`%laneid` → SR 0。**分配器**：`note_group` 合并/去重（f32 的 2 连号 pair
+  被 HMMA 的 4 连号组吞掉）。**真机语义对照**（`spike/wmma/cmp_wmma_prod.py`）：hacc 的 `e2e_wmma.ptx`
+  走 ctxas 与 ptxas，16×16 的 D（256 字）**逐字一致**。`make check` 74/74（`lower_coverage` 基线 60 → 63）。
+
 - **wmma 第 2 步：`wmma.mma` 落地**（2026-12-25，`spike/wmma/`）—— `wmma.mma…m16n16k16.f32.f32`
   → **`WARPSYNC 0xffffffff` + 2 条 `HMMA.16816.F32`**（`Op::Hmma = 0x723c`、`w2 = 0x1800 | Rc`、
   `Op::Warpsync = 0x7948`，`tests/golden/sass/wmma.txt` 5 行）。fragment 映射钉死：

@@ -305,11 +305,13 @@
 > - **疑似解析缺陷（不是「缺指令」）**：`e2e_sync_red`（立即数被当成虚拟寄存器）、
 >   `e2e_logical_ptr`（`%SP`）—— 先看一眼再定。
 >
-> **下一步顺序（2026-12-25，**wmma.mma 已落地之后**）**：`wmma` 的**剩下一半** —— 7 / 32，+3
-> （[`spike/wmma/`](../spike/wmma/README.md) 已把映射钉死；`wmma.mma` → `WARPSYNC` + **2 条 `HMMA.16816.F32`**
-> 已进 codec + lower + 分配器「组」，真机与 ptxas --opt-level=0 **256 字逐字一致**）：
-> `wmma.load` / `wmma.store` **不是 LDSM**（lane 展开的 `LD.E`/`ST.E.64`，要 `LEA` + `SR_LANEID` 数学）→
-> `cp.async`（2，hacc 侧 C16 已落地的内建，编不过就是回归面）→
+> **下一步顺序（2026-12-25，**wmma 全落地之后**）**：`cp.async`（2，hacc 侧 C16 已落地的内建，编不过就是回归面）→
+> `%rs<N>` 16 位寄存器（7 / 19，级联）→ 其余小件（`selp.u16` / `ld.global.u16` /
+> `ld.local.s8` / `mul.rn.f32` 立即数 / `and.b64` / `setp.*.s64` 立即数 …）。
+> ✅ **wmma 族（7 / 32，+3）2026-12-25 全部落地**：`wmma.mma` → `WARPSYNC` + 2 条 `HMMA.16816.F32`；
+> `wmma.load/store` 是 **lane 展开**（`S2R SR_LANEID` → `&3`/`>>2` → `IMAD` → `IMAD.WIDE` 加 base →
+> 4 条 `LD.E` / `LD.E.64` / `ST.E.64`）；真机与 ptxas 的 cubin 逐字一致（`spike/wmma/cmp_wmma_prod.py`）；
+> 覆盖率 **60 → 63 / 86（73%）**。
 > `%rs<N>` 16 位寄存器（7 / 19，级联）→ 其余小件（`selp.u16` / `ld.global.u16` /
 > `ld.local.s8` / `mul.rn.f32` 立即数 / `and.b64` / `setp.*.s64` 立即数 …）。
 > ⚠️ **`mul.lo.s64` 不是小件** —— ptxas 拿 3×`IMAD.WIDE.U32` + `IADD3`/`IADD3.X` 约 6 条展开

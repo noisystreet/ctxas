@@ -338,6 +338,20 @@ class Emitter {
     bool wmma_regs(const std::vector<std::vector<std::string>>& names,
                    std::vector<std::vector<int>>& regs, std::string& why);
     bool wmma_groups(const std::vector<std::vector<std::string>>& names, std::string& why);
+    // wmma.load / wmma.store 的展开（lane 地址 + 4 子块访存；f32 成对 = LD.E.64 / ST.E.64）。
+    bool emit_wmma_mem(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why);
+    bool wmma_mem_addr(const std::vector<Token>& t, std::size_t lb, std::size_t end, int& base,
+                       std::string& why);
+    bool wmma_mem_frag(const std::vector<Token>& t, std::size_t ob, std::size_t end, bool store,
+                       std::vector<std::string>& names, std::vector<int>& frag, std::string& why);
+    bool wmma_lane_addr(int base, std::uint32_t stride, int& addr, std::string& why);
+    void wmma_dup(std::vector<int>& frag);
+    void wmma_slots(const std::vector<int>& frag, int addr, bool paired, bool store,
+                    const std::uint32_t* offsets);
+    bool wmma_note_pairs(const std::vector<std::string>& names, std::string& why);
+    // 记一个「连号组」（注册名 → range_key），与旧组合并/去重。
+    bool note_group(const std::vector<std::string>& names, std::string& why);
     bool emit_bitop(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                     std::string& why);
     // `mul.lo.s32` 的三操作数形态（IMAD + RZ，与 mad 同一条指令）。

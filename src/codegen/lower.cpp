@@ -998,7 +998,7 @@ int Emitter::reg_of(const std::string& tok, std::string& why, bool is_def) {
 // SR_TID.X/.Y/.Z 与 SR_CTAID.X/.Y/.Z 之间切换。
 bool special_reg_num(const std::string& name, std::uint8_t& out) {
     static const std::pair<const char*, std::uint8_t> kMap[] = {
-        {"%tid.x", 0x21},   {"%tid.y", 0x22},   {"%tid.z", 0x23},
+        {"%laneid", 0x00},  {"%tid.x", 0x21},   {"%tid.y", 0x22},   {"%tid.z", 0x23},
         {"%ctaid.x", 0x25}, {"%ctaid.y", 0x26}, {"%ctaid.z", 0x27},
     };
     for (const auto& [n, v] : kMap) {
@@ -2015,6 +2015,8 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
         {"brev.", &Emitter::emit_bitop},
         {"clz.", &Emitter::emit_bitop},
         // `wmma.mma.sync.aligned.row.col.m16n16k16.f32.f32` → WARPSYNC + 2 条 HMMA（2026-12-25）。
+        {"wmma.load.", &Emitter::emit_wmma_mem},
+        {"wmma.store.", &Emitter::emit_wmma_mem},
         {"wmma.", &Emitter::emit_wmma_mma},
         // `atom.global.*` → ATOMG / ATOMG.E.CAS（2026-12-24，spike/atom/）。
         {"atom.", &Emitter::emit_atom},

@@ -354,8 +354,11 @@ std::uint32_t word1_for(const Insn& insn) {
 // IMAD 家族（IMAD.MOV / IMAD.WIDE）共用 0x078e00ff 骨架。
 // **IMAD.WIDE 的有符号档多一个 bit 9**（实测 0x078e02ff vs 0x078e00ff）。
 std::uint32_t imad_word2(const Insn& insn) {
-    if (insn.op == Op::ImadWide && !insn.wide_unsigned) {
-        return kImadLop3Word2 | 0x200u;
+    // IMAD.WIDE 的第三源（Rc，64 位加数）在 w2 的低字节（实测 0x078e0002，Rc=R2）。
+    if (insn.op == Op::ImadWide) {
+        const std::uint32_t rc =
+            (insn.rc_reg >= 0) ? static_cast<std::uint32_t>(insn.rc_reg) : 0xffu;
+        return (kImadLop3Word2 & ~0xffu) | rc | (insn.wide_unsigned ? 0u : 0x200u);
     }
     return kImadLop3Word2;
 }
@@ -436,12 +439,16 @@ std::uint32_t w2_mem_ldg(const Insn& insn) {
 }
 
 // generic `LD.E`：w2 与 LDG.E 差 byte2（0x10 vs 0x1e）。
-std::uint32_t w2_mem_generic_ld(const Insn&) {
-    return 0x0c101900u;
+// 宽度：`LD.E.64` 实测 0x0c101b00（u32 的 0x0c101900 加 0x200，spike/wmma/ ld_c）。
+std::uint32_t w2_mem_generic_ld(const Insn& insn) {
+    return insn.width == MemWidth::U64 ? 0x0c101b00u : 0x0c101900u;
 }
 
 // STG.E / ST.E：u8 一档、u32 一档（宽度标志在 byte1，实测 u32 = 0x19、u8 = 0x11）。
 std::uint32_t w2_mem_stg(const Insn& insn) {
+    if (insn.width == MemWidth::U64) {
+        return kStgWord2U32 | 0x200u;  // `ST.E.64` = 0x0c101b04（spike/wmma/ st_d）
+    }
     return insn.width == MemWidth::U8 ? kStgWord2U8 : kStgWord2U32;
 }
 
@@ -1006,7 +1013,8 @@ std::string format_fp_arith(const Insn& insn) {
 std::string format_imad(const Insn& insn) {
     if (insn.op == Op::ImadWide) {
         return std::string("IMAD.WIDE") + (insn.wide_unsigned ? ".U32" : "") + " " +
-               reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + src_of(insn) + ", RZ";
+               reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " + src_of(insn) + ", " +
+               reg_name(insn.rc_reg);
     }
     // 通用 `IMAD Rd, Ra, Rb, Rc`：ImadImm（Rb 立即数）或 Ra/Rb 不是 RZ 的 ImadMovReg。
     if (insn.op == Op::ImadImm || insn.src_tail != kRz || insn.src2_reg >= 0) {
