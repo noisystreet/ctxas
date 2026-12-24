@@ -189,8 +189,17 @@ void test_wait_model() {
     CHECK(enc.ok());
     CHECK(((word_of(enc, 3) >> 9) & 0xfu) == 4u);  // 基准 2 + 2
 
-    const Insn c = ctxas::sass::parse_insn("IADD3 R1, R2, R3, RZ").insn;
-    std::vector<Insn> plain{c, c};
+    // ② 寄存器 RAW（2026-12 续）：整数管线 **5 拍**（实测，spike/wait-model §8）。
+    //    `IADD3 R1, R2, R3, RZ` → `IADD3 R4, R1, R5, RZ`（后者读 R1）→ 前一条 stall_extra=5。
+    const Insn w = ctxas::sass::parse_insn("IADD3 R1, R2, R3, RZ").insn;
+    const Insn r = ctxas::sass::parse_insn("IADD3 R4, R1, R19, RZ").insn;
+    std::vector<Insn> dep{w, r};
+    ctxas::sass::apply_wait_model(dep);
+    CHECK(dep[0].stall_extra == 5);
+    // ③ 无依赖的一对（读的寄存器不是它写的）→ 一个字都不改。
+    const Insn x = ctxas::sass::parse_insn("IADD3 R1, R2, R3, RZ").insn;
+    const Insn y = ctxas::sass::parse_insn("IADD3 R4, R5, R6, RZ").insn;
+    std::vector<Insn> plain{x, y};
     ctxas::sass::apply_wait_model(plain);
     CHECK(plain[0].stall_extra == 0);
     test_scoreboards();

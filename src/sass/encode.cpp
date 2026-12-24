@@ -425,9 +425,144 @@ std::uint32_t word3_for(const Insn& insn) {
     return (base & ~(0xfu << kStallShift)) | (stall << kStallShift);
 }
 
-// 谓词 RAW（相邻）需要给**前一条**多长的 stall：实测 1 拍不够、2 拍起就稳定通过
-// （min_shared64.ptx：ISETP 基准 stall=2 → 抬到 4）。见 spike/wait-model/ 的扫描表。
-inline constexpr std::uint8_t kWaitsAfterPred = 2;
+namespace {
+
+bool is_load_op(Op op) {
+    return op == Op::LdgE || op == Op::LdE || op == Op::LdsE || op == Op::LdlE;
+}
+
+// 「可能被读」的寄存器号（**保守超集**：多算只会多等，少算就会读到旧值）。
+void scoreboard_uses(const Insn& insn, std::vector<int>& out) {
+    const int cand[] = {insn.src_tail, insn.addr_reg, insn.src2_reg, insn.rc_reg, insn.dst};
+    for (int r : cand) {
+        if (r >= 0 && r < kRz) {
+            out.push_back(r);
+        }
+    }
+}
+
+// 这条指令**写**了哪些寄存器（只有访存读；64 位宽是成对的两个号）。
+void scoreboard_defs(const Insn& insn, std::vector<int>& out) {
+    if (!is_load_op(insn.op)) {
+        return;
+    }
+    out.push_back(insn.dst);
+    if (insn.width == MemWidth::U64) {
+        out.push_back(insn.dst + 1);
+    }
+}
+
+// ③ 这条指令读了某个屏障盖着的寄存器 → 把那位放进它的 wait_mask。
+void scoreboard_mark(Insn& in, const bool* busy, const std::vector<int>* covered) {
+    std::vector<int> uses;
+    scoreboard_uses(in, uses);
+    for (int k = 0; k < 6; ++k) {
+        if (!busy[k]) {
+            continue;
+        }
+        const bool hit = std::any_of(uses.begin(), uses.end(), [&](int r) {
+            return std::find(covered[k].begin(), covered[k].end(), r) != covered[k].end();
+        });
+        if (hit) {
+            in.wait_mask = static_cast<std::uint8_t>(in.wait_mask | (1u << k));
+        }
+    }
+}
+
+// ② 给访存读占一个屏障号；6 个都在飞就先等全部、再从 0 号复用（保守但简单）。
+void scoreboard_assign(Insn& in, bool* busy, std::vector<int>* covered) {
+    std::vector<int> defs;
+    scoreboard_defs(in, defs);
+    if (defs.empty()) {
+        return;
+    }
+    int k = -1;
+    for (int j = 0; j < 6; ++j) {
+        if (!busy[j]) {
+            k = j;
+            break;
+        }
+    }
+    if (k < 0) {
+        in.wait_mask = static_cast<std::uint8_t>(in.wait_mask | 0x3fu);
+        for (int j = 0; j < 6; ++j) {
+            busy[j] = false;
+            covered[j].clear();
+        }
+        k = 0;
+    }
+    busy[k] = true;
+    covered[k] = defs;
+    in.wbar = static_cast<std::uint8_t>(k);
+}
+
+// ④ 屏障盖着的寄存器都过了「最后一次被读」→ 释放这个号。
+void scoreboard_release(std::size_t i, const std::map<int, std::size_t>& last_use, bool* busy,
+                        std::vector<int>* covered) {
+    for (int k = 0; k < 6; ++k) {
+        if (!busy[k]) {
+            continue;
+        }
+        const bool done = std::all_of(covered[k].begin(), covered[k].end(), [&](int r) {
+            const auto it = last_use.find(r);
+            return it == last_use.end() || it->second <= i;
+        });
+        if (done) {
+            busy[k] = false;
+            covered[k].clear();
+        }
+    }
+}
+
+// 有回边（负偏移的 BRA）就**不释放**屏障号：线性扫出来的「最后一次被读」看不见循环
+// —— 循环里「先用、再装」的寄存器会被提前释放，下一圈的读就没有 wait 了。
+bool has_backward_branch(const std::vector<Insn>& insns) {
+    for (const Insn& in : insns) {
+        if (is_branch(in.op) && static_cast<std::int32_t>(in.imm) < 0) {
+            return true;
+        }
+    }
+    return false;
+}
+
+}  // namespace
+
+// ── 寄存器 RAW（相邻）需要多少拍（sm_89 实测，spike/wait-model/ §8）──────────────
+// 只给**量过**的族抬：整数管线 5 拍、FMUL 4 拍。**没量过的一律 0 = 不动**
+// （默认 `kControlWord` 的 stall 0 = 等到一切都就绪，安全只是慢）。
+// ⚠️ `I2F` 不在表里 —— 实测它**任何 stall（≤15）都盖不住**（§8 第 3 条），不能抬。
+std::uint8_t register_latency(Op op) {
+    static const std::pair<Op, std::uint8_t> kTable[] = {
+        {Op::Iadd3, 5},      {Op::Lop3, 5},         {Op::ShfL, 5},     {Op::ShfRImm, 5},
+        {Op::ShfRReg, 5},    {Op::Imnmx, 5},        {Op::SelReg, 5},   {Op::SelImm, 5},
+        {Op::PrmtReg, 5},    {Op::PrmtImm, 5},      {Op::ImadImm, 5},  {Op::ImadMovReg, 5},
+        {Op::ImadMovImm, 5}, {Op::ImadMovConst, 5}, {Op::ImadWide, 5}, {Op::Iabs, 5},
+        {Op::FmulConst, 4},  {Op::FmulReg, 4},
+    };
+    for (const auto& [o, lat] : kTable) {
+        if (o == op) {
+            return lat;
+        }
+    }
+    return 0;
+}
+
+// 这条指令**写** GPR 吗（谓词 / UR / 无操作数 / 分支 / 访存[读走 scoreboard] 都不算）。
+bool writes_gpr(const Insn& insn) {
+    if (is_mem(insn.op)) {
+        return is_load_op(insn.op);
+    }
+    if (is_isetp(insn.op) || is_fsetp(insn.op) || has_no_operands(insn.op) || is_branch(insn.op) ||
+        insn.op == Op::CallRel || insn.op == Op::RetRel || insn.op == Op::BarSync ||
+        insn.op == Op::Uldc64) {
+        return false;
+    }
+    return true;
+}
+
+// 谓词 RAW（相邻）的目标 stall（总拍数）：实测 3 拍不够、4 拍起稳定通过
+// （min_shared64.ptx：ISETP 基准 2 → 抬到 4）。见 spike/wait-model/ 的扫描表。
+inline constexpr std::uint8_t kPredReadStall = 4;
 
 // ── 等待模型（spike/wait-model/）──────────────────────────────────────────────
 // `kIsetpWord3` 自带 stall=2，但**谓词写完要 3 拍才读得到**：紧挨着的那条去读它
@@ -905,17 +1040,37 @@ std::string format_mem_insn(const Insn& insn) {
 
 }  // namespace
 
+// 相邻两条：**这一条之后要等几拍**（0 = 不动）。两个判据：谓词 RAW / 寄存器 RAW。
+std::uint8_t needed_stall(const Insn& a, const Insn& b) {
+    std::uint8_t need = 0;
+    const int pd = pred_def_of(a);
+    if (pd >= 0 && pd <= 6 && (pred_uses_of(b) & (1u << pd)) != 0) {
+        need = kPredReadStall;
+    }
+    const std::uint8_t lat = writes_gpr(a) ? register_latency(a.op) : 0;
+    if (lat != 0) {
+        std::vector<int> uses;
+        scoreboard_uses(b, uses);
+        if (std::find(uses.begin(), uses.end(), a.dst) != uses.end()) {
+            need = std::max(need, lat);
+        }
+    }
+    return need;
+}
+
 void apply_wait_model(std::vector<Insn>& insns) {
     for (std::size_t i = 0; i + 1 < insns.size(); ++i) {
-        const int p = pred_def_of(insns[i]);
-        if (p < 0 || p > 6) {
-            continue;  // 不产谓词 / 写进 PT（丢弃）
+        const std::uint8_t need = needed_stall(insns[i], insns[i + 1]);
+        if (need == 0) {
+            continue;
         }
-        if ((pred_uses_of(insns[i + 1]) & (1u << p)) == 0) {
-            continue;  // 下一条没读这个谓词
-        }
-        if (insns[i].stall_extra < kWaitsAfterPred) {
-            insns[i].stall_extra = kWaitsAfterPred;
+        // 基准 stall（ISETP/FSETP 自带 2，其余 0）→ 换算成 stall_extra
+        const std::uint32_t base = (is_isetp(insns[i].op) || is_fsetp(insns[i].op))
+                                       ? ((kIsetpWord3 >> kStallShift) & 0xfu)
+                                       : 0u;
+        const std::uint8_t extra = need > base ? static_cast<std::uint8_t>(need - base) : 0u;
+        if (insns[i].stall_extra < extra) {
+            insns[i].stall_extra = extra;
         }
     }
 }
@@ -930,107 +1085,6 @@ void apply_wait_model(std::vector<Insn>& insns) {
 //   ② 走到访存读 → 占一个空闲屏障号，记下它写的寄存器；
 //   ③ 走到任何指令 → 若它读的寄存器被某个屏障盖着，就把那一位放进它的 wait_mask；
 //   ④ 屏障盖着的寄存器全过了「最后一次被读」→ 释放屏障号给后面的用。
-namespace {
-
-bool is_load_op(Op op) {
-    return op == Op::LdgE || op == Op::LdE || op == Op::LdsE || op == Op::LdlE;
-}
-
-// 「可能被读」的寄存器号（**保守超集**：多算只会多等，少算就会读到旧值）。
-void scoreboard_uses(const Insn& insn, std::vector<int>& out) {
-    const int cand[] = {insn.src_tail, insn.addr_reg, insn.src2_reg, insn.rc_reg, insn.dst};
-    for (int r : cand) {
-        if (r >= 0 && r < kRz) {
-            out.push_back(r);
-        }
-    }
-}
-
-// 这条指令**写**了哪些寄存器（只有访存读；64 位宽是成对的两个号）。
-void scoreboard_defs(const Insn& insn, std::vector<int>& out) {
-    if (!is_load_op(insn.op)) {
-        return;
-    }
-    out.push_back(insn.dst);
-    if (insn.width == MemWidth::U64) {
-        out.push_back(insn.dst + 1);
-    }
-}
-
-// ③ 这条指令读了某个屏障盖着的寄存器 → 把那位放进它的 wait_mask。
-void scoreboard_mark(Insn& in, const bool* busy, const std::vector<int>* covered) {
-    std::vector<int> uses;
-    scoreboard_uses(in, uses);
-    for (int k = 0; k < 6; ++k) {
-        if (!busy[k]) {
-            continue;
-        }
-        const bool hit = std::any_of(uses.begin(), uses.end(), [&](int r) {
-            return std::find(covered[k].begin(), covered[k].end(), r) != covered[k].end();
-        });
-        if (hit) {
-            in.wait_mask = static_cast<std::uint8_t>(in.wait_mask | (1u << k));
-        }
-    }
-}
-
-// ② 给访存读占一个屏障号；6 个都在飞就先等全部、再从 0 号复用（保守但简单）。
-void scoreboard_assign(Insn& in, bool* busy, std::vector<int>* covered) {
-    std::vector<int> defs;
-    scoreboard_defs(in, defs);
-    if (defs.empty()) {
-        return;
-    }
-    int k = -1;
-    for (int j = 0; j < 6; ++j) {
-        if (!busy[j]) {
-            k = j;
-            break;
-        }
-    }
-    if (k < 0) {
-        in.wait_mask = static_cast<std::uint8_t>(in.wait_mask | 0x3fu);
-        for (int j = 0; j < 6; ++j) {
-            busy[j] = false;
-            covered[j].clear();
-        }
-        k = 0;
-    }
-    busy[k] = true;
-    covered[k] = defs;
-    in.wbar = static_cast<std::uint8_t>(k);
-}
-
-// ④ 屏障盖着的寄存器都过了「最后一次被读」→ 释放这个号。
-void scoreboard_release(std::size_t i, const std::map<int, std::size_t>& last_use, bool* busy,
-                        std::vector<int>* covered) {
-    for (int k = 0; k < 6; ++k) {
-        if (!busy[k]) {
-            continue;
-        }
-        const bool done = std::all_of(covered[k].begin(), covered[k].end(), [&](int r) {
-            const auto it = last_use.find(r);
-            return it == last_use.end() || it->second <= i;
-        });
-        if (done) {
-            busy[k] = false;
-            covered[k].clear();
-        }
-    }
-}
-
-// 有回边（负偏移的 BRA）就**不释放**屏障号：线性扫出来的「最后一次被读」看不见循环
-// —— 循环里「先用、再装」的寄存器会被提前释放，下一圈的读就没有 wait 了。
-bool has_backward_branch(const std::vector<Insn>& insns) {
-    for (const Insn& in : insns) {
-        if (is_branch(in.op) && static_cast<std::int32_t>(in.imm) < 0) {
-            return true;
-        }
-    }
-    return false;
-}
-
-}  // namespace
 
 void apply_scoreboards(std::vector<Insn>& insns) {
     const bool may_loop = has_backward_branch(insns);
