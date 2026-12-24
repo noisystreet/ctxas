@@ -7,6 +7,17 @@
 
 ### Added
 
+- **`atom.global.*` → `ATOMG` / `ATOMG.E.CAS`**（2026-12-24，`spike/atom/`）——
+  `lower` 覆盖率 **56 → 58 / 86（67%）**、`make check` **70 → 73/73**。
+  `Op::Atomg`(0x79a8) / `Op::AtomgCas`(0x73a9) + `Insn::{atom_op, atom_type, atom_new}`；
+  `w0 = opcode | dst<<16 | addr<<24`、`w1 = 值 | 偏移<<8`、
+  `w2 = 0x081ee1c4 | op<<23 | type<<9`（cas：`0x001ee100 | type<<9 | new`）。
+  立即数没有槽 → 先用 `synth_reg` 造一个合成临时寄存器再 `MOV`；偏移走 **w1 高 24 位**
+  （与 STG 同一字段）；generic（无 `.global`）/`.shared`/`.local` 明确报错。
+  判据：golden `atomg.txt`（29 行 ptxas -O0 实测 + 1 行自定约定的偏移行）、
+  `test_lower: check_atom`、真机 e2e `u32_atom_e2e`(21) / `u32_atom_off_e2e`(1) /
+  `u32_atom_cas_e2e`(94)；反向验证两次（丢偏移 → e2e 红；`op<<23`→`<<22` → golden 19 条红）。
+
 - **`atom.*` 的 SASS 编码 spike 已过**（2026-12-24，`spike/atom/`）——**零代码改动**。
   `ATOMG` 单指令族 opcode `0x79a8`（`w2 = 0x081ee1c4 | (op << 23) | (type << 9)`）、
   `cas` 是另一个 opcode `0x73a9`（w1 = compare、w2.low8 = 新值）；没有立即数槽（要先 `MOV`）；

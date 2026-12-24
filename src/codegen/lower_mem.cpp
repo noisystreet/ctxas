@@ -4,6 +4,7 @@
 // 搬来，逻辑未改）。
 #include "codegen/lower_internal.hpp"
 
+#include <cstdlib>
 #include <map>
 #include <string>
 #include <utility>
@@ -857,6 +858,203 @@ std::vector<Token> resolve_global_addrs(const std::vector<Token>& in) {
         i = copy_stmt_with_addr(in, i, at, kTmp, off, out);  // 语句到此为止
     }
     return out;
+}
+
+// ── `atom.global.*` → ATOMG / ATOMG.E.CAS（2026-12-24，结论见 spike/atom/）──────────
+// 只做 `.global` 空间。generic（PTX 没写空间）在 ptxas 里是**重试循环**（`ATOM.E` + BSSY/BRA），
+// 不是一条指令；`.shared` / `.local` 的原子没验过 → 三者都明确报错（不猜）。
+// ATOMG **没有立即数槽** → 立即数要先 `MOV` 进一个合成临时寄存器（ptxas -O0 也是这么干的）。
+namespace {
+
+// 原子操作名 → (是否 CAS, 4 位 op 码)。op 码来自实测（spike/atom/ 的 op 表）。
+bool atom_op_of(const std::string& name, bool& cas, std::uint8_t& code) {
+    static const std::pair<const char*, std::uint8_t> kTable[] = {
+        {"add", 0}, {"min", 1}, {"max", 2}, {"inc", 3},  {"dec", 4},
+        {"and", 5}, {"or", 6},  {"xor", 7}, {"exch", 8},
+    };
+    cas = name == "cas";
+    if (cas) {
+        code = 0;
+        return true;
+    }
+    for (const auto& [n, c] : kTable) {
+        if (name == n) {
+            code = c;
+            return true;
+        }
+    }
+    return false;
+}
+
+// PTX 类型 token → w2 的 3 位类型码（0=u32·b32、1=s32、2=64 位、3=f32、5=s64、6=f64）。
+bool atom_type_of(const std::string& type, std::uint8_t& code) {
+    static const std::pair<const char*, std::uint8_t> kTable[] = {
+        {"u32", 0}, {"b32", 0}, {"s32", 1}, {"u64", 2},
+        {"b64", 2}, {"f32", 3}, {"s64", 5}, {"f64", 6},
+    };
+    for (const auto& [t, c] : kTable) {
+        if (type == t) {
+            code = c;
+            return true;
+        }
+    }
+    return false;
+}
+
+// 原子的立即数：`0f<8 hex>`（f32 位模式）/ `0d<16 hex>`（f64）/ 十进制或 0x 的整数（可负）。
+bool parse_atom_imm(const std::string& tok, std::uint64_t& out) {
+    if (tok.size() == 10 && tok[0] == '0' && tok[1] == 'f') {
+        out = std::strtoull(tok.c_str() + 2, nullptr, 16);
+        return true;
+    }
+    if (tok.size() == 18 && tok[0] == '0' && tok[1] == 'd') {
+        out = std::strtoull(tok.c_str() + 2, nullptr, 16);
+        return true;
+    }
+    char* end_ptr = nullptr;
+    const unsigned long long v = std::strtoull(tok.c_str(), &end_ptr, 0);
+    if (end_ptr == nullptr || *end_ptr != '\0' || tok.empty()) {
+        return false;
+    }
+    out = v;
+    return true;
+}
+
+// `atom.global.<op>.<type>` → (cas, op 码, type 码)。只认 `.global` 空间 + 验过的那些
+// 操作/类型；别的（generic 没写空间 / `.shared` / `.sem`·`.scope` 修饰 / 没测过的类型）
+// 一律报错。抽出来是为了压 `emit_atom` 的 CCN（它到 17 了）。
+bool atom_head(const std::string& head, bool& cas, std::uint8_t& op, std::uint8_t& type,
+               std::string& why) {
+    const std::string kPrefix = "atom.global.";
+    if (head.rfind(kPrefix, 0) != 0) {
+        why = "不支持的原子（只做 atom.global.*）：" + head;
+        return false;
+    }
+    const std::string rest = head.substr(kPrefix.size());
+    const std::size_t dot = rest.find('.');
+    if (dot == std::string::npos || !atom_op_of(rest.substr(0, dot), cas, op) ||
+        !atom_type_of(rest.substr(dot + 1), type)) {
+        why = "不支持的原子形态：" + head;
+        return false;
+    }
+    return true;
+}
+
+// 64 位的三种类型（2 = u64·b64、5 = s64、6 = f64）—— 寄存器是**成对**的。
+int atom_bits(std::uint8_t type) {
+    return (type == 2 || type == 5 || type == 6) ? 64 : 32;
+}
+
+}  // namespace
+// 合成临时寄存器（`atom.*` 的立即数用）：key 固定 `tt`，下标就是槽号（1 / 2）——
+// 走同一张 `ranges_` 表参与分配（所以不会撞别的 vreg；语句内 def/use 同号）。
+int Emitter::synth_reg(int slot, int bits, std::string& why) {
+    const std::string rk = range_key("tt", slot);
+    if (ranges_ != nullptr) {
+        record_live_range(rk, "tt", slot, bits);
+        cfg_.defs[static_cast<std::size_t>(stmt_pos_)].insert(rk);
+    }
+    if (dry_run_) {
+        return 0;
+    }
+    if (assigned_ == nullptr) {
+        why = "内部错误：合成寄存器没有分配表";
+        return -1;
+    }
+    const auto it = assigned_->find(rk);
+    if (it == assigned_->end()) {
+        why = "内部错误：未分配合成寄存器 " + rk;
+        return -1;
+    }
+    return it->second.reg;
+}
+
+// atom 的一个操作数：寄存器直接用；立即数先 MOV 进合成临时寄存器（`bits` = 32 或 64）。
+bool Emitter::atom_operand(const std::string& tok, int slot, int bits, int& reg, std::string& why) {
+    std::string ignored;
+    const int r = reg_of(tok, ignored);
+    if (r >= 0) {
+        reg = r;
+        return true;
+    }
+    std::uint64_t imm = 0;
+    if (!parse_atom_imm(tok, imm)) {
+        why = "atom 的操作数既不是寄存器也不是立即数：" + tok;
+        return false;
+    }
+    reg = synth_reg(slot, bits, why);
+    if (reg < 0) {
+        return false;
+    }
+    Insn lo;
+    lo.op = Op::ImadMovImm;
+    lo.dst = reg;
+    lo.imm = static_cast<std::uint32_t>(imm & 0xffffffffu);
+    lo.imm_is_const = false;
+    insns.push_back(lo);
+    if (bits == 64) {
+        Insn hi = lo;
+        hi.dst = reg + 1;
+        hi.imm = static_cast<std::uint32_t>(imm >> 32);
+        insns.push_back(hi);
+    }
+    return true;
+}
+
+// 操作数 → Insn 的字段：`%d` / `[%a(+off)]` / 值（CAS 再加 `compare` 与 `new`）。
+bool Emitter::atom_fields(const std::vector<Token>& t, std::size_t begin, bool cas, int bits,
+                          Insn& insn, std::string& why) {
+    insn.dst = reg_of(t[begin + 1].text, why, true);
+    if (insn.dst < 0) {
+        return false;
+    }
+    std::string addr_tok;
+    std::uint32_t offset = 0;
+    if (!parse_addr_tok(t[begin + 4].text, addr_tok, offset)) {
+        why = "atom 的地址形态不认识：" + t[begin + 4].text;
+        return false;
+    }
+    insn.addr_reg = reg_of(addr_tok, why);
+    if (insn.addr_reg < 0) {
+        return false;
+    }
+    insn.imm = offset;
+    if (!atom_operand(t[begin + 7].text, 1, bits, insn.src2_reg, why)) {
+        return false;
+    }
+    if (cas && !atom_operand(t[begin + 9].text, 2, bits, insn.atom_new, why)) {
+        return false;
+    }
+    return true;
+}
+
+// `atom.global.<op>.<type> %d, [%a(+off)], v;` → ATOMG
+// `atom.global.cas.<type> %d, [%a], cmp, new;`   → ATOMG.E.CAS
+// token 形态（与 `st.global.*` 同款）：head / `%d` / `,` / `[` / `%a` / `]` / `,` / v
+// （cas 多一组 `,` / new）。
+// 偏移走 **w1 的高 24 位**（与 STG 同一套 `kMemOffsetShift`）—— 实测 nvdisasm 认这个字段
+// （spike/atom/ §7），真机路径由 `u32_atom_off_e2e` 断言。
+bool Emitter::emit_atom(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                        std::string& why) {
+    bool cas = false;
+    std::uint8_t op_code = 0;
+    std::uint8_t type_code = 0;
+    if (!atom_head(t[begin].text, cas, op_code, type_code, why)) {
+        return false;
+    }
+    if (end < begin + (cas ? 10u : 8u)) {
+        why = "atom 的操作数个数不认识：" + t[begin].text;
+        return false;
+    }
+    Insn insn;
+    insn.op = cas ? Op::AtomgCas : Op::Atomg;
+    insn.atom_op = op_code;
+    insn.atom_type = type_code;
+    if (!atom_fields(t, begin, cas, atom_bits(type_code), insn, why)) {
+        return false;
+    }
+    insns.push_back(insn);
+    return true;
 }
 
 }  // namespace ctxas::codegen::lower_detail

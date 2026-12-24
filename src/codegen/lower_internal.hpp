@@ -264,6 +264,16 @@ class Emitter {
     // local（`st.local` / `ld.local`）—— 2026-12-19。
     bool emit_st_local(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
+    // `atom.global.*` → ATOMG / ATOMG.E.CAS（2026-12-24，spike/atom/）。
+    bool emit_atom(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                   std::string& why);
+    // atom 的一个操作数：寄存器直接用；立即数先 MOV 进**合成临时寄存器**（slot 1 / 2）。
+    bool atom_operand(const std::string& tok, int slot, int bits, int& reg, std::string& why);
+    // atom 的操作数 → Insn 字段（dst / 地址 / 值；CAS 还有 compare 与 new）。
+    bool atom_fields(const std::vector<Token>& t, std::size_t begin, bool cas, int bits, Insn& insn,
+                     std::string& why);
+    // 合成临时寄存器（key = "tt"，走同一张 ranges_ 参与分配）。
+    int synth_reg(int slot, int bits, std::string& why);
     bool emit_ld_local(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
     // `mov.u64 %SPL, __local_depot0` → 栈帧分配 `IADD3 R1, R1, -<size>, RZ`。

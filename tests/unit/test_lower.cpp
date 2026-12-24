@@ -2747,6 +2747,70 @@ void check_mov_f32() {
     CHECK(has_text(got, "FADD "));
 }
 
+// `atom.global.*` → ATOMG（2026-12-24，spike/atom/）。三件必须都对：
+//   ① 立即数操作数先 `MOV` 进寄存器（ATOMG **没有立即数槽**）—— 这里 100000 → 0x186a0；
+//   ② 地址偏移（`[%rd1+4]`）落在 w1 的高 24 位 → 文本里就是 `[R..+0x4]`；
+//   ③ `cas` 走另一个 opcode（5 个操作数：dst / 地址 / compare / 新值）。
+// 负向：没有 `.global` 的 generic `atom.*`（ptxas 里是重试循环）必须**明确报错**。
+void check_atom() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<5>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    ld.param.u32 %r1, [k_param_1];
+    atom.global.inc.u32 %r2, [%rd1], 100000;
+    atom.global.add.u32 %r3, [%rd1+4], %r2;
+    atom.global.cas.b32 %r4, [%rd1+8], 0, 42;
+    st.global.u32 [%rd1], %r3;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    CHECK(has_text(got, "ATOMG.E.INC.STRONG.GPU PT, R"));
+    CHECK(has_text(got, "ATOMG.E.ADD.STRONG.GPU PT, R"));
+    CHECK(has_text(got, "ATOMG.E.CAS.STRONG.GPU PT, R"));
+    CHECK(has_text(got, "+0x4], R"));  // 偏移 4 进了地址（w1 的高 24 位）
+    CHECK(has_text(got, "0x186a0"));   // 立即数 100000 先 MOV 进寄存器
+    int mov_before_cas = 0;
+    for (const std::string& line : got) {
+        if (line.find("ATOMG.E.CAS") != std::string::npos) {
+            break;
+        }
+        if (line.find("IMAD.MOV.U32") != std::string::npos) {
+            ++mov_before_cas;
+        }
+    }
+    // cas 的两个立即数（compare 0、new 42）各要一条 MOV：整个 kernel 至少有 3 条 MOV。
+    CHECK(mov_before_cas >= 3);
+
+    const std::string generic = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<3>;
+    ld.param.u64 %rd1, [k_param_0];
+    atom.add.u64 %rd2, [%rd1], %rd1;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> bad = lower_to_text(generic);
+    CHECK(!bad.empty());
+    CHECK(bad[0].find("<ERROR>") == 0);
+    CHECK(bad[0].find("原子") != std::string::npos);
+}
+
 }  // namespace
 
 int main() {
@@ -2927,20 +2991,20 @@ int main() {
 .version 7.0
 .visible .entry k(.param .u64 k_param_0)
 {
-    .reg .b32 %r<2>;
     .reg .b64 %rd<2>;
     ld.param.u64 %rd1, [k_param_0];
-    atom.global.add.u32 %r1, [%rd1], 1;
+    membar.gl;
     ret;
 }
 )PTX";
-        // 这条负向用例换过两次宿主：`shl.b32` → `mul.lo.s32` → **`atom.global.add.u32`**
-        // （前两个都实现掉了）。选 atom 是因为它要 global 变量区，短期不会做。
+        // 这条负向用例换过三次宿主：`shl.b32` → `mul.lo.s32` → `atom.global.add.u32` →
+        // **`membar.gl`**（前三个都实现掉了）。选 membar 是因为它**刻意不做**
+        // （编码已摸清但缺可断言的数值 e2e，见 spike/lowcost-batch/）—— 能活得久一点。
         const std::vector<std::string> got = lower_to_text(ptx);
         CHECK(!got.empty());
         CHECK(got[0].find("<ERROR>") == 0);
         CHECK(got[0].find("行") != std::string::npos);
-        CHECK(got[0].find("atom.global.add.u32") != std::string::npos);
+        CHECK(got[0].find("membar.gl") != std::string::npos);
     }
 
     // --- 4) 没有 .entry（纯校验用的 .func）也要明确报错，而不是产出空代码 ---
@@ -3139,6 +3203,7 @@ int main() {
     check_shared_vec();
     check_ldg_nc_and_generic_ld();
     check_mov_f32();
+    check_atom();
     check_pinned_reg();
     check_call_ret_abi();
     check_device_call_abi();

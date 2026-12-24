@@ -1927,6 +1927,8 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
         {"prmt.", &Emitter::emit_prmt},
         {"cvt.", &Emitter::emit_cvt},
         {"mov.pred", &Emitter::emit_mov_pred},
+        // `atom.global.*` → ATOMG / ATOMG.E.CAS（2026-12-24，spike/atom/）。
+        {"atom.", &Emitter::emit_atom},
         // device call ABI 的合成语句（见 `emit_call_abi` 的注释）。
         {"call.abi", &Emitter::emit_call_abi},
         {"ret.abi", &Emitter::emit_ret_abi},
@@ -1974,7 +1976,8 @@ void emit_prologue(std::vector<Insn>& insns, bool needs_global_desc) {
 bool needs_global_desc(const std::vector<Token>& tokens, const EntryLoc& loc) {
     for (std::size_t i = loc.body; i < loc.body_end; ++i) {
         const std::string& text = tokens[i].text;
-        if (text.rfind("st.global", 0) == 0 || text.rfind("ld.global", 0) == 0) {
+        if (text.rfind("st.global", 0) == 0 || text.rfind("ld.global", 0) == 0 ||
+            text.rfind("atom.global", 0) == 0) {
             return true;
         }
     }

@@ -1101,6 +1101,114 @@ ParseResult parse_frnd(const std::string& mnemonic, const std::string& operands)
     return result;
 }
 
+// 助记符按 `.` 切段：`ATOMG.E.ADD.F32.FTZ.RN.STRONG.GPU` → 8 段。
+std::vector<std::string> split_dots(const std::string& s) {
+    std::vector<std::string> parts;
+    std::string cur;
+    for (char c : s) {
+        if (c == '.') {
+            parts.push_back(cur);
+            cur.clear();
+            continue;
+        }
+        cur.push_back(c);
+    }
+    parts.push_back(cur);
+    return parts;
+}
+
+// 原子操作名 → 4 位 op 码；不认识返回 -1。
+int atom_op_code(const std::string& name) {
+    static const std::pair<const char*, std::uint8_t> kOp[] = {
+        {"ADD", 0}, {"MIN", 1}, {"MAX", 2}, {"INC", 3},  {"DEC", 4},
+        {"AND", 5}, {"OR", 6},  {"XOR", 7}, {"EXCH", 8},
+    };
+    for (const auto& [n, code] : kOp) {
+        if (name == n) {
+            return code;
+        }
+    }
+    return -1;
+}
+
+// 类型段 → w2 的 3 位类型码；不是类型段返回 -1（`.F32.FTZ.RN` 里只有 `F32` 命中）。
+int atom_type_code(const std::string& part) {
+    static const std::pair<const char*, std::uint8_t> kType[] = {
+        {"S32", 1}, {"64", 2}, {"F32", 3}, {"S64", 5}, {"F64", 6},
+    };
+    for (const auto& [n, code] : kType) {
+        if (part == n) {
+            return code;
+        }
+    }
+    return -1;
+}
+
+// 助记符的后半段：op / 类型 / `.STRONG.GPU`（**只认**我们发的那个形态，别的位不猜）。
+bool fill_atom_head(const std::vector<std::string>& parts, Insn& insn) {
+    insn.op = parts[2] == "CAS" ? Op::AtomgCas : Op::Atomg;
+    if (insn.op == Op::Atomg) {
+        const int code = atom_op_code(parts[2]);
+        if (code < 0) {
+            return false;
+        }
+        insn.atom_op = static_cast<std::uint8_t>(code);
+    }
+    bool strong = false;
+    bool gpu = false;
+    for (std::size_t i = 3; i < parts.size(); ++i) {
+        strong = strong || parts[i] == "STRONG";
+        gpu = gpu || parts[i] == "GPU";
+        const int t = atom_type_code(parts[i]);
+        if (t >= 0) {
+            insn.atom_type = static_cast<std::uint8_t>(t);
+        }
+    }
+    return strong && gpu;
+}
+
+// 操作数：`PT, Rd, [Ra(+off)], src`（CAS 再加一个 `new`）。
+bool fill_atom_operands(const std::vector<std::string>& ops, Insn& insn) {
+    insn.dst = parse_reg(ops[1]);
+    std::uint32_t offset = 0;
+    int addr = -1;
+    const bool addr_ok = parse_addr(ops[2], addr, offset);
+    insn.addr_reg = addr;
+    insn.imm = offset;  // w1 高 24 位的地址偏移（与 STG 同一个字段）
+    insn.src2_reg = parse_reg(ops[3]);
+    if (insn.dst < 0 || !addr_ok || insn.src2_reg < 0) {
+        return false;
+    }
+    if (insn.op != Op::AtomgCas) {
+        return true;
+    }
+    insn.atom_new = parse_reg(ops[4]);
+    return insn.atom_new >= 0;
+}
+
+// `ATOMG.E.ADD.STRONG.GPU PT, R15, [R4.64], R15` /
+// `ATOMG.E.CAS.64.STRONG.GPU PT, R4, [R10], R4, R6` —— 与 `format_atomg`（encode.cpp）互为逆。
+// 拆成 4 个小函数是为了压 CCN（一版写下来是 26，门限 10）。
+ParseResult parse_atomg(const std::string& mnemonic, const std::string& operands) {
+    ParseResult result;
+    const std::vector<std::string> parts = split_dots(mnemonic);
+    if (parts.size() < 4 || parts[0] != "ATOMG" || parts[1] != "E") {
+        return result;
+    }
+    Insn insn;
+    if (!fill_atom_head(parts, insn)) {
+        return result;
+    }
+    const std::vector<std::string> ops = split_operands(operands);
+    const std::size_t want = insn.op == Op::AtomgCas ? 5u : 4u;
+    if (ops.size() != want || ops[0] != "PT" || !fill_atom_operands(ops, insn)) {
+        return result;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
 // 助记符前缀 → 解析函数（**加一条指令 = 加一行**）。
 // 这些 op 的字段布局与寄存器型那条通用路径不同（源在 w1 / 源在 w2 低字节 / 合并谓词…），
 // 各自一个 parse 函数。放在这里而不是 parse_reg_insn：后者的 CCN 已经贴着 10 的上限。
@@ -1110,7 +1218,7 @@ bool parse_by_table(const std::string& mnemonic, const std::string& operands, Pa
         {"I2F", parse_i2f},     {"SHF.R", parse_shfr}, {"SHF.L.W", parse_shfr},
         {"IMNMX", parse_imnmx}, {"FFMA", parse_ffma},  {"IABS", parse_iabs},
         {"SEL", parse_sel},     {"FSEL", parse_sel},   {"PRMT", parse_prmt},
-        {"F2I", parse_f2i},     {"FRND", parse_frnd},
+        {"F2I", parse_f2i},     {"FRND", parse_frnd},  {"ATOMG", parse_atomg},
     };
     for (const auto& [prefix, fn] : kTable) {
         if (mnemonic.rfind(prefix, 0) == 0) {

@@ -145,33 +145,46 @@ PTX 的 `atom.*` 语法上一定有目标寄存器，所以 ctxas **一律发 AT
   → **实现可选**：`atom … [%rd+4]` 可以把偏移塞进 `w1` 高位（像 STS/STG 那样走
   `insn.imm`），省掉一条 IADD3。**但 ptxas -O0 自己走的是 IADD3**
   （`probe_ops32.ptx` 里的 `[%rd1+4]` 前就有一条 `IADD3`），这条路**没在真机验过**
-  → 第一版照 ptxas 走（先算地址），要省指令再单独验。
+  → **实现就是走这条路**：`u32_atom_off_e2e` 在真机验过（ptxas -O0 自己走 IADD3 算地址；
+  我们直接用它，省一条 IADD3）。
 - 翻 `w2` 低位字节**改不掉** nvdisasm 印的 `.64` 后缀（见 §2 末）—— 那个位没找到。
 
-## 结论落在哪（下一轮实现清单）
+## 结论落在哪（**2026-12-24 已落地**）
 
-- `Op::Atomg = 0x79a8` / `Op::AtomgCas = 0x73a9`；`Insn` 加 `atom_op`（4 位）+
-  `atom_new_reg`（CAS 的新值）。
-- `src/sass/encode.cpp`：`word0`（`0x79a8 | dst<<16 | addr<<24`）、`w1`（值/比较）、
-  `word2` 表里加一行（`0x081ee1c4 | op<<23 | type<<9`，CAS 走 `0x001ee100 | new`）、
-  `format_atomg`（文本形如 `ATOMG.E.ADD.STRONG.GPU PT, R15, [R4.64], R15`）。
-- `src/sass/parse.cpp`：`parse_atomg`（认 `ATOMG.E.*` 与 `ATOMG.E.CAS`），
-  新助记符**要加进 `is_control_mnemonic` 之类的入口判据**（上一轮 CALL/RET 踩过）。
-- `src/codegen/lower_*.cpp`：`emit_atom`（表驱动 op → 文本 op；立即数先 `emit_mov_imm`；
-  `atom.global.*` 走 ATOMG；**其余空间/语义/scope 明确报错**）。
-- 判据：golden `atomg.txt`（逐字节对 ptxas 六行以上，含 s32/64/f32/f64 与 CAS）+
-  `test_lower` 形态断言 + 真机 e2e（计数器 +1 / cas 换值这种可断言数值）。
-- 真机 e2e 候选：`hacc/build/tests/e2e_atomics.ptx` 与 `e2e_atomic_incdec.ptx` 已经能
-  跑通到「只差 atom」这一步。
-- **覆盖率预期（本轮实测，别拍脑袋）**：把 4 个产物里的 `atom.*` 语句替换成 `bar.sync 0;`
-  再跑 `ctxas lower`：
-  | 产物 | 替换后 | 结论 |
-  | --- | --- | --- |
-  | `tests/e2e_atomic_incdec.ptx` | rc=0 | **atom 一条就通** → +1 |
-  | `spike_atomic/atomic_incdec.ptx` | rc=0 | **atom 一条就通** → +1 |
-  | `tests/e2e_atomics.ptx` | 只剩 `neg.s32`（第 77 行，1 处） | 再补 `neg.s32` → +1 |
-  | `tests/e2e_atomic64.ptx` | 12 × `ld.global.u64` + 1 × `ld.global.f64` + 3 × `st.global.f64` | **不是 atom 的事**：要先有 64 位 ld/st |
-  即：`atom.*` 落地 **56 → 58/86**；连 `neg.s32` 一起 → **59**；`e2e_atomic64` 另算。
+- `Op::Atomg = 0x79a8` / `Op::AtomgCas = 0x73a9`；`Insn` 加了 `atom_op`（4 位）、
+  `atom_type`（3 位）、`atom_new`（CAS 的新值）；`is_atomg()` / `has_mem_offset()` 两个谓词。
+- `src/sass/encode.cpp`：`w0_atom`（`opcode | dst<<16 | addr<<24`）、`w1_atom`
+  （`值 | 偏移<<8`）、`w2_atomg`（`0x081ee1c4 | op<<23 | type<<9`；CAS 走
+  `0x001ee100 | type<<9 | new`）、`format_atomg`；`validate_regs` 也查 `atom_new`。
+- `src/sass/parse.cpp`：`parse_atomg`（拆成 `split_dots` / `atom_op_code` / `atom_type_code` /
+  `fill_atom_head` / `fill_atom_operands` 五个小函数 —— 一版写下来 CCN 26）。
+- `src/codegen/lower_mem.cpp`：`emit_atom` + `atom_head` / `atom_op_of` / `atom_type_of` /
+  `atom_bits` / `atom_fields` / `atom_operand` / `synth_reg`（立即数的合成临时寄存器）；
+  `lower.cpp` 的 `kHeadTable` 加 `{"atom.", &Emitter::emit_atom}`、`needs_global_desc`
+  也认 `atom.global`。
+- **判据**：golden `tests/golden/sass/atomg.txt`（29 行 ptxas -O0 实测 + 1 行**自定约定**的
+  偏移行）+ `test_lower: check_atom`（含一条负向：generic `atom.add.u64` 必须报错）+
+  真机 e2e **`u32_atom_e2e`**(21) / **`u32_atom_off_e2e`**(1) / **`u32_atom_cas_e2e`**(94)。
+- **反向验证两次**：① 丢掉 `w1_atom` 的偏移项 → `u32_atom_off_e2e` **红**（回滚绿）；
+  ② `w2_atomg` 的 `op << 23` 改 `<< 22` → golden **19 条形态断言红**（回滚绿）。
+- **`w1` 高位偏移这条路真机通过了**（`u32_atom_off_e2e`）—— 比 ptxas -O0 少一条 IADD3。
+- **覆盖率 56 → 58**（`e2e_atomic_incdec` / `spike_atomic/atomic_incdec` 通了）；
+  `e2e_atomics` 还差 `neg.s32` + **裸名字寄存器 `temp`**（`reg_of` 的 `split_vreg` 要求 `%`）。
+- **负向用例宿主换人**：`test_lower` 那条「不支持的语句」原拿 `atom.global.add.u32` 当宿主，
+  已迁到 **`membar.gl`**（刻意不做）。
+
+### 落地前的预期（留档）
+
+把 4 个产物里的 `atom.*` 替换成 `bar.sync 0;` 再跑 `ctxas lower` 得到的预期：
+
+| 产物 | 替换后 | 结论 |
+| --- | --- | --- |
+| `tests/e2e_atomic_incdec.ptx` | rc=0 | **atom 一条就通** → +1 |
+| `spike_atomic/atomic_incdec.ptx` | rc=0 | **atom 一条就通** → +1 |
+| `tests/e2e_atomics.ptx` | 只剩 `neg.s32`（第 77 行，1 处） | 再补 `neg.s32` → +1 |
+| `tests/e2e_atomic64.ptx` | 12 × `ld.global.u64` + 1 × `ld.global.f64` + 3 × `st.global.f64` | **不是 atom 的事**：要先有 64 位 ld/st |
+
+实测与预期一致：`atom.*` 落地 **56 → 58/86**。
 
 ## 未验项
 
@@ -180,5 +193,5 @@ PTX 的 `atom.*` 语法上一定有目标寄存器，所以 ctxas **一律发 AT
 - RED 的完整字段（op 编号测了 ADD/MIN/MAX/AND/OR/XOR 六种，`red.*` 不在语料里）。
 - `.sem` / `.scope` 变体的编码差异（语料里没有 → 直接报错，不做）。
 - `w2` 低位字节的 bit0..5 含义未定（翻转不改变 nvdisasm 文本）；`.64` 后缀那个位也没找到。
-- `w1` 高位当偏移用（§7）**没在真机验过** —— 第一版走 ptxas 那条路（先 IADD3 算地址）。
+- `w1` 高位当偏移用（§7）**真机已验**（`u32_atom_off_e2e`）。
 - 多 warp / 多 block 竞争下的正确性（真机 e2e 是单线程读写，若要做并发断言得另设计）。

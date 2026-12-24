@@ -75,6 +75,9 @@ EncodeError validate_regs(const Insn& insn) {
     if (insn.src2_reg >= 0 && !valid_reg(insn.src2_reg)) {
         return EncodeError::BadRegister;
     }
+    if (insn.op == Op::AtomgCas && !valid_reg(insn.atom_new)) {
+        return EncodeError::BadRegister;
+    }
     return EncodeError::None;
 }
 
@@ -82,7 +85,7 @@ EncodeError validate_operand(const Insn& insn) {
     if (has_no_operands(insn.op)) {
         return EncodeError::None;
     }
-    if (is_mem(insn.op)) {
+    if (has_mem_offset(insn.op)) {
         return insn.imm < kMemOffsetMax ? EncodeError::None : EncodeError::BadMemOffset;
     }
     if (!insn.imm_is_const) {
@@ -179,6 +182,14 @@ std::uint32_t w0_mem(const Insn& insn) {
            (static_cast<std::uint32_t>(insn.addr_reg) << 24);
 }
 
+// ATOMG / ATOMG.E.CAS 的 word0：`opcode | dst<<16 | addr<<24`（dst = 返回的**旧值**）。
+// 实测（spike/atom/）：`ATOMG.E.ADD.STRONG.GPU PT, R15, [R4.64], R15` → w0 = 0x040f79a8；
+// `ATOMG.E.CAS … PT, R19, [R16], R14, R15` → w0 = 0x101373a9。
+std::uint32_t w0_atom(const Insn& insn) {
+    return static_cast<std::uint32_t>(insn.op) | (static_cast<std::uint32_t>(insn.dst) << 16) |
+           (static_cast<std::uint32_t>(insn.addr_reg) << 24);
+}
+
 bool word0_special(const Insn& insn, std::uint32_t& out) {
     using Fn = std::uint32_t (*)(const Insn&);
     struct Entry {
@@ -193,6 +204,7 @@ bool word0_special(const Insn& insn, std::uint32_t& out) {
         {Op::FsetpImm, w0_isetp}, {Op::StE, w0_mem},        {Op::StgE, w0_mem},
         {Op::LdgE, w0_mem},       {Op::StsE, w0_mem},       {Op::LdsE, w0_mem},
         {Op::StlE, w0_mem},       {Op::LdlE, w0_mem},       {Op::LdE, w0_mem},
+        {Op::Atomg, w0_atom},     {Op::AtomgCas, w0_atom},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -274,6 +286,12 @@ std::uint32_t w1_imm_raw(const Insn& insn) {
     return insn.imm;
 }
 
+// ATOMG / ATOMG.E.CAS 的 w1：值寄存器（低 8 位）+ **地址偏移（高 24 位，原值）** ——
+// 与 STG 的 `mem_word1` 同一个字段（spike/atom/ §7：翻 w1 的 bit8 位 → `[R4.64+0x1]`）。
+std::uint32_t w1_atom(const Insn& insn) {
+    return static_cast<std::uint32_t>(insn.src2_reg) | (insn.imm << kMemOffsetShift);
+}
+
 std::uint32_t word1_for(const Insn& insn) {
     if (has_no_operands(insn.op)) {
         return 0;  // EXIT / NOP
@@ -288,7 +306,7 @@ std::uint32_t word1_for(const Insn& insn) {
         {Op::CallRel, w1_imm_raw}, {Op::RetRel, w1_imm_raw},  {Op::StE, mem_word1},
         {Op::StgE, mem_word1},     {Op::LdgE, mem_word1},     {Op::StsE, mem_word1},
         {Op::LdsE, mem_word1},     {Op::StlE, mem_word1},     {Op::LdlE, mem_word1},
-        {Op::LdE, mem_word1},
+        {Op::LdE, mem_word1},      {Op::Atomg, w1_atom},      {Op::AtomgCas, w1_atom},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -681,6 +699,18 @@ std::uint32_t w2_imnmx(const Insn& insn) {
     return 0x03800000u | (insn.imnmx_max ? 0x04000000u : 0u) | (insn.src_unsigned ? 0u : 0x200u);
 }
 
+// ATOMG 的 w2（2026-12-24 实测，spike/atom/）：
+//   算术/逻辑族：`0x081ee1c4 | (op << 23) | (type << 9)`（基值里已含 bit27 与目的谓词 PT）
+//   CAS（另一个 opcode）：`0x001ee100 | (type << 9) | new_reg`（新值在**低字节**）
+// type 与 `src_unsigned` 同一套 3 位：0=u32·b32 / 1=s32 / 2=64 位 / 3=f32 / 5=s64 / 6=f64。
+std::uint32_t w2_atomg(const Insn& insn) {
+    const std::uint32_t type_bits = static_cast<std::uint32_t>(insn.atom_type) << 9;
+    if (insn.op == Op::AtomgCas) {
+        return 0x001ee100u | type_bits | static_cast<std::uint32_t>(insn.atom_new);
+    }
+    return 0x081ee1c4u | type_bits | (static_cast<std::uint32_t>(insn.atom_op) << 23);
+}
+
 // ── w2 的**单张**分派表 ────────────────────────────────────────────────────
 // 2026-12：`word2_of_reg` / `word2_unary` / `word2_special` / `word2_of_mem` 四张表
 // 合成这一张。原先加一条指令要先判断「它该进哪张表」（还带顺序依赖：
@@ -810,6 +840,9 @@ std::uint32_t word2_for(const Insn& insn) {
         {Op::LdlE, w2_mem_local},
         {Op::StsE, w2_mem_shared},
         {Op::LdsE, w2_mem_shared},
+        // ── 原子（`atom.global.*` → ATOMG / ATOMG.E.CAS）
+        {Op::Atomg, w2_atomg},
+        {Op::AtomgCas, w2_atomg},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -1298,6 +1331,38 @@ std::string format_imnmx(const Insn& insn) {
     return out;
 }
 
+// `ATOMG.E.ADD.STRONG.GPU PT, R15, [R4.64], R15` / `ATOMG.E.CAS.64.STRONG.GPU PT, R4, [R10], R4,
+// R6` —— 文本与 nvdisasm 同形（类型后缀的印法也照抄：u32 不写、`.S32`、`.64`、`.F32.FTZ.RN`、
+// `.S64`、`.F64.RN`）。CAS 的地址**不带** `.64`、末尾多一个「新值」寄存器（实测见 spike/atom/）。
+std::string format_atomg(const Insn& insn) {
+    static const char* const kOp[] = {"ADD", "MIN", "MAX", "INC", "DEC",
+                                      "AND", "OR",  "XOR", "EXCH"};
+    static const std::pair<std::uint8_t, const char*> kType[] = {
+        {1, ".S32"}, {2, ".64"}, {3, ".F32.FTZ.RN"}, {5, ".S64"}, {6, ".F64.RN"},
+    };
+    const bool cas = insn.op == Op::AtomgCas;
+    std::string out = "ATOMG.E.";
+    out += cas ? "CAS" : kOp[insn.atom_op % 9];
+    for (const auto& [code, text] : kType) {
+        if (code == insn.atom_type) {
+            out += text;
+        }
+    }
+    out += ".STRONG.GPU PT, " + reg_name(insn.dst) + ", [" + reg_name(insn.addr_reg);
+    out += cas ? "" : ".64";
+    if (insn.imm != 0) {
+        char buf[24];
+        std::snprintf(buf, sizeof(buf), "+0x%x", insn.imm);
+        out += buf;
+    }
+    out += "], ";
+    out += reg_name(insn.src2_reg);
+    if (cas) {
+        out += ", " + reg_name(insn.atom_new);
+    }
+    return out;
+}
+
 // to_string 的「特殊 op」分支（BarSync / S2R / ISETP / Bra / ULDC / I2F / 浮点）。
 // 抽出来压 `to_string` 的 CCN（加 I2F 后它就要越 10 的上限了）。
 // `CALL.REL.NOINC <imm>` / `RET.REL.NODEC R<n>, <imm>` —— 偏移都是「相对 pc+16」的有符号数
@@ -1362,6 +1427,8 @@ bool to_string_special(const Insn& insn, std::string& out) {
         {Op::FaddReg, format_fp_arith},
         {Op::FmulConst, format_fp_arith},
         {Op::FmulReg, format_fp_arith},
+        {Op::Atomg, format_atomg},
+        {Op::AtomgCas, format_atomg},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {

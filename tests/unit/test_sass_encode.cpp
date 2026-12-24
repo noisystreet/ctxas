@@ -154,6 +154,9 @@ const char* const kGoldenFiles[] = {
     "ldg_constant",
     // generic load（`ld.f32` / `ld.s32`，无状态空间）→ `LD.E`：opcode 0x7980、w2 0x0c101900。
     "ld_e_generic",
+    // ATOMG / ATOMG.E.CAS（`atom.global.*`）：opcode 0x79a8 / 0x73a9，op 在 w2 的 bit23..26、
+    // type 在 bit9..11（spike/atom/）。
+    "atomg",
 };
 
 // 等待模型（spike/wait-model/）：相邻的「谓词写 → 读」把**前一条**的 stall 从 2 抬到 4。

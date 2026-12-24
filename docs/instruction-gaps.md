@@ -1,9 +1,9 @@
 # `lower` 指令缺口登记表（PTX → SASS）
 
-> **状态**：2026-12 实测（低成本批次落地后）。数字由
+> **状态**：2026-12 实测（`atom.*` 落地后）。数字由
 > [`tests/scripts/lower_gaps.py`](../tests/scripts/lower_gaps.py) 产出（可重跑，§5）。
 > 本文件回答「**缺哪些**」；「**能编过几个**」的门禁仍是
-> `tests/scripts/lower_coverage.py --baseline 56` —— 那条才是门禁，本文件**不设基线**
+> `tests/scripts/lower_coverage.py --baseline 58` —— 那条才是门禁，本文件**不设基线**
 > （每落地一条指令，这里的数字都会变）。
 > 查语义用 **NVIDIA 官方《PTX ISA》9.5**（原文：
 > <https://docs.nvidia.com/cuda/parallel-thread-execution/index.html>）。
@@ -11,18 +11,19 @@
 
 ## 1. 一句话
 
-85 个真 hacc 产物里 **56 个能 lower（66%）**、**29 个卡住**；这 29 个一共
-**34 类**不支持的形态（**221 处**）：**结构性 6 类**（35 处、首错 3）+
-**指令级 28 类**（186 处、首错 26）。
+85 个真 hacc 产物里 **58 个能 lower（68%）**、**27 个卡住**；这 27 个一共
+**34 类**不支持的形态（**168 处**）：**结构性 6 类**（37 处、首错 3）+
+**指令级 28 类**（131 处、首错 24）。
 
-（上一版（2026-12-22，⑥ 落地后）记的是 33 个卡住 / 39 类 / 280 处。低成本批次把
-`ld/st.shared` 的宽度档、`ld.global.nc`、generic `ld`、`mov.f32` 做掉之后是上面这组数，
-覆盖率 52 → **56**。）
+（上一版（`atom.*` 落地前）记的是 29 个卡住 / 34 类 / 221 处、56 个能 lower。
+`atom.global.*` → ATOMG 把 4 个产物里的 56 处原子做掉之后是上面这组数，
+覆盖率 56 → **58**；剩下的 1 处 atom 是 `e2e_atomics` 的 `temp`（**没有 `%` 前缀**，
+块作用域 `.reg .s32 temp;`）—— 归到 §4 的 atom 那一行。）
 
 ⚠️ **分母里的一个噪声**：`hacc/build/tests/ctxas_negative_mnemonic.ptx` 是 hacc 的
 **负向测试产物**（把 `ld.param.u64` 改成 `lld.param.u64`），**永远编不过**，却混在
 `lower_coverage.py` 的 86 个分母里。剔掉它 → 真分母 **85**（即 §1 的数字）。
-**待决定**：要不要把 `lower_coverage.py` 的分母也剔掉（剔了 `--baseline` 仍是 56，只是百分比变）。
+**待决定**：要不要把 `lower_coverage.py` 的分母也剔掉（剔了 `--baseline` 仍是 58，只是百分比变）。
 
 ## 2. 怎么读这张表
 
@@ -31,18 +32,18 @@
   「做完这一条能涨多少」看这一列。
 - **标「级联」的**不是独立缺口：它是「替换语句再扫」的次生报错，修掉前置就消失。
 
-## 3. 结构性缺口（6 类 / 35 处 / 首错 3）
+## 3. 结构性缺口（6 类 / 37 处 / 首错 3）
 
 | 缺口 | 形态（例） | 产物 | 处 | 首错 |
 | --- | --- | --- | --- | --- |
-| 16 位寄存器 `%rs<N>`（`.reg .b16`）未登记（级联） | `st.shared.u16  [%rd43], %rs1;` | 6 | 17 | 0 |
+| 16 位寄存器 `%rs<N>`（`.reg .b16`）未登记（级联） | `st.shared.u16  [%rd43], %rs1;` | 7 | 19 | 0 |
 | device call ABI：外部函数（vprintf） | `st.param.b64  [param0+0], %rd6;` | 2 | 6 | 1 |
 | device call ABI：callseq 没被改写（retval0 / callee 前缀寄存器） | `ld.param.b32  %r1, [retval0+0];` | 2 | 2 | 0 |
 | 内联汇编块 `{ … }`（bar.red 三条内建） | `{ .reg .pred %hacc_p; setp.ne.b32 %hacc_p, %r2, 0; bar.red.popc.u32 %r` | 1 | 7 | 0 |
 | `%SP`（栈指针的另一种名字） | `cvta.local.u64  %SP, %SPL;` | 1 | 2 | 1 |
 | 动态 shared（`.extern .shared`） | `mov.u64  %rd6, s_dyn;` | 1 | 1 | 1 |
 
-## 4. 指令级缺口（28 类 / 186 处 / 首错 26）
+## 4. 指令级缺口（28 类 / 131 处 / 首错 24）
 
 按「撞上的产物数」排；同数按处数。
 
@@ -50,9 +51,8 @@
 | --- | --- | --- | --- | --- |
 | wmma（load / store / mma） | `wmma.load.a.sync.aligned.row.m16n16k16.f16  {%r1, %r2, %r3, %r4, %r5,` | 7 | 32 | 4 |
 | cvt（f16 / 16 位 / u64 截断） | `cvt.u32.u64  %r5, %rd20;` | 5 | 11 | 3 |
-| atom.*（inc/dec/add/or/and/xor/cas/exch/max/min） | `atom.global.inc.u32  %r2, [%rd3], 100000;` | 4 | 56 | 4 |
 | not.b32 / not.pred | `not.pred  %p5, %p4;` | 4 | 8 | 1 |
-| ld.global.u64 / u16 / f64 | `ld.global.u16  %rs1, [%rd44];` | 3 | 17 | 2 |
+| ld.global.u64 / u16 / f64 | `ld.global.u16  %rs1, [%rd44];` | 3 | 17 | 3 |
 | cp.async（ca / cg / commit_group / wait_group） | `cp.async.ca.shared.global [%rd7], [%rd8], 16;` | 2 | 8 | 2 |
 | selp.s32 / u16 | `selp.u16  %rs1, 1, 0, %p6;` | 2 | 5 | 1 |
 | setp.*.s64（立即数形态） | `setp.eq.b64  %p2, %rd16, 1;` | 2 | 3 | 0 |
@@ -70,7 +70,8 @@
 | ld.param.s32（64 位目的） | `ld.param.s32  %rd3, [k_param_1];` | 1 | 1 | 1 |
 | and/or/xor.b64 | `and.b64   %rd16, %rd20, 1;` | 1 | 1 | 0 |
 | trap | `trap; exit;` | 1 | 1 | 1 |
-| neg.s32 | `neg.s32  temp, %r12;` | 1 | 1 | 0 |
+| neg.s32 | `neg.s32  temp, %r12;` | 1 | 1 | 1 |
+| atom.*（inc/dec/add/or/and/xor/cas/exch/max/min） | `atom.global.add.u32  %r13, [%rd18], temp;` | 1 | 1 | 0 |
 | ld.local.s8 / u8 | `ld.local.s8  %r39, [%rd3];` | 1 | 1 | 0 |
 | mul.rn.f32 的立即数源 | `mul.rn.f32  %f3, %f2, 0f41200000;` | 1 | 1 | 0 |
 | st.local.u8 / b16 | `st.local.b16  [%rd6], %rs1;` | 1 | 1 | 0 |
@@ -118,7 +119,6 @@ python3 tests/scripts/lower_coverage.py build/ctxas --baseline 56
 | 缺口 | 只差它 |
 | --- | --- |
 | wmma（load / store / mma） | +3 |
-| atom.*（inc/dec/add/or/and/xor/cas/exch/max/min） | +2 |
 | cp.async（ca / cg / commit_group / wait_group） | +2 |
 | sqrt.rn.f32 | +2 |
 | mul.lo.s64 | +1 |
@@ -126,8 +126,11 @@ python3 tests/scripts/lower_coverage.py build/ctxas --baseline 56
 | `%SP`（栈指针的另一种名字） | +1 |
 | trap | +1 |
 
-**建议顺序**：① `atom.*`（4 产物 / 56 处 / 首错 4，处数最大）→
-② `wmma` 族（7 产物 / 32 处，+3；要「4 个连续且对齐的寄存器组」，分配器现在没这个能力）→
-③ `cp.async`（2，hacc 侧 C16 已落地的内建，编不过就是回归面）→
-④ `%rs<N>` 16 位寄存器（6 产物 17 处，级联缺口，做 `cvt.u16.*` 之后才出现）→
-⑤ 其余小件（`not.b32` / `mul.lo.s64` / `selp.u16` / `ld.global.u16` …）逐条清扫。
+**建议顺序**：~~① `atom.*`~~（**2026-12-24 已落地**：4 产物 / 56 处 → 只剩 1 处 `temp`）→
+① `wmma` 族（7 产物 / 32 处，+3；要「4 个连续且对齐的寄存器组」，分配器现在没这个能力）→
+② `cp.async`（2，hacc 侧 C16 已落地的内建，编不过就是回归面）→
+③ `%rs<N>` 16 位寄存器（7 产物 19 处，级联缺口，做 `cvt.u16.*` 之后才出现）→
+④ 其余小件（`not.b32` / `mul.lo.s64` / `selp.u16` / `ld.global.u16` …）逐条清扫。
+⑤ **`atom.*` 尾巴**：剩下那 1 处是 `e2e_atomics` 的 `temp`（**裸名字寄存器**，块作用域
+`.reg .s32 temp;`）—— 不是「缺指令」，`reg_of` 的 `split_vreg` 要求 `%` 前缀。
+它前面还压着 `neg.s32`（同一产物），两条一起做才有 +1。

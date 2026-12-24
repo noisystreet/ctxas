@@ -1,0 +1,29 @@
+//
+// `atom.global.inc.u32` —— ATOMG 的第一条判据（2026-12-24，结论见 spike/atom/）。
+// 覆盖两件容易做错的事：
+//   ① 立即数操作数（`100000`）要**先 MOV 进寄存器**（ATOMG 没有立即数槽）；
+//   ② 返回的是**旧值**（`%r2 = n`），内存里已经是 `n+1`。
+// out[0] = 旧值 + 读回值 = n + (n+1) = **2n+1**；n=10 → **21**。
+// 容器：默认 `k(unsigned long long o, unsigned n)`（容器体被我们的 .text 顶掉，缓冲区清零）。
+//
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(
+	.param .u64 k_param_0,
+	.param .u32 k_param_1
+)
+{
+	.reg .b64 %rd<2>;
+	.reg .b32 %r<6>;
+
+	ld.param.u64 %rd1, [k_param_0];
+	ld.param.u32 %r1, [k_param_1];
+	st.global.u32 [%rd1], %r1;                 // 计数器 = n
+	atom.global.inc.u32 %r2, [%rd1], 100000;   // 旧值 = n（n < 100000），内存 = n+1
+	ld.global.u32 %r3, [%rd1];                 // n+1
+	add.u32 %r4, %r2, %r3;                     // 2n+1
+	st.global.u32 [%rd1], %r4;
+	ret;
+}

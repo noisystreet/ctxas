@@ -238,6 +238,17 @@ enum class Op : std::uint16_t {
     // ⚠️ 不能与 `ShfL`（0x7a19）共用一个枚举值 —— 那样 SHF.L 会被当成 SHF.R（踩过）。
     ShfRImm = 0x7819,  // SHF.R.{S32,U32}.HI Rd, RZ, <imm>, Rs
     ShfRReg = 0x7219,  // SHF.R.{S32,U32}.HI Rd, RZ, Rn, Rs
+    // ATOMG / ATOMG.E.CAS（`atom.global.*`，2026-12-24 实测 spike/atom/）：
+    //   w0 = opcode | dst<<16 | addr<<24       （dst = 返回的**旧值**）
+    //   w1 = 值寄存器（CAS：compare 值）
+    //   w2 = 0x081ee1c4 | (op << 23) | (type << 9)          ← 算术/逻辑族
+    //        0x001ee100 | (type << 9) | new_reg             ← CAS（新值在 w2 低字节）
+    //   op（bit23..26）= ADD0/MIN1/MAX2/INC3/DEC4/AND5/OR6/XOR7/EXCH8；
+    //   type（bit9..11）与 src_unsigned 同一套：0=u32·b32、1=s32、2=64 位、3=f32、
+    //     5=s64、6=f64（ptxas 实测的 `w2` 逐档见 golden/atomg.txt）。
+    // **ATOMG 没有立即数槽** → 立即数先 `MOV` 进寄存器（lower 的 emit_atom 做）。
+    Atomg = 0x79a8,
+    AtomgCas = 0x73a9,
 };
 
 // ISETP 的比较码，落在 word2 的 bit 12..14（`code << 12`）。
@@ -327,6 +338,17 @@ inline constexpr std::uint32_t kBarSyncShift = 22;
 
 [[nodiscard]] inline bool has_no_operands(Op op) {
     return op == Op::Exit || op == Op::Nop;
+}
+
+// atom 的两个 opcode（算术/逻辑族 + CAS）。字段布局见 encode.cpp 的 w0_atom / w2_atomg。
+[[nodiscard]] inline bool is_atomg(Op op) {
+    return op == Op::Atomg || op == Op::AtomgCas;
+}
+
+// 带「w1 的高 24 位 = 地址偏移」这个字段的指令：访存族 + atom（同一个字段，见 spike/atom/ §7）。
+// 抽成谓词是给 `validate_operand` 共用（那条 if 的 CCN 已经贴着 10 的上限）。
+[[nodiscard]] inline bool has_mem_offset(Op op) {
+    return is_mem(op) || is_atomg(op);
 }
 
 // 一条指令的编码输入。字段按"编码上的作用"命名，不按 SASS 语法的操作数顺序。
@@ -429,6 +451,14 @@ struct Insn {
     bool shf_left = false;
     /// 仅 Imnmx：`max.*`（w2 的 bit 26 = 0x04000000）—— `false` = `min.*`（SASS 的 `PT` 那一档）。
     bool imnmx_max = false;
+    /// 仅 Atomg：原子操作码（w2 的 bit23..26）—— 0 ADD / 1 MIN / 2 MAX / 3 INC / 4 DEC /
+    /// 5 AND / 6 OR / 7 XOR / 8 EXCH。CAS 是另一个 opcode（`AtomgCas`），不看这个字段。
+    std::uint8_t atom_op = 0;
+    /// 仅 Atomg / AtomgCas：**类型档**（w2 的 bit9..11）—— 0 = u32·b32、1 = s32、2 = 64 位、
+    /// 3 = f32、5 = s64、6 = f64（与 `src_unsigned` 同一个位域，见 spike/atom/）。
+    std::uint8_t atom_type = 0;
+    /// 仅 Atomg / AtomgCas：**新值寄存器**（w2 的低字节）；compare 值走 `src2_reg`（w1）。
+    int atom_new = kRz;
     /// 仅 Iadd3：**进位输出谓词**（64 位加法的低半）。0..7，**7 = 不写进位** —— 那一档
     /// 的 word2 正好回到普通 IADD3 的 0x07ffe0ff（见 encode.cpp 的 iadd3_word2）。
     std::uint8_t carry_out = 7;

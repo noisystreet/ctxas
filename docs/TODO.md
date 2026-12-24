@@ -12,11 +12,11 @@
 | 项 | 值 |
 | --- | --- |
 | 基线 commit | 以 `git log -1` 为准（本文不记 hash，免得改一处漏一处） |
-| `make check` | **70/70**，零 SKIP |
+| `make check` | **73/73**，零 SKIP |
 | 已实现校验规则 | R1–R6（**M0 规则面齐**，见 [rules.md](rules.md)） |
 | 已实现 SASS 指令 | 以 `src/sass/instruction.hpp` 的 `Op` 枚举为准（本文件不抄清单） |
-| 真机 e2e | `u32_shared_f32_e2e` / `u32_shared64_e2e` / `u32_generic_ld_e2e` / `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e` / `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e`；无卡时记 SKIP（rc=77） |
-| 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用。⚠️ **跑真机 e2e 要 `PATH` 里有 `nvcc`**（harness 用它造容器模板）：不在 PATH 时 **15 条 e2e（#56–#70）全记 SKIP，而 `make check` 仍打印 `100% tests passed`、rc=0** → 判据必须看 SKIP 计数；`PATH=/usr/local/cuda/bin:$PATH make check` 才是 70/70 零 SKIP（2026-12-24 实测） |
+| 真机 e2e | `u32_shared_f32_e2e` / `u32_shared64_e2e` / `u32_generic_ld_e2e` / `rebuild_smoke` / `f32_e2e_add` / `f32_e2e_mul` / `u32_loop_e2e` / `u32_ldglob_e2e` / `u32_mulwide_e2e` / `u32_add64_e2e` / `u32_movb32_e2e` / `u32_ntid_e2e` / `u32_shared_e2e` / `u32_shared_sym_e2e` / `u32_local_e2e` / `u32_struct_param_e2e` / `u32_bar_e2e` / `u32_cvt_s32_e2e` / `u32_cvt_u32_e2e` / `u32_shr_u32_e2e` / `u32_shr_s32_e2e` / `u32_imnmx_max_s32_e2e` / `u32_imnmx_max_u32_e2e` / `u32_mov_pred_n0_e2e` / `u32_mov_pred_n1_e2e` / `u32_atom_e2e` / `u32_atom_off_e2e` / `u32_atom_cas_e2e`；无卡时记 SKIP（rc=77） |
+| 工具链依赖 | 本体**不依赖** CUDA toolkit；`nvcc`/`ptxas`/`nvdisasm` 只在探针与对照里用。⚠️ **跑真机 e2e 要 `PATH` 里有 `nvcc`**（harness 用它造容器模板）：不在 PATH 时 **45 条 e2e（#28 起）全记 SKIP（73 条里 28 条通过），而 `make check` 仍打印 `100% tests passed`、rc=0** → 判据必须看 SKIP 计数；`PATH=/usr/local/cuda/bin:$PATH make check` 才是 73/73 零 SKIP（2026-12-24 实测） |
 
 ## M0 · PTX 校验（✅ 规则面完成 2026-12-13，口径收尾 2026-12-22）
 
@@ -286,7 +286,8 @@
 > `max/min.s32/u32`（IMNMX）**35 → 36** → `mov.pred` **36 → 37** → `fma.rn.f32` **37 → 38** →
 > `mul.lo.s32` **38 → 39** → `abs`+`selp` **39 → 41** → `prmt`+`shf.wrap` **41 → 43** → F2I **43 → 45** →
 > FSETP+`abs.f32` **45 → 46** → `sub.s64` **46 → 47** → `setp.*.s64` **47 → 49** →
-> device call 内联 **49 → 50** → 全局变量区（`c[0x4]`）**50 → 51** → `.const`（`c[0x3]`）**51 → 52**。
+> device call 内联 **49 → 50** → 全局变量区（`c[0x4]`）**50 → 51** → `.const`（`c[0x3]`）**51 → 52** →
+> `atom.global.*`（ATOMG / ATOMG.E.CAS）**56 → 58**。
 > 后六步里前五步是**阻塞下移**（谓词超限 5→0、`%SPL` 7→0、寄存器超 256 2→0、
 > `mov` reg 4→0、mad 5→0），**最后一步是真解锁**：`tests/e2e_incrdecr` +
 > `spike_gaps/incrdecr_e2e`（`cvt.rn.f32.s32`）、`tests/template_device_naming`
@@ -303,32 +304,31 @@
 > - **疑似解析缺陷（不是「缺指令」）**：`e2e_sync_red`（立即数被当成虚拟寄存器）、
 >   `e2e_logical_ptr`（`%SP`）—— 先看一眼再定。
 >
-> **下一步顺序（2026-12 低成本批次之后）**：`atom.*`（4 产物 / 56 处 / 首错 4；**spike 已过**，见下条）→
-> `wmma` 族（7 / 32，+3）→ `cp.async`（2，hacc 侧 C16 已落地的内建，编不过就是回归面）→
-> `%rs<N>` 16 位寄存器（6 / 17，级联）→ 其余小件。完整的「只差它」表见
-> [instruction-gaps.md](instruction-gaps.md) §7。
+> **下一步顺序（2026-12-24，**atom 落地之后**）**：`wmma` 族（7 / 32，+3）→
+> `cp.async`（2，hacc 侧 C16 已落地的内建，编不过就是回归面）→
+> `%rs<N>` 16 位寄存器（7 / 19，级联）→ 其余小件（`not.b32` / `mul.lo.s64` / `selp.u16` /
+> `ld.global.u16·u64` …）。完整的「只差它」表见 [instruction-gaps.md](instruction-gaps.md) §7。
 >
-> ✅ **`atom.*` 的 spike 已过（2026-12-24，[`spike/atom/`](../spike/atom/README.md)）**
-> —— **还没写实现**。`ATOMG` 单指令族 opcode **`0x79a8`**：
-> `w0 = 0x79a8 | dst<<16 | addr<<24`、`w1.low8` = 值寄存器、
-> `w2 = 0x081ee1c4 | (op<<23) | (type<<9)`（op：ADD0 / MIN1 / MAX2 / INC3 / DEC4 /
-> AND5 / OR6 / XOR7 / EXCH8；type 与 `src_unsigned` 同一套：0=u32·b32、1=s32、2=64 位、
-> 3=f32、5=s64、6=f64）。**`cas` 是另一个 opcode `0x73a9`**（w1 = compare、w2.low8 = 新值、
-> `w2 = 0x001ee100 | type<<9 | new`）。**四条别踩**：① 探针必须 `ptxas --opt-level=0`
-> （默认会折成 warp 聚合，看不到单条 ATOMG）；② **没有立即数槽** → 立即数先 `MOV` 进寄存器
-> （`cas` 的两个立即数各一条）；③ **generic 空间的 `atom.*`（没有 `.global`）在 ptxas 里是
-> 重试循环**（`ATOM.E` 0x798a + BSSY/BRA，还有 `ATOMS.CAST.SPIN`）→ **明确报错、不做**
-> （出 generic atom 的三个产物都没 `.entry`，不在分母里）；④ 结果没人用时 ptxas 折成 `RED`
-> （0x798e，op 编号另一套）—— ctxas **一律发 ATOMG**（PTX 的 `atom.*` 总有目标寄存器）。
-> **覆盖率预期（本轮实测）**：atom 落地 **56 → 58**（`e2e_atomic_incdec` /
-> `spike_atomic/atomic_incdec` 只差它）；`e2e_atomics` 再补 `neg.s32`（1 处）→ **59**；
-> `e2e_atomic64` 卡的是 12 × `ld.global.u64` + 1 × `ld.global.f64` + 3 × `st.global.f64`
-> （64 位 ld/st，不是 atom）。
-> ⚠️ `tests/e2e_atomics.ptx` 有一处操作数 **`temp` 不带 `%` 前缀**（块作用域 `.reg .s32 temp;`）
-> → lower 侧别按「必须以 `%` 开头」一刀切。
-> 改字节验证（`probe_flip.py` → `flip.txt`）：`w2` 尾字节 `0xc4` 的 **bit6 必须为 1**、
-> **bit7 = UR 偏移标志**；**`w1` 的高 24 位 = 地址偏移**（原值，bit31 符号）——
-> 但 ptxas -O0 自己走 IADD3 算地址，第一版照它走（w1 偏移那条没真机验过）。
+> ✅ **`atom.global.*` → ATOMG 已落地（2026-12-24）** —— `Op::Atomg`(0x79a8) /
+> `Op::AtomgCas`(0x73a9) + `Insn::{atom_op, atom_type, atom_new}`；`w0_atom` / `w1_atom` /
+> `w2_atomg` / `format_atomg`（encode）、`parse_atomg`（拆 4 个小函数压 CCN）、
+> `emit_atom` / `atom_fields` / `atom_operand` / `synth_reg`（lower）。
+> **字段**（[`spike/atom/`](../spike/atom/README.md)）：`w0 = 0x79a8 | dst<<16 | addr<<24`、
+> `w1 = 值寄存器 | 偏移<<8`、`w2 = 0x081ee1c4 | op<<23 | type<<9`（op：ADD0/MIN1/MAX2/INC3/
+> DEC4/AND5/OR6/XOR7/EXCH8；type 0=u32·b32、1=s32、2=64 位、3=f32、5=s64、6=f64）；
+> `cas` 是另一个 opcode（w1 = compare、`w2 = 0x001ee100 | type<<9 | new`）。
+> **实现上三条**：① 立即数**没有槽** → 先 `MOV` 进**合成临时寄存器**（`synth_reg`，key `tt#1`
+> /`tt#2`，走同一张 `ranges_` 参与分配）；② 偏移走 **w1 高 24 位**（与 STG 同一个字段）——
+> ptxas -O0 自己走 IADD3，我们走字段，**真机由 `u32_atom_off_e2e` 断言**；
+> ③ generic（无 `.global`）/ `.shared` / `.local` 一律**明确报错**。
+> **判据**：golden `tests/golden/sass/atomg.txt`（29 行 ptxas -O0 实测 + 1 行**自定约定**的
+> 偏移行）+ `test_lower: check_atom` + 真机 `u32_atom_e2e`(21) / `u32_atom_off_e2e`(1) /
+> `u32_atom_cas_e2e`(94)。**反向验证两次**：丢 w1 偏移 → `u32_atom_off_e2e` 红；
+> `op << 23` 改成 `<< 22` → golden 19 条形态断言红。
+> **覆盖率 56 → 58**（`e2e_atomic_incdec` / `spike_atomic/atomic_incdec` 通了）；`e2e_atomics`
+> 还差 `neg.s32` + 裸名字寄存器 `temp`；`e2e_atomic64` 卡 64 位 ld/st。
+> 负向用例的宿主又换人：`test_lower` 那条「不支持的语句」原拿 `atom.global.add.u32` 当宿主
+> → 改成 **`membar.gl`**（刻意不做，能活得久）。
 > 指令类里 `cvt.*` 还是块头最大，但**剩下的几种形态是不同的指令**
 > （`cvt.sN.sN` 整数扩展、`cvt.rn.fN.fN` 是 f16、`cvt.uN.uN` 截断）—— 不是「把 I2F 放宽一点」。
 >
@@ -926,7 +926,10 @@
 - [ ] `%ntid` / `%nctaid`（`special_reg_num` 只认 `%tid` / `%ctaid`，8 个产物卡在这里）
 - [ ] `selp` / `cvt` / `div` / `rem` / `mad`·`fma`
 - [ ] `ld.shared` / `st.shared` / `bar.sync`
-- [ ] 原子（`atom.*`）
+- [x] 原子（`atom.*`）—— **2026-12-24 落地**（`Atomg` / `AtomgCas` + `emit_atom` + golden
+      `atomg.txt` + 三条真机 e2e；覆盖率 **56 → 58**）。
+      只做 `.global`：generic（无空间）在 ptxas 里是重试循环，`.shared`/`.local` 没验过 →
+      明确报错。**剩下 1 处**是 `e2e_atomics` 的 `temp`（裸名字寄存器，见 §7 的尾巴）。
 - [x] **寄存器分配改按 CFG 活跃性**（2026-12-13）—— 直线区间看不见回边：循环头读的上界
       寄存器在直线序里「最后一次出现」就在循环头，区间在循环体开头就结束，于是循环体里
       新起的 vreg 拿到同一个物理号 → 回边之后读回被覆盖的值（**静默错值、不报错**）。
