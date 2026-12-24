@@ -190,3 +190,23 @@ bit14..16 / bit20..25）；反向验证：把 `word3_for` 里合并 wbar/wait �
 
 剩下没覆盖的（下一步）：`FADD`/`FFMA`/`I2F`/`F2I`/`FRND` 的延迟没量 —— 它们现在**不抬 stall**
 （= 仍走「等到一切」，安全但慢）；`I2F` 那条还挡着（`spike/wait-model` §8 第 3 条）。
+
+## 10. 浮点族与 cvt 族的拍数（2026-12 续 4）
+
+同 §8 的量法（`CTXAS_FORCE_STALL=<n>` + 真机 e2e；用例 `dep_fadd` / `dep_ffma` /
+`dep_f2i` / `dep_frnd` / `dep_i2f`）：
+
+| 链 | 0 | 1-3 | 4+ | 最小 n |
+| --- | --- | --- | --- | --- |
+| `FADD` → `FADD` | OK | FAIL | **OK** | **4** |
+| `FFMA` → `STG` | OK | FAIL | **OK** | **4** |
+| `FRND` → `STG` | OK | **OK** | OK | ≤1（**用例不敏感**，见下） |
+| `F2I` → `IADD3` | OK | FAIL | **FAIL**（n≤15） | **无解** |
+| `I2F` → `STG` | OK | FAIL | **FAIL**（n≤15） | **无解** |
+
+- ✅ `FADD` / `FFMA` 和 `FMUL` 一样是 **4 拍** → 已加进 `register_latency`。
+- ⚠️ **`I2F` 和 `F2I` 都是「任何 stall 都盖不住」**（换掉消费者、只留 `I2F → STG`
+  也是全错）→ cvt 族不是「固定延迟 + stall」能覆盖的，**不进 `register_latency`**。
+  它们仍是 stall 0（等一切）兜底。
+- `FRND` → `STG`：n=1 就对 —— **可能是 `STG` 读数据太晚，用例不敏感**（没换成算术消费者
+  再量）。所以 `FRND` 的拍数**未知**，也暂不进表。

@@ -22,6 +22,9 @@
 
 ### Fixed
 
+- **`FADD` / `FFMA` 的延迟也进表（4 拍）**（2026-12 续 4）——sm_89 实测同 `FMUL`。
+  ⚠️ 同时量到 **`I2F` / `F2I` 任何 stall（≤15）都盖不住**（换掉消费者也一样）→
+  两者**不进 `register_latency`**，仍靠 stall 0 兜底；`FRND` 的用例不敏感、拍数未知。
 - **等待模型扩到寄存器 RAW（4/5 拍）**（2026-12 续）——`register_latency(op)`：整数管线
   （IADD3 / LOP3 / SHF / IMNMX / SEL / PRMT / IMAD.* / IABS）**5 拍**、`FMUL` **4 拍**，
   **没量过的一律 0（不动）**；`apply_wait_model` 先看谓词 RAW（`kPredReadStall`=4，按总拍数

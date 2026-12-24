@@ -173,6 +173,13 @@
 > **「缺哪些」看 [instruction-gaps.md](instruction-gaps.md)**（2026-12-22 登记：39 类 / 333 处，
 > 脚本 `tests/scripts/lower_gaps.py`）。本节只留「阻塞第一条」的口径与逐条落地记录。
 
+> **本轮（2026-12 续 4，浮点族 / cvt 族拍数）**：`FADD` / `FFMA` 与 `FMUL` 一样 **4 拍**
+> → 加进 `register_latency`（`make check` 70/70）。
+> ⚠️ **`I2F` 与 `F2I` 都是「任何 stall 都盖不住」**（换掉消费者只留 `I2F → STG` 也全错）→
+> cvt 族不是「固定延迟 + stall」能覆盖的，**不进表**（仍靠 stall 0 兜底）。
+> `FRND` 的用例（`→ STG`）不敏感（n=1 就对）→ 拍数**未知**，也没进表。
+> 记号在 `spike/wait-model/README.md` §10。
+
 > **本轮（2026-12 续 3，把 4/5 拍写进 `apply_wait_model` 的寄存器 RAW）**：
 > `register_latency(op)` 查表 —— 整数管线 **5** 拍、`FMUL` **4** 拍、**没量过的一律 0（不动）**；
 > `needed_stall(a, b)` 判「谓词 RAW（4 拍）/ 寄存器 RAW（`writes_gpr(a)` × `b` 读 `a.dst`）」，
