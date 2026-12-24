@@ -162,6 +162,9 @@ const char* const kGoldenFiles[] = {
     // 位操作小件：POPC / BREV / FLO.U32（clz 的一半）+ IADD3 的一源取负（clz 的另一半）
     // + `neg.s32`（IADD3 的三源取负）+ `not.b32`（LOP3 LUT 0x33）—— 2026-12-24。
     "bits",
+    // wmma：`HMMA.16816.F32`（0x723c，操作数是**寄存器组起点**）+ `WARPSYNC`（0x7948）——
+    // 2026-12-25。
+    "wmma",
 };
 
 // 等待模型（spike/wait-model/）：相邻的「谓词写 → 读」把**前一条**的 stall 从 2 抬到 4。

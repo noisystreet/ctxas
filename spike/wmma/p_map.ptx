@@ -1,0 +1,48 @@
+.version 7.0
+.target sm_80
+.address_size 64
+
+.visible .entry k(.param .u64 p)
+{
+	.reg .b64 	%rd<2>;
+	.reg .b32 	%r<33>;
+	ld.param.u64 	%rd1, [p];
+	ld.global.u32 	%r1, [%rd1+4];
+	ld.global.u32 	%r2, [%rd1+8];
+	ld.global.u32 	%r3, [%rd1+12];
+	ld.global.u32 	%r4, [%rd1+16];
+	ld.global.u32 	%r5, [%rd1+20];
+	ld.global.u32 	%r6, [%rd1+24];
+	ld.global.u32 	%r7, [%rd1+28];
+	ld.global.u32 	%r8, [%rd1+32];
+	ld.global.u32 	%r9, [%rd1+36];
+	ld.global.u32 	%r10, [%rd1+40];
+	ld.global.u32 	%r11, [%rd1+44];
+	ld.global.u32 	%r12, [%rd1+48];
+	ld.global.u32 	%r13, [%rd1+52];
+	ld.global.u32 	%r14, [%rd1+56];
+	ld.global.u32 	%r15, [%rd1+60];
+	ld.global.u32 	%r16, [%rd1+64];
+	ld.global.u32 	%r17, [%rd1+68];
+	ld.global.u32 	%r18, [%rd1+72];
+	ld.global.u32 	%r19, [%rd1+76];
+	ld.global.u32 	%r20, [%rd1+80];
+	ld.global.u32 	%r21, [%rd1+84];
+	ld.global.u32 	%r22, [%rd1+88];
+	ld.global.u32 	%r23, [%rd1+92];
+	ld.global.u32 	%r24, [%rd1+96];
+	wmma.mma.sync.aligned.row.col.m16n16k16.f32.f32
+		{%r25, %r26, %r27, %r28, %r29, %r30, %r31, %r32},
+		{%r1, %r2, %r3, %r4, %r5, %r6, %r7, %r8},
+		{%r9, %r10, %r11, %r12, %r13, %r14, %r15, %r16},
+		{%r17, %r18, %r19, %r20, %r21, %r22, %r23, %r24};
+	st.global.u32 	[%rd1+500], %r25;
+	st.global.u32 	[%rd1+504], %r26;
+	st.global.u32 	[%rd1+508], %r27;
+	st.global.u32 	[%rd1+512], %r28;
+	st.global.u32 	[%rd1+516], %r29;
+	st.global.u32 	[%rd1+520], %r30;
+	st.global.u32 	[%rd1+524], %r31;
+	st.global.u32 	[%rd1+528], %r32;
+	ret;
+}

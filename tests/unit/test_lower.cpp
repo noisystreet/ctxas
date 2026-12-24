@@ -2817,6 +2817,106 @@ void check_atom() {
 //   `popc.b32` → `POPC`；`brev.b32` → `BREV`；`clz.b32` → `FLO.U32` + `IADD3 Rd, -Rd, 0x1f, RZ`
 //   （注意 clz 的 `-Rd` 是**第一源**取负 = w2 的 bit8，与 neg 的 w1 bit31 不是同一位）
 // 外加：**裸名字寄存器**（块作用域 `.reg .s32 temp;`，hacc 的 e2e_atomics 里有）。
+// `wmma.mma.sync.aligned.row.col.m16n16k16.f32.f32`（2026-12-25，spike/wmma/）：
+//   落成 **`WARPSYNC 0xffffffff` + 2 条 `HMMA.16816.F32`**，而且每个操作数是
+//   **连号 + 对齐** 的寄存器组（4 连号 / 2 连号）—— 分配器必须整段占号。
+std::vector<int> hmma_regs(const std::string& line) {
+    std::vector<int> out;
+    for (std::size_t i = 0; i < line.size(); ++i) {
+        if (line[i] != 'R' || i + 1 >= line.size()) {
+            continue;
+        }
+        int value = 0;
+        std::size_t j = i + 1;
+        while (j < line.size() && line[j] >= '0' && line[j] <= '9') {
+            value = value * 10 + (line[j] - '0');
+            ++j;
+        }
+        if (j > i + 1) {
+            out.push_back(value);
+        }
+    }
+    return out;
+}
+
+void check_wmma() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<2>;
+    .reg .b32 %r<33>;
+
+    ld.param.u64 %rd1, [k_param_0];
+    mov.u32 %r1, 0x3c00;
+    mov.u32 %r2, 0x3c00;
+    mov.u32 %r3, 0x3c00;
+    mov.u32 %r4, 0x3c00;
+    mov.u32 %r5, 0x3c00;
+    mov.u32 %r6, 0x3c00;
+    mov.u32 %r7, 0x3c00;
+    mov.u32 %r8, 0x3c00;
+    mov.u32 %r9, 0x3c00;
+    mov.u32 %r10, 0x3c00;
+    mov.u32 %r11, 0x3c00;
+    mov.u32 %r12, 0x3c00;
+    mov.u32 %r13, 0x3c00;
+    mov.u32 %r14, 0x3c00;
+    mov.u32 %r15, 0x3c00;
+    mov.u32 %r16, 0x3c00;
+    mov.u32 %r17, 0x3c00;
+    mov.u32 %r18, 0x3c00;
+    mov.u32 %r19, 0x3c00;
+    mov.u32 %r20, 0x3c00;
+    mov.u32 %r21, 0x3c00;
+    mov.u32 %r22, 0x3c00;
+    mov.u32 %r23, 0x3c00;
+    mov.u32 %r24, 0x3c00;
+    wmma.mma.sync.aligned.row.col.m16n16k16.f32.f32
+        {%r25, %r26, %r27, %r28, %r29, %r30, %r31, %r32},
+        {%r1, %r2, %r3, %r4, %r5, %r6, %r7, %r8},
+        {%r9, %r10, %r11, %r12, %r13, %r14, %r15, %r16},
+        {%r17, %r18, %r19, %r20, %r21, %r22, %r23, %r24};
+    st.global.u32 [%rd1+100], %r25;
+    st.global.u32 [%rd1+104], %r26;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    CHECK(has_text(got, "WARPSYNC 0xffffffff"));
+    std::vector<std::vector<int>> hmma;
+    std::size_t sync_at = got.size();
+    for (std::size_t i = 0; i < got.size(); ++i) {
+        if (got[i].rfind("HMMA.16816.F32 ", 0) == 0) {
+            hmma.push_back(hmma_regs(got[i]));
+        }
+        if (got[i] == "WARPSYNC 0xffffffff" && sync_at == got.size()) {
+            sync_at = i;
+        }
+    }
+    CHECK(hmma.size() == 2);  // 一条 wmma.mma = 2 条 HMMA
+    if (hmma.size() != 2) {
+        return;
+    }
+    CHECK(hmma[0].size() == 4 && hmma[1].size() == 4);
+    const std::vector<int>& h1 = hmma[0];
+    const std::vector<int>& h2 = hmma[1];
+    CHECK(h1[0] % 4 == 0);      // dst 是 4 连号组的起点（且 4 对齐）
+    CHECK(h2[0] == h1[0] + 4);  // 第二条 = d4..d7
+    CHECK(h1[1] == h2[1]);      // A 两条**共用**同一个组
+    CHECK(h1[1] % 4 == 0);
+    CHECK(h1[2] % 2 == 0 && h1[3] % 4 == 0);  // B 2 连号 / C 4 连号
+    CHECK(h2[2] % 2 == 0 && h2[3] % 4 == 0);
+    CHECK(h2[2] != h1[2]);  // b0,b1 与 b2,b3 是两个不同的组
+    CHECK(h2[3] != h1[3]);  // c0..c3 与 c4..c7 也是（组号不必相邻）
+    CHECK(sync_at < got.size() && got[sync_at + 1].rfind("HMMA", 0) == 0);  // WARPSYNC 在前
+}
+
 void check_bits() {
     const std::string ptx = R"PTX(
 .version 7.0
@@ -3248,6 +3348,7 @@ int main() {
     check_mov_f32();
     check_atom();
     check_bits();
+    check_wmma();
     check_pinned_reg();
     check_call_ret_abi();
     check_device_call_abi();

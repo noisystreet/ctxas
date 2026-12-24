@@ -1107,6 +1107,39 @@ ParseResult parse_frnd(const std::string& mnemonic, const std::string& operands)
     return result;
 }
 
+// `HMMA.16816.F32 Rd, Ra, Rb, Rc` —— 四个操作数都是**寄存器组的起点**
+// （dst/Ra/Rc 各 4 连号、Rb 2 连号）；`WARPSYNC 0xffffffff` 是 `.sync.aligned` 的产物。
+ParseResult parse_hmma(const std::string& /*mnemonic*/, const std::string& operands) {
+    ParseResult result;
+    const std::vector<std::string> ops = split_operands(operands);
+    if (ops.size() != 4) {
+        return result;
+    }
+    Insn insn;
+    insn.op = Op::Hmma;
+    insn.dst = parse_reg(ops[0]);
+    insn.src_tail = parse_reg(ops[1]);
+    insn.src2_reg = parse_reg(ops[2]);
+    insn.rc_reg = parse_reg(ops[3]);
+    if (insn.dst < 0 || insn.src_tail < 0 || insn.src2_reg < 0 || insn.rc_reg < 0) {
+        return result;
+    }
+    result.insn = insn;
+    result.ok = true;
+    return result;
+}
+
+ParseResult parse_warpsync(const std::string& /*mnemonic*/, const std::string& operands) {
+    ParseResult result;
+    std::uint32_t imm = 0;
+    if (!parse_hex(operands, imm) || imm != 0xffffffffu) {
+        return result;
+    }
+    result.insn = Insn{Op::Warpsync};
+    result.ok = true;
+    return result;
+}
+
 // `POPC Rd, Rs` / `BREV Rd, Rs` / `FLO.U32 Rd, Rs` —— 两个操作数，源在 w1（`src2_reg`）、
 // dst 在 w0.byte2（2026-12-24 实测，spike/misc-batch/）。三者的差别只在 opcode + w2。
 ParseResult parse_unary_w1(const std::string& mnemonic, const std::string& operands) {
@@ -1241,11 +1274,12 @@ ParseResult parse_atomg(const std::string& mnemonic, const std::string& operands
 bool parse_by_table(const std::string& mnemonic, const std::string& operands, ParseResult& out) {
     using Fn = ParseResult (*)(const std::string&, const std::string&);
     static const std::pair<const char*, Fn> kTable[] = {
-        {"I2F", parse_i2f},       {"SHF.R", parse_shfr},    {"SHF.L.W", parse_shfr},
-        {"IMNMX", parse_imnmx},   {"FFMA", parse_ffma},     {"IABS", parse_iabs},
-        {"SEL", parse_sel},       {"FSEL", parse_sel},      {"PRMT", parse_prmt},
-        {"F2I", parse_f2i},       {"FRND", parse_frnd},     {"ATOMG", parse_atomg},
-        {"POPC", parse_unary_w1}, {"BREV", parse_unary_w1}, {"FLO.U32", parse_unary_w1},
+        {"I2F", parse_i2f},       {"SHF.R", parse_shfr},        {"SHF.L.W", parse_shfr},
+        {"IMNMX", parse_imnmx},   {"FFMA", parse_ffma},         {"IABS", parse_iabs},
+        {"SEL", parse_sel},       {"FSEL", parse_sel},          {"PRMT", parse_prmt},
+        {"F2I", parse_f2i},       {"FRND", parse_frnd},         {"ATOMG", parse_atomg},
+        {"POPC", parse_unary_w1}, {"BREV", parse_unary_w1},     {"FLO.U32", parse_unary_w1},
+        {"HMMA", parse_hmma},     {"WARPSYNC", parse_warpsync},
     };
     for (const auto& [prefix, fn] : kTable) {
         if (mnemonic.rfind(prefix, 0) == 0) {

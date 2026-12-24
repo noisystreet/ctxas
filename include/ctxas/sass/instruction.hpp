@@ -256,6 +256,12 @@ enum class Op : std::uint16_t {
     Popc = 0x7309,
     Brev = 0x7301,
     Flo = 0x7300,
+    // `wmma.mma` 落成的 **HMMA.16816.F32**（2026-12-25 实测，spike/wmma/）：
+    //   w0 = 0x723c | dst<<16 | Ra<<24、w1 = Rb、w2 = 0x1800 | Rc
+    //   **每个操作数是一个 4/2 连号寄存器组的起点**（A 4 个、B 2 个、C/D 4 个）。
+    Hmma = 0x723c,
+    // `.sync.aligned` 的 `WARPSYNC 0xffffffff`（w1 = 0xffffffff、w2 与 EXIT/BRA 同骨架）。
+    Warpsync = 0x7948,
 };
 
 // ISETP 的比较码，落在 word2 的 bit 12..14（`code << 12`）。

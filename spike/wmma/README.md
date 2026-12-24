@@ -80,3 +80,35 @@ sh probe.sh        # → wmma-sass.txt
 - `wmma.mma` 的其它数据类型（`.f16.f16` 累加等）—— hacc 只产 `.f32.f32`。
 - `LDSM/STSM` 这条路：**ptxas 自己都不发**，所以本轮不打算走（真要做，得先说明它为什么
   能替代 ptxas 的展开）。
+
+## 2026-12-25：映射钉死了 + `wmma.mma` 已落地
+
+**8 个寄存器怎么分成两组 4**（上一轮的「最大未知」）已用 `p_map.ptx` 的 -O0 寄存器流读出：
+
+| 片段 | 用途 |
+| --- | --- |
+| A（8 个）| **只用 a0..a3**（HMMA 的 Ra 是同一个 4 连号组；a4..a7 是重复值，ptxas 也把它们 DCE）|
+| B（8 个）| 第一条用 **b0,b1**、第二条用 **b2,b3**（2 连号组）|
+| C/D（8 个）| 第一条 c0..c3 → d0..d3、第二条 c4..c7 → d4..d7（4 连号组）|
+
+→ 所以一条 `wmma.mma` = `WARPSYNC 0xffffffff` + `HMMA d0,a0,b0,c0` + `HMMA d4,a0,b2,c4`。
+
+**语义核对（真机）**：`cmp_sem.py` 把同一份 PTX（`wmma_sem.ptx`：24 个 `mov.u32` 喂片段，
+`%tid.x` 选每线程 8 字的输出槽）分别走 ctxas 与 ptxas --opt-level=0，两个 cubin 在 `sm_89`
+上跑出来的 **32 线程 × 8 字 = 256 字逐字相同**（`一致`）。这是这套映射的**数值断言**。
+（跑法：`export PATH=/usr/local/cuda/bin:$PATH; python3 cmp_sem.py`；容器是一份 64 次
+`#pragma unroll` 的算术链，只为把 `.text.k` 撑到 208 条给 `rebuild-cubin --text` 腾地方。）
+
+**落地了的**（本轮代码）：
+
+- `Op::Hmma = 0x723c` / `Op::Warpsync = 0x7948` 的编解码 + `tests/golden/sass/wmma.txt`（5 行）；
+- `src/codegen/lower_wmma.cpp`：`wmma.mma…m16n16k16.f32.f32` → WARPSYNC + 2 条 HMMA；
+- **分配器的「组」**（`groups_` / `reserve_groups`）：HMMA 的操作数要**连号 + 对齐**段，
+  先整段占号（保守：整段从函数头占到尾，不做时间复用）；
+- `tests/unit/test_lower.cpp::check_wmma`：两条 HMMA 的组号 4 对齐 / A 两条共组 / B、C 分组；
+- `make check` 74/74 不降。
+
+**还没做**（下一轮，也是「3 个产物真做通」的那一步）：
+
+- `wmma.load` / `wmma.store` 的 **lane 展开**（4 类 layout × f16/f32）+ `LEA` / `LEA.HI.X`；
+- 因此覆盖率**没动**（仍 60/86）—— 产物卡在 `wmma.load.a` 上，不在 mma。

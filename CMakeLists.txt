@@ -43,6 +43,7 @@ add_library(ctxas_core STATIC
     src/codegen/inline_calls.cpp
     src/codegen/device_call_abi.cpp
     src/codegen/lower_mem.cpp
+    src/codegen/lower_wmma.cpp
     src/cubin/cubin_file.cpp
     src/cubin/elf_layout.cpp
     src/cubin/writer.cpp

@@ -219,6 +219,8 @@ class Emitter {
 
     // 标签表（`note_label` 填）：名字 → 指令下标。`--labels` 通过 `Lowered::labels` 露出去。
     const std::map<std::string, std::size_t>& labels() const { return labels_; }
+    // wmma 的 fragment 组（收集遍记）：分配器要整段占「连号 + 对齐」的号。
+    const std::vector<std::vector<std::string>>& groups() const { return groups_; }
 
    private:
     bool emit_ld_param(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -328,6 +330,14 @@ class Emitter {
     bool emit_unary_logic(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                           std::string& why);
     // `popc.b32` / `brev.b32` / `clz.b32`（clz = FLO + IADD3 两条）—— 2026-12-24。
+    // `wmma.mma` → WARPSYNC + 2 条 HMMA（2026-12-25，spike/wmma/）。
+    bool emit_wmma_mma(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                       std::string& why);
+    bool wmma_fragments(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                        std::vector<std::vector<std::string>>& names, std::string& why);
+    bool wmma_regs(const std::vector<std::vector<std::string>>& names,
+                   std::vector<std::vector<int>>& regs, std::string& why);
+    bool wmma_groups(const std::vector<std::vector<std::string>>& names, std::string& why);
     bool emit_bitop(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                     std::string& why);
     // `mul.lo.s32` 的三操作数形态（IMAD + RZ，与 mad 同一条指令）。
@@ -391,6 +401,8 @@ class Emitter {
     std::vector<std::pair<std::size_t, std::string>> pending_;
     std::vector<std::size_t> pending_abs_;  // 绝对 pc 回填（`retaddr.abi`）
     std::vector<std::size_t> pending_ret_;  // `ret.abi`：w1 指函数头（pc 0）
+    // wmma 的 fragment 组（range_key 列表）：分配器按组占号。
+    std::vector<std::vector<std::string>> groups_;
     // `is_def` = 这条语句**写**这个寄存器。活跃性分析必须分清 def 与 use：
     // 不分的话活跃集会一路回溯到函数开头，所有区间都变成 [0, n-1]，寄存器复用就没了。
     int reg_of(const std::string& tok, std::string& why, bool is_def = false);
@@ -464,7 +476,8 @@ std::map<int, int> allocate_preds(const RangeTable& ranges, std::string& error);
 std::string range_key(const std::string& key, int index);
 int find_free_run(const std::vector<bool>& used, int width);
 void release_dead(std::vector<LiveRange*>& active, std::vector<bool>& used, int current_start);
-bool allocate_registers(RangeTable& ranges, std::string& error);
+bool allocate_registers(RangeTable& ranges, const std::vector<std::vector<std::string>>& groups,
+                        std::string& error);
 std::vector<std::vector<int>> build_successors(const CfgFacts& cfg, int stmt_count);
 std::vector<std::set<std::string>> compute_live_in(const CfgFacts& cfg,
                                                    const std::vector<std::vector<int>>& succ);

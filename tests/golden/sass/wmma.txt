@@ -1,0 +1,11 @@
+# wmma 族（2026-12-25）—— ptxas --opt-level=0 -arch=sm_80/sm_89 实测。
+# 证据：spike/wmma/（p_mma3.ptx + p_map.ptx + probe.sh → wmma-sass.txt）。
+#   HMMA.16816.F32 0x723c：w0 = opcode | dst<<16 | Ra<<24、w1 = Rb、w2 = 0x1800 | Rc
+#   —— 四个操作数都是**寄存器组的起点**（dst / Ra / Rc 各 4 连号、Rb 2 连号）。
+#   WARPSYNC 0x7948：w1 = 0xffffffff、w2 = 0x03800000（与 EXIT/BRA 同骨架）。
+# ⚠️ `wmma.mma` 不是一条指令：落成 **2 条** HMMA（A 的两条共用同一个 Ra 组）。
+HMMA.16816.F32 R8, R12, R20, R8	3c72080c140000000818000000c00f00
+HMMA.16816.F32 R4, R12, R16, R4	3c72040c100000000418000000c00f00
+HMMA.16816.F32 R16, R4, R12, R16	3c7210040c0000001018000000c00f00
+HMMA.16816.F32 R8, R4, R2, R8	3c720804020000000818000000c00f00
+WARPSYNC 0xffffffff	48790000ffffffff0000800300c00f00

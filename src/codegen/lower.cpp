@@ -578,8 +578,8 @@ std::string range_key(const std::string& key, int index) {
 // 之前只靠“碰巧偶数”（先分配的 r2 起头都是偶数）才没踩到。
 int find_free_run(const std::vector<bool>& used, int width) {
     for (int start = kFirstReg; start + width <= kMaxReg; ++start) {
-        if (width % 2 == 0 && start % 2 != 0) {
-            continue;  // 宽寄存器要对齐：64 位 → 偶起始
+        if (width > 1 && start % width != 0) {
+            continue;  // 宽寄存器/组要对齐：64 位 → 偶起始；HMMA 的 4 连号 → 4 对齐
         }
         bool free_run = true;
         for (int i = 0; i < width; ++i) {
@@ -627,7 +627,36 @@ void reserve_pinned(const std::vector<LiveRange*>& order, std::vector<bool>& use
     }
 }
 
-bool allocate_registers(RangeTable& ranges, std::string& error) {
+// HMMA 的操作数是**连号 + 对齐**的寄存器组（4 个 / 2 个）：先把这些组整段占掉。
+// **保守**：整段从函数头占到尾（组员生命期本来就一样，不做时间复用）。
+// 占完把它们标成 `pinned` → 主循环直接跳过（不需要再找号）。
+bool reserve_groups(RangeTable& ranges, const std::vector<std::vector<std::string>>& groups,
+                    std::vector<bool>& used, std::string& error) {
+    for (const std::vector<std::string>& keys : groups) {
+        const int width = static_cast<int>(keys.size());
+        const int base = find_free_run(used, width);
+        if (base < 0) {
+            error = "寄存器不够用（HMMA 组要 " + std::to_string(width) + " 连号）";
+            return false;
+        }
+        for (int i = 0; i < width; ++i) {
+            auto it = ranges.find(keys[static_cast<std::size_t>(i)]);
+            if (it == ranges.end()) {
+                error = "HMMA 组的寄存器没有生命期：" + keys[static_cast<std::size_t>(i)];
+                return false;
+            }
+            it->second.reg = base + i;
+            it->second.pinned = base + i;
+        }
+        for (int i = 0; i < width; ++i) {
+            used[base + i] = true;
+        }
+    }
+    return true;
+}
+
+bool allocate_registers(RangeTable& ranges, const std::vector<std::vector<std::string>>& groups,
+                        std::string& error) {
     std::vector<LiveRange*> order;
     order.reserve(ranges.size());
     for (auto& entry : ranges) {
@@ -639,6 +668,9 @@ bool allocate_registers(RangeTable& ranges, std::string& error) {
 
     std::vector<bool> used(kMaxReg, false);
     reserve_pinned(order, used);
+    if (!reserve_groups(ranges, groups, used, error)) {
+        return false;
+    }
     std::vector<LiveRange*> active;
     for (LiveRange* range : order) {
         if (range->pinned >= 0) {
@@ -1982,6 +2014,8 @@ bool Emitter::emit_other(const std::string& head, const std::vector<Token>& t, s
         {"popc.", &Emitter::emit_bitop},
         {"brev.", &Emitter::emit_bitop},
         {"clz.", &Emitter::emit_bitop},
+        // `wmma.mma.sync.aligned.row.col.m16n16k16.f32.f32` → WARPSYNC + 2 条 HMMA（2026-12-25）。
+        {"wmma.", &Emitter::emit_wmma_mma},
         // `atom.global.*` → ATOMG / ATOMG.E.CAS（2026-12-24，spike/atom/）。
         {"atom.", &Emitter::emit_atom},
         // device call ABI 的合成语句（见 `emit_call_abi` 的注释）。
@@ -2217,7 +2251,7 @@ Lowered lower_entry(const std::vector<Token>& in_tokens) {
     if (!collect_pass(resolved, loc, ranges, collector, result.error)) {
         return result;
     }
-    if (!allocate_registers(ranges, result.error)) {
+    if (!allocate_registers(ranges, collector.groups(), result.error)) {
         return result;
     }
     bind_cvta_aliases(ranges, collector.cfg().aliases);

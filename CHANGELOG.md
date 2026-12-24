@@ -7,6 +7,15 @@
 
 ### Added
 
+- **wmma 第 2 步：`wmma.mma` 落地**（2026-12-25，`spike/wmma/`）—— `wmma.mma…m16n16k16.f32.f32`
+  → **`WARPSYNC 0xffffffff` + 2 条 `HMMA.16816.F32`**（`Op::Hmma = 0x723c`、`w2 = 0x1800 | Rc`、
+  `Op::Warpsync = 0x7948`，`tests/golden/sass/wmma.txt` 5 行）。fragment 映射钉死：
+  A 只认 a0..a3、B 两条 b0,b1 / b2,b3、C/D 是 c0..c3→d0..d3 与 c4..c7→d4..d7。
+  **分配器新增「连号 + 对齐组」**（`Emitter::groups_` → `reserve_groups`：HMMA 操作数要 4/2 连号段，
+  先整段占号，保守不回收）。**真机语义对照**：同一份 PTX 走 ctxas 与 ptxas --opt-level=0，
+  32 线程 × 8 字（256 字）**逐字一致**。`make check` 74/74。
+  ⚠️ 覆盖率仍 **60/86** —— 产物卡在 `wmma.load.a` 上；`wmma.load/store`（lane 展开）+ `LEA` 是下一轮。
+
 - **`wmma.*` 的 spike（2026-12-24，`spike/wmma/`）—— 零代码改动，结论是「它是一轮工程」**。
   `wmma.mma` → **2 条 `HMMA.16816.F32`**（opcode `0x723c`、`w2 = 0x1800 | Rc`、每操作数**4 连号**）；
   `wmma.load/store` **不是 LDSM**（ptxas 在 -O0/-O3 都是 **lane 展开** 的 `LD.E`/`ST.E.64`，

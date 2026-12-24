@@ -196,6 +196,12 @@ std::uint32_t w0_atom(const Insn& insn) {
            (static_cast<std::uint32_t>(insn.addr_reg) << 24);
 }
 
+// HMMA.16816.F32 的 word0：`opcode | dst<<16 | Ra<<24`（dst/Ra 是 4 连号组的起点）。
+std::uint32_t w0_hmma(const Insn& insn) {
+    return static_cast<std::uint32_t>(insn.op) | (static_cast<std::uint32_t>(insn.dst) << 16) |
+           (static_cast<std::uint32_t>(insn.src_tail) << 24);
+}
+
 bool word0_special(const Insn& insn, std::uint32_t& out) {
     using Fn = std::uint32_t (*)(const Insn&);
     struct Entry {
@@ -211,7 +217,8 @@ bool word0_special(const Insn& insn, std::uint32_t& out) {
         {Op::LdgE, w0_mem},       {Op::StsE, w0_mem},       {Op::LdsE, w0_mem},
         {Op::StlE, w0_mem},       {Op::LdlE, w0_mem},       {Op::LdE, w0_mem},
         {Op::Atomg, w0_atom},     {Op::AtomgCas, w0_atom},  {Op::Popc, w0_dst_only},
-        {Op::Brev, w0_dst_only},  {Op::Flo, w0_dst_only},
+        {Op::Brev, w0_dst_only},  {Op::Flo, w0_dst_only},   {Op::Hmma, w0_hmma},
+        {Op::Warpsync, w0_call},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -295,6 +302,11 @@ std::uint32_t w1_imm_raw(const Insn& insn) {
 
 // ATOMG / ATOMG.E.CAS 的 w1：值寄存器（低 8 位）+ **地址偏移（高 24 位，原值）** ——
 // 与 STG 的 `mem_word1` 同一个字段（spike/atom/ §7：翻 w1 的 bit8 位 → `[R4.64+0x1]`）。
+// `WARPSYNC 0xffffffff` 的 w1 就是一个全 1（`.sync.aligned` 的掩码）。
+std::uint32_t w1_ones(const Insn&) {
+    return 0xffffffffu;
+}
+
 std::uint32_t w1_atom(const Insn& insn) {
     return static_cast<std::uint32_t>(insn.src2_reg) | (insn.imm << kMemOffsetShift);
 }
@@ -314,6 +326,7 @@ std::uint32_t word1_for(const Insn& insn) {
         {Op::StgE, mem_word1},     {Op::LdgE, mem_word1},     {Op::StsE, mem_word1},
         {Op::LdsE, mem_word1},     {Op::StlE, mem_word1},     {Op::LdlE, mem_word1},
         {Op::LdE, mem_word1},      {Op::Atomg, w1_atom},      {Op::AtomgCas, w1_atom},
+        {Op::Warpsync, w1_ones},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -748,6 +761,11 @@ std::uint32_t w2_flo(const Insn&) {
     return 0x000e0000u;
 }
 
+// HMMA.16816.F32 的 w2：`0x1800 | Rc`（0x1800 = `.16816.F32` 的形态位；Rc 在低字节）。
+std::uint32_t w2_hmma(const Insn& insn) {
+    return 0x00001800u | static_cast<std::uint32_t>(insn.rc_reg);
+}
+
 std::uint32_t w2_exit(const Insn&) {  // EXIT 与 BRA 同值
     return kExitBraWord2;
 }
@@ -863,6 +881,8 @@ std::uint32_t word2_for(const Insn& insn) {
         {Op::Popc, w2_zero},
         {Op::Brev, w2_zero},
         {Op::Flo, w2_flo},
+        {Op::Hmma, w2_hmma},
+        {Op::Warpsync, w2_exit},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
@@ -1016,6 +1036,17 @@ std::string format_iadd3(const Insn& insn) {
                ", " + mod + src_of(insn) + ", RZ";
     }
     return "IADD3 " + reg_name(insn.dst) + ", " + ra + ", " + mod + src_of(insn) + ", RZ";
+}
+
+// `HMMA.16816.F32 Rd, Ra, Rb, Rc` —— 四个操作数都是**寄存器组的起点**
+// （dst/Ra/Rc 各 4 连号、Rb 2 连号）。`WARPSYNC 0xffffffff` 是 `.sync.aligned` 的产物。
+std::string format_hmma(const Insn& insn) {
+    return "HMMA.16816.F32 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
+           reg_name(insn.src2_reg) + ", " + reg_name(insn.rc_reg);
+}
+
+std::string format_warpsync(const Insn&) {
+    return "WARPSYNC 0xffffffff";
 }
 
 // `POPC Rd, Rs` / `BREV Rd, Rs` / `FLO.U32 Rd, Rs` —— 源在 w1（`src2_reg`）、dst 在 w0.byte2。
@@ -1465,6 +1496,8 @@ bool to_string_special(const Insn& insn, std::string& out) {
         {Op::Popc, format_bitop},
         {Op::Brev, format_bitop},
         {Op::Flo, format_bitop},
+        {Op::Hmma, format_hmma},
+        {Op::Warpsync, format_warpsync},
     };
     for (const Entry& e : kTable) {
         if (e.op == insn.op) {
