@@ -305,7 +305,11 @@
 > - **疑似解析缺陷（不是「缺指令」）**：`e2e_sync_red`（立即数被当成虚拟寄存器）、
 >   `e2e_logical_ptr`（`%SP`）—— 先看一眼再定。
 >
-> **下一步顺序（2026-12-24，**atom + 位操作小件批落地之后**）**：`wmma` 族（7 / 32，+3）→
+> **下一步顺序（2026-12-24，**atom + 位操作小件批 + wmma spike 之后**）**：`wmma` 族（7 / 32，+3）——
+> **spike 已过（[`spike/wmma/`](../spike/wmma/README.md)），但它是「一轮工程」不是小件**：
+> `wmma.mma` → **2 条 `HMMA.16816.F32`**（每操作数 **4 连号** → 分配器要 `width=4`）、
+> `wmma.load/store` **不是 LDSM**（是 lane 展开的 `LD.E`/`ST.E.64`，要 `LEA` + `SR_LANEID` 数学）、
+> `.sync.aligned` 带 `WARPSYNC 0xffffffff`。**最大的未知 = fragment → HMMA 操作数组的映射**（未验）→
 > `cp.async`（2，hacc 侧 C16 已落地的内建，编不过就是回归面）→
 > `%rs<N>` 16 位寄存器（7 / 19，级联）→ 其余小件（`selp.u16` / `ld.global.u16` /
 > `ld.local.s8` / `mul.rn.f32` 立即数 / `and.b64` / `setp.*.s64` 立即数 …）。

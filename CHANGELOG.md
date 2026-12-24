@@ -7,6 +7,14 @@
 
 ### Added
 
+- **`wmma.*` 的 spike（2026-12-24，`spike/wmma/`）—— 零代码改动，结论是「它是一轮工程」**。
+  `wmma.mma` → **2 条 `HMMA.16816.F32`**（opcode `0x723c`、`w2 = 0x1800 | Rc`、每操作数**4 连号**）；
+  `wmma.load/store` **不是 LDSM**（ptxas 在 -O0/-O3 都是 **lane 展开** 的 `LD.E`/`ST.E.64`，
+  要 `LEA` + `SR_LANEID` 的地址数学）；`.sync.aligned` 前面带 `WARPSYNC 0xffffffff`。
+  前置三件：分配器 4 连号组、向量操作数 `{...}`（mma 还跨 4 行）、`LEA`/`LEA.HI.X`。
+  **最大的未知 = fragment → HMMA 操作数组的映射**（8 个寄存器怎么分成两组 4）→ 下一轮先钉它。
+  覆盖率不变（仍 60/86）；`make check` 仍 74/74。
+
 - **位操作小件批：`neg.s32` / `not.b32` / `popc` / `clz` / `brev` + 裸名字寄存器**（2026-12-24，
   `spike/misc-batch/`）—— `lower` 覆盖率 **58 → 60 / 86（71%）**、`make check` **73 → 74/74**。
   `Op::Popc`(0x7309) / `Op::Brev`(0x7301) / `Op::Flo`(0x7300) + `Insn::iadd3_neg_a`

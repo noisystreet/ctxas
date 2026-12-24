@@ -123,7 +123,9 @@ python3 tests/scripts/lower_coverage.py build/ctxas --baseline 56
 
 **建议顺序**：~~① `atom.*`~~（**2026-12-24 已落地**）、
 ~~位操作小件~~（`neg.s32`/`not.b32`/`popc`/`clz`/`brev` + 裸名字寄存器，同日）→
-① `wmma` 族（7 产物 / 32 处，+3；要「4 个连续且对齐的寄存器组」，分配器现在没这个能力）→
+① `wmma` 族（7 产物 / 32 处，+3）—— **spike 已过（`spike/wmma/`）但它是「一轮工程」**：
+`wmma.mma` → 2 条 `HMMA.16816.F32`（操作数 4 连号）、`wmma.load/store` 不是 LDSM（lane 展开）、
+`.sync.aligned` 带 `WARPSYNC`；**fragment → HMMA 操作数组的映射还没定** →
 ② `cp.async`（2，hacc 侧 C16 已落地的内建，编不过就是回归面）→
 ③ `%rs<N>` 16 位寄存器（7 产物 19 处，级联缺口，做 `cvt.u16.*` 之后才出现）→
 ④ 其余小件（`selp.u16` / `ld.global.u16` / `ld.local.s8` / `mul.rn.f32` 立即数 / `and.b64` …）逐条清扫。

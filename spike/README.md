@@ -18,6 +18,7 @@
 | [`imnmx`](imnmx/README.md) | `IMNMX`：w2 的 `0x04000000` = max、`0x200` = 有符号；字段与 IADD3 同套 | `sh probe.sh` |
 | [`atom`](atom/README.md) | `ATOMG` = 0x79a8（`w2 = 0x081ee1c4 \| op<<23 \| type<<9`）、`CAS` = 0x73a9（w2 低字节是新值）；无立即数槽；generic atom 是重试循环（不做） | `sh probe.sh` |
 | [`misc-batch`](misc-batch/README.md) | `POPC` 0x7309 / `BREV` 0x7301 / `FLO.U32` 0x7300（w2 0x000e0000）；`clz` = FLO + `IADD3 Rd,-Rd,0x1f`（**第一源**取负 = w2 bit8）；`neg.s32` = IADD3 三源取负（w1 bit31）；`not.b32` = LOP3 LUT 0x33；**`mul.lo.s64` 是 6 条、不是一条** | `sh probe.sh` |
+| [`wmma`](wmma/README.md) | `wmma.mma` → **2 条 `HMMA.16816.F32`**（opcode 0x723c、w2 = 0x1800\|Rc、每操作数 **4 连号**）；`wmma.load/store` **不是 LDSM**，是 lane 展开的 `LD.E`/`ST.E.64`；`.sync.aligned` 带 `WARPSYNC 0xffffffff`；**本轮只出 spike，没实现** | `sh probe.sh` |
 | [`movpred`](movpred/README.md) | ISETP 的**合并谓词**在 w2 的 bit23..25（7 = PT）、bit26 取反 → `mov.pred` 三种形态的编法 | `python3 probe.py` |
 | [`add64`](add64/README.md) | 64 位加法：低半 `IADD3 Rd, Pn, …` 写进位、高半 `IADD3.X …, Pn, !PT` | `sh probe.sh` |
 | [`mul-wide`](mul-wide/README.md) | `mul.wide` → `IMAD.WIDE[.U32]`：signed/unsigned 只差 w2 的 bit 9 | `sh probe.sh` |

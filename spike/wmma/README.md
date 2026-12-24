@@ -1,0 +1,82 @@
+# `wmma.*`：**不是一条指令** —— 三个形态各自的落地方式（2026-12-24 实测）
+
+`wmma` 是缺口表里「只差它 → +3」的头号项（**7 产物 / 32 处 / 首错 4**）。
+本轮**只做探针**（没写实现）：结论是它比「加一条指令」大得多，得单独一轮。
+
+## 跑法
+
+```bash
+sh probe.sh        # → wmma-sass.txt
+```
+
+## 结论
+
+### 1. `wmma.mma` → **两条 `HMMA.16816.F32`**（不是一条）
+
+`wmma.mma.sync.aligned.row.col.m16n16k16.f32.f32 {d0..d7}, {a0..a7}, {b0..b7}, {c0..c7}`
+（hacc 的 `e2e_wmma.ptx`）落在 **2 条** HMMA 上：
+
+| SASS | w0 | w1 | w2 |
+| --- | --- | --- | --- |
+| `HMMA.16816.F32 R8, R12, R20, R8` | `0x0c08723c` | `0x00000014` | `0x00001808` |
+| `HMMA.16816.F32 R4, R12, R16, R4` | `0x0c04723c` | `0x00000010` | `0x00001804` |
+
+字段很好读：**w0 = opcode 0x723c | dst<<16 | Ra<<24、w1 = Rb、w2 = 0x1800 | Rc**
+（w2 的 0x1800 是 `.16816.F32` 的形态位；Rc 在低字节）。
+每个操作数都是**连续的 4 个寄存器**（`R8` = R8..R11 …）—— 这是最硬的一条约束（见 §4）。
+
+⚠️ **未解**：8 个寄存器一组（`{a0..a7}` 等）怎样分成两条 HMMA 的 4 寄存器组，
+**本轮没把它钉死**。两次 HMMA 的 `Ra` 都是 `R12`（同一个组）→ 说明 A 的 8 个寄存器里
+有 4 个是「重复」的（PTX 的 wmma f16 fragment 布局本来就带重复），但**哪 4 个**没验出来。
+（用 ptxas -O0 试过一版 `p_mma3.ptx`：32 个源头寄存器各自从内存读、8 个 D 全写回，
+两条 HMMA 才都保住了；但 ptxas 的寄存器分配不可控，从 SASS 反推映射没走通。）
+
+### 2. `wmma.load` / `wmma.store` **不是 LDSM** —— 是**按 lane 展开**的普通访存
+
+- `--opt-level=0` 与默认 `-O3` **都没有 `LDSM` / `STSM`**（`probe.sh` 的 ③ 是整份指令直方图）。
+- `wmma.load.a ... .row.m16n16k16.f16 {r1..r8}, [%rd]` 展开成**一串 lane 相关的地址计算 +
+  4 条 `LD.E`**（f32 的 `wmma.load.c` 是 4 条 `LD.E.64`）；`wmma.store.d` 是 4 条 `ST.E.64`。
+- `-O3` 的形态（`wmma-sass.txt` ②）：`S2R SR_LANEID` → `LOP3 (lane & 3)` →
+  `SHF.R (lane >> 2)` → `IMAD.WIDE (lane>>2)*8 + (lane&3)` → `LEA/LEA.HI.X` 加到参数指针上 →
+  4 条 `LD.E`（偏移 `+0 / +0x10 / +0x100 / +0x110`）。**f16 A 的 8 个寄存器只用了 4 个**
+  （另 4 个是重复，同 §1 的疑点）。
+- 也就是说 `wmma.load/store` 要**自己复现这套 lane 地址数学**（row/col × f16/f32 各一套），
+  而且它依赖 `SR_LANEID`（ctxas 有 `S2R`）与 `LEA`（**ctxas 还没有 `LEA`**）。
+
+### 3. `.sync.aligned` → 前面有一条 `WARPSYNC 0xffffffff`
+
+`WARPSYNC 0xffffffff`（w0 低半 `0x7948`、w1 = `0xffffffff`、w2 = `0x03800000` 骨架）——
+`sass` 侧是新的 opcode；`ptxas -O0` 在**每个** wmma 语句前都发一条。
+
+### 4. 三处**结构性**前置（都不在本轮范围）
+
+1. **分配器要能给「4 个连续且对齐」的寄存器组**（HMMA 的每个操作数）。现在只保证
+   64 位成对（`find_free_run(width=2)`）；4 连号要 `width=4` + 4 对齐。
+2. **PTX 侧的向量操作数**：`wmma` 的实参是 `{%r1, %r2, …}`（8 个寄存器一组），
+   而 mma 那条**还跨 4 行**（`{…},\n {…},\n …`）。ctxas 的 `statement` 切分与
+   `instruction_operands` 能不能直接吃（`{...}` 里的逗号不算分隔符，R4 的注释说可以）
+   —— **没测**。
+3. **`LEA` / `LEA.HI.X`**（load/store 展开要用）：ctxas 现在没有这条指令（`LEA R10, P1, R2,
+   c[0x0][0x168], 0x2`，也是 4 操作数 + 谓词）。
+
+## 结论落在哪（**下一轮实现清单**）
+
+按依赖排（先做不依赖 lane 数学的）：
+
+1. `wmma.mma` → 2× `HMMA.16816.F32`：`Op::Hmma = 0x723c`、w2 = `0x1800 | Rc`、
+   `format_hmma` / `parse_hmma`；**分配器 4 连号组** + lower 的向量操作数解析。
+   → 先把 §1 那个「8 组怎么分两组 4」的映射**用 e2e 钉死**（造 16×16×16 的已知矩阵，与
+   手算比对 —— 或与 ptxas 的产物逐字节比）。
+2. `WARPSYNC`（每语句一条，w1 = 0xffffffff）。
+3. `wmma.load/store` 的 lane 展开（4 类 layout × f16/f32）+ 补 `LEA`/`LEA.HI.X`。
+   → 这一步才是「真的把 3 个产物做通」。
+
+## 未验项
+
+- **fragment → HMMA 操作数组**的映射（§1 末尾）—— 最大的未知，必须先定。
+- `wmma.load/store` 的 4 类 layout（a.row / b.col / c.row / d.row）各自的确切偏移与
+  `LD.E` 宽度（f16 4 条 `LD.E` / f32 4 条 `LD.E.64`：这里只看了 e2e_wmma 这一份）。
+- `wmma.load.a` 的 f16 为什么只发 4 条 `LD.E`（8 个寄存器）→ 与 §1 的重复布局同源，未验。
+- `wmma.mma` 的其它数据类型（`.f16.f16` 累加等）—— hacc 只产 `.f32.f32`。
+- `LDSM/STSM` 这条路：**ptxas 自己都不发**，所以本轮不打算走（真要做，得先说明它为什么
+  能替代 ptxas 的展开）。
