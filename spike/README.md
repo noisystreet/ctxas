@@ -16,6 +16,7 @@
 | [`i2f`](i2f/README.md) | `I2F Rd, Rs`：opcode `0x7306`、源在 w1、w2 的 bit10 = 有符号 | `sh probe.sh` |
 | [`shr`](shr/README.md) | `SHF.R.*.HI`：opcode `0x7819`/`0x7219`、byte3 恒 RZ、源在 w2 低字节 | `sh probe.sh` |
 | [`imnmx`](imnmx/README.md) | `IMNMX`：w2 的 `0x04000000` = max、`0x200` = 有符号；字段与 IADD3 同套 | `sh probe.sh` |
+| [`atom`](atom/README.md) | `ATOMG` = 0x79a8（`w2 = 0x081ee1c4 \| op<<23 \| type<<9`）、`CAS` = 0x73a9（w2 低字节是新值）；无立即数槽；generic atom 是重试循环（不做） | `sh probe.sh` |
 | [`movpred`](movpred/README.md) | ISETP 的**合并谓词**在 w2 的 bit23..25（7 = PT）、bit26 取反 → `mov.pred` 三种形态的编法 | `python3 probe.py` |
 | [`add64`](add64/README.md) | 64 位加法：低半 `IADD3 Rd, Pn, …` 写进位、高半 `IADD3.X …, Pn, !PT` | `sh probe.sh` |
 | [`mul-wide`](mul-wide/README.md) | `mul.wide` → `IMAD.WIDE[.U32]`：signed/unsigned 只差 w2 的 bit 9 | `sh probe.sh` |

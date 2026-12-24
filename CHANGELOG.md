@@ -7,6 +7,15 @@
 
 ### Added
 
+- **`atom.*` 的 SASS 编码 spike 已过**（2026-12-24，`spike/atom/`）——**零代码改动**。
+  `ATOMG` 单指令族 opcode `0x79a8`（`w2 = 0x081ee1c4 | (op << 23) | (type << 9)`）、
+  `cas` 是另一个 opcode `0x73a9`（w1 = compare、w2.low8 = 新值）；没有立即数槽（要先 `MOV`）；
+  generic 空间的 `atom.*` 在 ptxas 里是重试循环 → 明确报错、不做；结果没人用时 ptxas 折成
+  `RED`（0x798e）而 ctxas 一律发 ATOMG。另有改字节验证（`probe_flip.py`）：`w2` 低位字节
+  bit6 必须为 1、bit7 = UR 偏移标志；**`w1` 的高 24 位 = 地址偏移**（原值，ptxas -O0 自己走
+  IADD3，先按它来）。实测覆盖率预期：落地 **56 → 58**（+`neg.s32` → 59）。
+  细节见 [`spike/atom/README.md`](spike/atom/README.md)。
+
 - **低成本批次：shared 宽度档 / `ld.global.nc` / generic `ld` / `mov.f32`**（2026-12）——
   `lower` 覆盖率 **52 → 56 / 86**（65%）、`make check` **65 → 68/68**。
   ① `st.shared.{f32,u64,b16,u16}` 与 `ld.shared.f32`（宽度码在 w2 低 16 位：u16 0x400 /

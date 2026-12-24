@@ -1,0 +1,127 @@
+# 生成：sh probe.sh（ptxas --opt-level=0 -arch=sm_80 + nvdisasm -c -hex 当 oracle）
+
+## probe_ops32.ptx
+0130  ATOMG.E.ADD.STRONG.GPU PT, R15, [R4.64], R15
+    w0=0x040f79a8 w1=0x0000000f w2=0x081ee1c4 w3=0x000fc000
+    dst=w0.b2=0x0f addr=w0.b3=0x04 src=w1.low8=0x0f type=w2[9..11]=0 op=w2[23..26]=0 pred=w2[17..19]=7 new=w2.low8=0xc4
+01c0  ATOMG.E.ADD.STRONG.GPU PT, R22, [R22.64], R14
+    w0=0x161679a8 w1=0x0000000e w2=0x081ee1c4 w3=0x000fc000
+    dst=w0.b2=0x16 addr=w0.b3=0x16 src=w1.low8=0x0e type=w2[9..11]=0 op=w2[23..26]=0 pred=w2[17..19]=7 new=w2.low8=0xc4
+0260  ATOMG.E.INC.STRONG.GPU PT, R21, [R4.64], R21
+    w0=0x041579a8 w1=0x00000015 w2=0x099ee1c4 w3=0x000fc000
+    dst=w0.b2=0x15 addr=w0.b3=0x04 src=w1.low8=0x15 type=w2[9..11]=0 op=w2[23..26]=3 pred=w2[17..19]=7 new=w2.low8=0xc4
+02f0  ATOMG.E.INC.STRONG.GPU PT, R20, [R4.64], R14
+    w0=0x041479a8 w1=0x0000000e w2=0x099ee1c4 w3=0x000fc000
+    dst=w0.b2=0x14 addr=w0.b3=0x04 src=w1.low8=0x0e type=w2[9..11]=0 op=w2[23..26]=3 pred=w2[17..19]=7 new=w2.low8=0xc4
+0390  ATOMG.E.DEC.STRONG.GPU PT, R11, [R4.64], R11
+    w0=0x040b79a8 w1=0x0000000b w2=0x0a1ee1c4 w3=0x000fc000
+    dst=w0.b2=0x0b addr=w0.b3=0x04 src=w1.low8=0x0b type=w2[9..11]=0 op=w2[23..26]=4 pred=w2[17..19]=7 new=w2.low8=0xc4
+0420  ATOMG.E.EXCH.STRONG.GPU PT, R10, [R4.64], R11
+    w0=0x040a79a8 w1=0x0000000b w2=0x0c1ee1c4 w3=0x000fc000
+    dst=w0.b2=0x0a addr=w0.b3=0x04 src=w1.low8=0x0b type=w2[9..11]=0 op=w2[23..26]=8 pred=w2[17..19]=7 new=w2.low8=0xc4
+04c0  ATOMG.E.AND.STRONG.GPU PT, R9, [R4.64], R9
+    w0=0x040979a8 w1=0x00000009 w2=0x0a9ee1c4 w3=0x000fc000
+    dst=w0.b2=0x09 addr=w0.b3=0x04 src=w1.low8=0x09 type=w2[9..11]=0 op=w2[23..26]=5 pred=w2[17..19]=7 new=w2.low8=0xc4
+0560  ATOMG.E.OR.STRONG.GPU PT, R8, [R4.64], R8
+    w0=0x040879a8 w1=0x00000008 w2=0x0b1ee1c4 w3=0x000fc000
+    dst=w0.b2=0x08 addr=w0.b3=0x04 src=w1.low8=0x08 type=w2[9..11]=0 op=w2[23..26]=6 pred=w2[17..19]=7 new=w2.low8=0xc4
+0600  ATOMG.E.XOR.STRONG.GPU PT, R7, [R4.64], R7
+    w0=0x040779a8 w1=0x00000007 w2=0x0b9ee1c4 w3=0x000fc000
+    dst=w0.b2=0x07 addr=w0.b3=0x04 src=w1.low8=0x07 type=w2[9..11]=0 op=w2[23..26]=7 pred=w2[17..19]=7 new=w2.low8=0xc4
+06a0  ATOMG.E.MIN.S32.STRONG.GPU PT, R6, [R4.64], R6
+    w0=0x040679a8 w1=0x00000006 w2=0x089ee3c4 w3=0x000fc000
+    dst=w0.b2=0x06 addr=w0.b3=0x04 src=w1.low8=0x06 type=w2[9..11]=1 op=w2[23..26]=1 pred=w2[17..19]=7 new=w2.low8=0xc4
+0740  ATOMG.E.MAX.S32.STRONG.GPU PT, R5, [R4.64], R3
+    w0=0x040579a8 w1=0x00000003 w2=0x091ee3c4 w3=0x000fc000
+    dst=w0.b2=0x05 addr=w0.b3=0x04 src=w1.low8=0x03 type=w2[9..11]=1 op=w2[23..26]=2 pred=w2[17..19]=7 new=w2.low8=0xc4
+07e0  ATOMG.E.MIN.STRONG.GPU PT, R4, [R16.64], R4
+    w0=0x100479a8 w1=0x00000004 w2=0x089ee1c4 w3=0x000fc000
+    dst=w0.b2=0x04 addr=w0.b3=0x10 src=w1.low8=0x04 type=w2[9..11]=0 op=w2[23..26]=1 pred=w2[17..19]=7 new=w2.low8=0xc4
+0880  ATOMG.E.MAX.STRONG.GPU PT, R3, [R16.64], R3
+    w0=0x100379a8 w1=0x00000003 w2=0x091ee1c4 w3=0x000fc000
+    dst=w0.b2=0x03 addr=w0.b3=0x10 src=w1.low8=0x03 type=w2[9..11]=0 op=w2[23..26]=2 pred=w2[17..19]=7 new=w2.low8=0xc4
+0920  ATOMG.E.ADD.F32.FTZ.RN.STRONG.GPU PT, R23, [R16.64], R23
+    w0=0x101779a8 w1=0x00000017 w2=0x081ee7c4 w3=0x000fc000
+    dst=w0.b2=0x17 addr=w0.b3=0x10 src=w1.low8=0x17 type=w2[9..11]=3 op=w2[23..26]=0 pred=w2[17..19]=7 new=w2.low8=0xc4
+09b0  ATOMG.E.CAS.STRONG.GPU PT, R18, [R16], R18, R19
+    w0=0x101273a9 w1=0x00000012 w2=0x001ee113 w3=0x000fc000
+    dst=w0.b2=0x12 addr=w0.b3=0x10 src=w1.low8=0x12 type=w2[9..11]=0 op=w2[23..26]=0 pred=w2[17..19]=7 new=w2.low8=0x13
+0a20  ATOMG.E.CAS.STRONG.GPU PT, R19, [R16], R14, R15
+    w0=0x101373a9 w1=0x0000000e w2=0x001ee10f w3=0x000fc000
+    dst=w0.b2=0x13 addr=w0.b3=0x10 src=w1.low8=0x0e type=w2[9..11]=0 op=w2[23..26]=0 pred=w2[17..19]=7 new=w2.low8=0x0f
+
+## probe_ops64.ptx
+0190  ATOMG.E.ADD.64.STRONG.GPU PT, R6, [R6.64], R2
+    w0=0x060679a8 w1=0x00000002 w2=0x081ee5c4 w3=0x000fc000
+    dst=w0.b2=0x06 addr=w0.b3=0x06 src=w1.low8=0x02 type=w2[9..11]=2 op=w2[23..26]=0 pred=w2[17..19]=7 new=w2.low8=0xc4
+0220  ATOMG.E.ADD.64.STRONG.GPU PT, R20, [R20.64], R4
+    w0=0x141479a8 w1=0x00000004 w2=0x081ee5c4 w3=0x000fc000
+    dst=w0.b2=0x14 addr=w0.b3=0x14 src=w1.low8=0x04 type=w2[9..11]=2 op=w2[23..26]=0 pred=w2[17..19]=7 new=w2.low8=0xc4
+02b0  ATOMG.E.EXCH.64.STRONG.GPU PT, R20, [R2.64], R20
+    w0=0x021479a8 w1=0x00000014 w2=0x0c1ee5c4 w3=0x000fc000
+    dst=w0.b2=0x14 addr=w0.b3=0x02 src=w1.low8=0x14 type=w2[9..11]=2 op=w2[23..26]=8 pred=w2[17..19]=7 new=w2.low8=0xc4
+0340  ATOMG.E.AND.64.STRONG.GPU PT, R18, [R18.64], R4
+    w0=0x121279a8 w1=0x00000004 w2=0x0a9ee5c4 w3=0x000fc000
+    dst=w0.b2=0x12 addr=w0.b3=0x12 src=w1.low8=0x04 type=w2[9..11]=2 op=w2[23..26]=5 pred=w2[17..19]=7 new=w2.low8=0xc4
+03d0  ATOMG.E.OR.64.STRONG.GPU PT, R20, [R2.64], R20
+    w0=0x021479a8 w1=0x00000014 w2=0x0b1ee5c4 w3=0x000fc000
+    dst=w0.b2=0x14 addr=w0.b3=0x02 src=w1.low8=0x14 type=w2[9..11]=2 op=w2[23..26]=6 pred=w2[17..19]=7 new=w2.low8=0xc4
+0460  ATOMG.E.XOR.64.STRONG.GPU PT, R18, [R2.64], R18
+    w0=0x021279a8 w1=0x00000012 w2=0x0b9ee5c4 w3=0x000fc000
+    dst=w0.b2=0x12 addr=w0.b3=0x02 src=w1.low8=0x12 type=w2[9..11]=2 op=w2[23..26]=7 pred=w2[17..19]=7 new=w2.low8=0xc4
+0510  ATOMG.E.MIN.S64.STRONG.GPU PT, R16, [R16.64], R2
+    w0=0x101079a8 w1=0x00000002 w2=0x089eebc4 w3=0x000fc000
+    dst=w0.b2=0x10 addr=w0.b3=0x10 src=w1.low8=0x02 type=w2[9..11]=5 op=w2[23..26]=1 pred=w2[17..19]=7 new=w2.low8=0xc4
+05a0  ATOMG.E.MAX.S64.STRONG.GPU PT, R14, [R14.64], R4
+    w0=0x0e0e79a8 w1=0x00000004 w2=0x091eebc4 w3=0x000fc000
+    dst=w0.b2=0x0e addr=w0.b3=0x0e src=w1.low8=0x04 type=w2[9..11]=5 op=w2[23..26]=2 pred=w2[17..19]=7 new=w2.low8=0xc4
+0650  ATOMG.E.MIN.64.STRONG.GPU PT, R12, [R12.64], R2
+    w0=0x0c0c79a8 w1=0x00000002 w2=0x089ee5c4 w3=0x000fc000
+    dst=w0.b2=0x0c addr=w0.b3=0x0c src=w1.low8=0x02 type=w2[9..11]=2 op=w2[23..26]=1 pred=w2[17..19]=7 new=w2.low8=0xc4
+06e0  ATOMG.E.MAX.64.STRONG.GPU PT, R2, [R2.64], R4
+    w0=0x020279a8 w1=0x00000004 w2=0x091ee5c4 w3=0x000fc000
+    dst=w0.b2=0x02 addr=w0.b3=0x02 src=w1.low8=0x04 type=w2[9..11]=2 op=w2[23..26]=2 pred=w2[17..19]=7 new=w2.low8=0xc4
+0780  ATOMG.E.CAS.64.STRONG.GPU PT, R8, [R26], R8, R10
+    w0=0x1a0873a9 w1=0x00000008 w2=0x001ee50a w3=0x000fc000
+    dst=w0.b2=0x08 addr=w0.b3=0x1a src=w1.low8=0x08 type=w2[9..11]=2 op=w2[23..26]=0 pred=w2[17..19]=7 new=w2.low8=0x0a
+07f0  ATOMG.E.CAS.64.STRONG.GPU PT, R4, [R10], R4, R6
+    w0=0x0a0473a9 w1=0x00000004 w2=0x001ee506 w3=0x000fc000
+    dst=w0.b2=0x04 addr=w0.b3=0x0a src=w1.low8=0x04 type=w2[9..11]=2 op=w2[23..26]=0 pred=w2[17..19]=7 new=w2.low8=0x06
+08a0  ATOMG.E.ADD.F64.RN.STRONG.GPU PT, R10, [R10.64], R26
+    w0=0x0a0a79a8 w1=0x0000001a w2=0x081eedc4 w3=0x000fc000
+    dst=w0.b2=0x0a addr=w0.b3=0x0a src=w1.low8=0x1a type=w2[9..11]=6 op=w2[23..26]=0 pred=w2[17..19]=7 new=w2.low8=0xc4
+
+## probe_generic.ptx
+0170  ATOM.E.ADD.64.STRONG.GPU P0, R4, [R6.64], R4
+    w0=0x0604798a w1=0x00000004 w2=0x0810e5c4 w3=0x000fc000
+    dst=w0.b2=0x04 addr=w0.b3=0x06 src=w1.low8=0x04 type=w2[9..11]=2 op=w2[23..26]=0 pred=w2[17..19]=0 new=w2.low8=0xc4
+02d0  ATOMS.CAST.SPIN.64 R6, [R9], R4, R6
+    w0=0x0906738d w1=0x00000004 w2=0x01800406 w3=0x000fc000
+    dst=w0.b2=0x06 addr=w0.b3=0x09 src=w1.low8=0x04 type=w2[9..11]=2 op=w2[23..26]=3 pred=w2[17..19]=0 new=w2.low8=0x06
+0520  ATOM.E.INC.STRONG.GPU PT, R7, [R6.64], R0
+    w0=0x0607798a w1=0x00000000 w2=0x099ee1c4 w3=0x000fc000
+    dst=w0.b2=0x07 addr=w0.b3=0x06 src=w1.low8=0x00 type=w2[9..11]=0 op=w2[23..26]=3 pred=w2[17..19]=7 new=w2.low8=0xc4
+0590  ATOM.E.DEC.STRONG.GPU PT, R6, [R8.64], R0
+    w0=0x0806798a w1=0x00000000 w2=0x0a1ee1c4 w3=0x000fc000
+    dst=w0.b2=0x06 addr=w0.b3=0x08 src=w1.low8=0x00 type=w2[9..11]=0 op=w2[23..26]=4 pred=w2[17..19]=7 new=w2.low8=0xc4
+05e0  ATOM.E.CAS.STRONG.GPU PT, R3, [R8], R2, R3
+    w0=0x0803738b w1=0x00000002 w2=0x001ee103 w3=0x000fc000
+    dst=w0.b2=0x03 addr=w0.b3=0x08 src=w1.low8=0x02 type=w2[9..11]=0 op=w2[23..26]=0 pred=w2[17..19]=7 new=w2.low8=0x03
+08c0  RED.E.ADD.STRONG.GPU [R4.64], R3
+    w0=0x0400798e w1=0x00000003 w2=0x0c10e184 w3=0x000fc000
+    dst=w0.b2=0x00 addr=w0.b3=0x04 src=w1.low8=0x03 type=w2[9..11]=0 op=w2[23..26]=8 pred=w2[17..19]=0 new=w2.low8=0x84
+0960  RED.E.AND.STRONG.GPU [R4.64], R3
+    w0=0x0400798e w1=0x00000003 w2=0x0e90e184 w3=0x000fc000
+    dst=w0.b2=0x00 addr=w0.b3=0x04 src=w1.low8=0x03 type=w2[9..11]=0 op=w2[23..26]=13 pred=w2[17..19]=0 new=w2.low8=0x84
+0a00  RED.E.OR.STRONG.GPU [R4.64], R3
+    w0=0x0400798e w1=0x00000003 w2=0x0f10e184 w3=0x000fc000
+    dst=w0.b2=0x00 addr=w0.b3=0x04 src=w1.low8=0x03 type=w2[9..11]=0 op=w2[23..26]=14 pred=w2[17..19]=0 new=w2.low8=0x84
+0aa0  RED.E.XOR.STRONG.GPU [R4.64], R3
+    w0=0x0400798e w1=0x00000003 w2=0x0f90e184 w3=0x000fc000
+    dst=w0.b2=0x00 addr=w0.b3=0x04 src=w1.low8=0x03 type=w2[9..11]=0 op=w2[23..26]=15 pred=w2[17..19]=0 new=w2.low8=0x84
+0b40  RED.E.MIN.S32.STRONG.GPU [R4.64], R3
+    w0=0x0400798e w1=0x00000003 w2=0x0c90e384 w3=0x000fc000
+    dst=w0.b2=0x00 addr=w0.b3=0x04 src=w1.low8=0x03 type=w2[9..11]=1 op=w2[23..26]=9 pred=w2[17..19]=0 new=w2.low8=0x84
+0be0  RED.E.MAX.STRONG.GPU [R2.64], R0
+    w0=0x0200798e w1=0x00000000 w2=0x0d10e184 w3=0x000fc000
+    dst=w0.b2=0x00 addr=w0.b3=0x02 src=w1.low8=0x00 type=w2[9..11]=0 op=w2[23..26]=10 pred=w2[17..19]=0 new=w2.low8=0x84

@@ -1,0 +1,29 @@
+.version 7.0
+.target sm_80
+.address_size 64
+
+// generic 空间（hacc 真产 `atom.add.u64` / `atom.inc.u32` / `atom.cas.b32`，没有 .global）
+// + result-unused 形态（看 ptxas 是否折成 RED）。
+.visible .entry k(.param .u64 p, .param .u64 q)
+{
+	.reg .b64 	%rd<10>;
+	.reg .b32 	%r<16>;
+	ld.param.u64 	%rd1, [p];
+	ld.param.u64 	%rd2, [q];
+	atom.add.u64 	%rd3, [%rd1], %rd2;
+	atom.inc.u32 	%r1, [%rd1], %r2;
+	atom.dec.u32 	%r3, [%rd1], %r4;
+	atom.cas.b32 	%r5, [%rd1], %r6, %r7;
+	st.global.u64 	[%rd1+64], %rd3;
+	st.global.u32 	[%rd1+72], %r1;
+	st.global.u32 	[%rd1+76], %r3;
+	st.global.u32 	[%rd1+80], %r5;
+	// 结果没人用 → 看是不是 RED（op 编号自己一套，见 README §4）
+	atom.global.add.u32 	%r8, [%rd1+88], 1;
+	atom.global.and.b32 	%r9, [%rd1+92], 15;
+	atom.global.or.b32 	%r10, [%rd1+96], 2;
+	atom.global.xor.b32 	%r11, [%rd1+100], 15;
+	atom.global.min.s32 	%r12, [%rd1+104], 5;
+	atom.global.max.u32 	%r13, [%rd1+108], 7;
+	ret;
+}

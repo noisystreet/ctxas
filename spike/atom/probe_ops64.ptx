@@ -1,0 +1,37 @@
+.version 7.0
+.target sm_80
+.address_size 64
+
+// 64 位原子族（hacc 真产：add.u64 / cas.b64 / exch.b64 / and|or|xor.b64 / min|max .s64/.u64 / add.f64）
+.visible .entry k(.param .u64 p, .param .u64 q)
+{
+	.reg .b64 	%rd<24>;
+	.reg .b32 	%r<4>;
+	.reg .f64 	%fd<4>;
+	ld.param.u64 	%rd1, [p];
+	ld.param.u64 	%rd2, [q];
+	atom.global.add.u64 	%rd3, [%rd1], 1;
+	atom.global.add.u64 	%rd4, [%rd1+8], %rd2;
+	atom.global.exch.b64 	%rd5, [%rd1+16], %rd4;
+	atom.global.and.b64 	%rd6, [%rd1+24], %rd2;
+	atom.global.or.b64 	%rd7, [%rd1+32], %rd5;
+	atom.global.xor.b64 	%rd8, [%rd1+40], %rd6;
+	atom.global.min.s64 	%rd9, [%rd1+48], -1;
+	atom.global.max.s64 	%rd10, [%rd1+56], %rd2;
+	atom.global.min.u64 	%rd11, [%rd1+64], 1;
+	atom.global.max.u64 	%rd12, [%rd1+72], %rd2;
+	atom.global.cas.b64 	%rd13, [%rd1+80], 0, 7;
+	atom.global.cas.b64 	%rd14, [%rd1+88], %rd2, %rd3;
+	atom.global.add.f64 	%fd1, [%rd1+96], 0d3FE0000000000000;
+	st.global.u64 	[%rd1+104], %rd3;
+	st.global.u64 	[%rd1+112], %rd7;
+	st.global.u64 	[%rd1+120], %rd8;
+	st.global.u64 	[%rd1+128], %rd9;
+	st.global.u64 	[%rd1+136], %rd10;
+	st.global.u64 	[%rd1+144], %rd11;
+	st.global.u64 	[%rd1+152], %rd12;
+	st.global.u64 	[%rd1+160], %rd13;
+	st.global.u64 	[%rd1+168], %rd14;
+	st.global.f64 	[%rd1+176], %fd1;
+	ret;
+}

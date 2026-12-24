@@ -1,0 +1,47 @@
+.version 7.0
+.target sm_80
+.address_size 64
+
+// 32 位原子族：**每个结果都写回内存**（否则 ptxas 把 result-unused 的形态折成 RED，
+// 见 probe_generic.ptx）—— 这样每条都必须是带目的寄存器的 ATOMG。
+.visible .entry k(.param .u64 p, .param .u32 n)
+{
+	.reg .b32 	%r<20>;
+	.reg .f32 	%f<4>;
+	.reg .b64 	%rd<4>;
+	ld.param.u64 	%rd1, [p];
+	ld.param.u32 	%r1, [n];
+	atom.global.add.u32 	%r2, [%rd1], 1;
+	atom.global.add.u32 	%r3, [%rd1+4], %r1;
+	atom.global.inc.u32 	%r4, [%rd1+8], 100000;
+	atom.global.inc.u32 	%r5, [%rd1+12], %r1;
+	atom.global.dec.u32 	%r6, [%rd1+16], 5;
+	atom.global.exch.b32 	%r7, [%rd1+20], %r6;
+	atom.global.and.b32 	%r8, [%rd1+24], 15;
+	atom.global.or.b32 	%r9, [%rd1+28], 2;
+	atom.global.xor.b32 	%r10, [%rd1+32], 15;
+	atom.global.min.s32 	%r11, [%rd1+36], -5;
+	atom.global.max.s32 	%r12, [%rd1+40], 5;
+	atom.global.min.u32 	%r13, [%rd1+44], 9;
+	atom.global.max.u32 	%r14, [%rd1+48], 7;
+	atom.global.add.f32 	%f1, [%rd1+52], 0f3FC00000;
+	atom.global.cas.b32 	%r15, [%rd1+56], 0, 42;
+	atom.global.cas.b32 	%r16, [%rd1+60], %r1, %r2;
+	st.global.u32 	[%rd1+64], %r2;
+	st.global.u32 	[%rd1+68], %r3;
+	st.global.u32 	[%rd1+72], %r4;
+	st.global.u32 	[%rd1+76], %r5;
+	st.global.u32 	[%rd1+80], %r6;
+	st.global.u32 	[%rd1+84], %r7;
+	st.global.u32 	[%rd1+88], %r8;
+	st.global.u32 	[%rd1+92], %r9;
+	st.global.u32 	[%rd1+96], %r10;
+	st.global.u32 	[%rd1+100], %r11;
+	st.global.u32 	[%rd1+104], %r12;
+	st.global.u32 	[%rd1+108], %r13;
+	st.global.u32 	[%rd1+112], %r14;
+	st.global.f32 	[%rd1+116], %f1;
+	st.global.u32 	[%rd1+120], %r15;
+	st.global.u32 	[%rd1+124], %r16;
+	ret;
+}
