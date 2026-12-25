@@ -305,9 +305,19 @@
 > - **疑似解析缺陷（不是「缺指令」）**：`e2e_sync_red`（立即数被当成虚拟寄存器）、
 >   `e2e_logical_ptr`（`%SP`）—— 先看一眼再定。
 >
-> **下一步顺序（2026-12-25，**`%rs` 16 位第一批之后**）**：`shl.b64` 与 `ld.local.s8`
-> （`e2e_wmma_half` / `e2e_compound` 各差一条）→ 其余小件（`sqrt.rn.f32` / `ld.param.s32` /
-> `st.param.b32` / `trap` / `membar.gl` / `bar.warp.sync` / `ld.global.u64` …）。
+> **下一步顺序（2026-12-25）**：`ld.local.s8`（`e2e_compound`）→ 其余小件（`sqrt.rn.f32` /
+> `ld.param.s32` / `st.param.b32` / `trap` / `membar.gl` / `bar.warp.sync` / `ld.global.u64` …）。
+> ✅ **`shl.b64`（2026-12-25）**：`SHF.L.U32 lo` + **`SHF.L.U64.HI hi, a_lo, N, a_hi`**
+> （同 opcode 0x7819，w2 = 0x00010200|Rc；N=0/32/33..63 走搬字），覆盖率 **68 → 69 / 86**。
+> ✅ **`e2e_wmma_half` 真机对照一致**（`spike/f16/cmp_wmma_half.py`）—— 根因是 `parse_by_table`
+> 漏了 `{"SHF.L.U64", parse_shfl_u64}`：`emit-text` 把 `SHF.L.U64.HI` 解析回 `SHF.L.U32`（w2 掉成
+> 0x6ff）→ 高半错 → 下标越界。**golden 的字节档抓到的**（文本档看不见）。
+> ⚠️ 同轮修了两个真 bug：① **`cvta.shared.u64` 不是别名**（shared 偏移 → generic =
+> `c[0x0][0x18]+s`；当别名只在 `ld.shared`/`st.shared` 后才碰巧对，`wmma.load` 这类 generic
+> 访存拿 0xc 当地址 → 700）；② **`ld.local.s32 %rdN` 要补高半**（且只在 dst 是 64 位 vreg 时补）。
+> ⚠️ **harness**：`rebuild-cubin` 会丢 `.nv.shared.*`（SHT_NOBITS）→ generic 访 shared 就 out of
+> bounds；`cmp_wmma_half.py` 改成原地换 `.text` 字节 + 补 `sh_info` regcount 高字节 +
+> `.nv.info` 的 EIATTR_REGCOUNT(0x2F)。
 > ✅ **`%rs<N>` 16 位寄存器第一批（2026-12-25）**：`.b16/.u16/.s16/.f16` 声明进 `bits_of_type`（16 →
 > 占 32 位槽的低半）；`cvt.rn.f16.f32` → **`F2FP.F16.F32.PACK_AB`**（0x723e）、`cvt.f32.f16` →
 > **`HADD2.F32 Rd, -RZ, Ra.H0_H0`**（0x7230）、`cvt.u16.u32`/`cvt.u32.u16` → `LOP3 & 0xffff`、

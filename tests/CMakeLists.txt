@@ -216,7 +216,7 @@ set_tests_properties(u32_add64_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 # 新指令落地后**同步改这里的基线**，否则这条会红 —— 这是故意的：逼你更新 TODO 的数字。
 add_test(NAME lower_coverage
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/lower_coverage.py"
-            $<TARGET_FILE:ctxas> --baseline 68)
+            $<TARGET_FILE:ctxas> --baseline 69)
 set_tests_properties(lower_coverage PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # mov.b32 立即数形态（与 mov.u32 同路径）：out[0] = 99。
@@ -261,11 +261,11 @@ set_tests_properties(u32_local_e2e PROPERTIES
     ENVIRONMENT "CTXAS_E2E_CONTAINER=${CTXAS_CASES}/local_cont.cu;CTXAS_E2E_KEEP_PROLOGUE=1"
     SKIP_RETURN_CODE 77 TIMEOUT 300)
 
-# `cvta.shared.u64`（SASS 里没有指令，d = s）—— out[0] = n = 42。
-# 判据：st.shared 写进去、ld.shared 读回来（别名没接上会读回垃圾）。
+# `cvta.shared.u64` 是 **shared 偏移 → generic 地址**（`d = c[0x0][0x18] + s`，不是别名 —— 2026-12-25 订正）。
+# 判据：generic 地址 != shared 偏移（窗口基址非 0）→ out[0] = n = 42。
 add_test(NAME u32_cvta_shared_e2e
     COMMAND python3 "${CMAKE_CURRENT_SOURCE_DIR}/scripts/u32_e2e.py"
-            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_cvta_shared.ptx" 42 42)
+            $<TARGET_FILE:ctxas> "${CTXAS_CASES}/min_cvta_shared.ptx" 0 42)
 set_tests_properties(u32_cvta_shared_e2e PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 300)
 
 # struct 参数 + 向量加载：`out[0] = d.x + d.y + d.z = 6`。

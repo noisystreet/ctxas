@@ -276,6 +276,8 @@ class Emitter {
                      std::string& why);
     // 合成临时寄存器（key = "tt"，走同一张 ranges_ 参与分配）。
     int synth_reg(int slot, int bits, std::string& why);
+    // 目的 vreg 是不是 64 位（`%rd<N>`）？32 位 load 落进它才要补高半（否则会踩邻居）。
+    bool dst_is_64(const std::string& tok) const;
     bool emit_ld_local(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                        std::string& why);
     // `mov.u64 %SPL, __local_depot0` → 栈帧分配 `IADD3 R1, R1, -<size>, RZ`。
@@ -393,6 +395,9 @@ class Emitter {
                      std::string& why);
     bool emit_add_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                      std::string& why);
+    // `shl.b64 d, a, imm` → SHF.L.U32 + SHF.L.U64.HI（2026-12-25）。
+    bool emit_shl_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                     std::string& why);
     bool emit_shr_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                      std::string& why);
     bool emit_neg_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
@@ -417,6 +422,9 @@ class Emitter {
                    std::size_t end, std::string& why);
     bool emit_ld_global(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                         std::string& why);
+    // `cvta.shared.u64` → `d = c[0x0][0x18] + s`（shared 偏移转 generic）。
+    bool emit_cvta_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                          std::string& why);
     bool emit_cvta_alias(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                          std::string& why);
     // 谓词号：`%p<N>` → 物理谓词号。`is_def` = 这一处是定义（`setp` 的 dst）。

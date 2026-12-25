@@ -273,6 +273,18 @@ bool Emitter::shared_addr(const std::string& tok, int& addr_reg, std::uint32_t& 
 // 只认语料里真出现过的（spike/lowcost-batch/）：
 //   u32/f32/b32/s32 → U32（不产宽度位）、b16/u16 → U16、u64/b64 → U64。
 // 别的宽度明确报错，不猜。
+// 目的 vreg 是不是 64 位（`%rd<N>`）？—— 32 位 load 落进 64 位寄存器才要补高半；
+// 落进 32 位寄存器（`%rN`）时补高半会写到**邻居**上。
+bool Emitter::dst_is_64(const std::string& tok) const {
+    std::string key;
+    int index = 0;
+    if (!split_vreg(tok, key, index)) {
+        return false;
+    }
+    const auto it = regs_.find(key);
+    return it != regs_.end() && it->second.bits == 64;
+}
+
 // local（`st.local` / `ld.local`）的宽度表：`.u8/.s8` → U8、`.b16/.u16/.s16` → U16、
 // 32 位档 → U32（`.b16` 那档是 2026-12-25 加的：`%rs<N>` 16 位寄存器）。
 bool local_width_of(const std::string& head, MemWidth& out) {
@@ -429,6 +441,18 @@ bool Emitter::emit_ld_local(const std::vector<Token>& t, std::size_t begin, std:
     insn.imm = offset;
     insn.width = width;
     insns.push_back(insn);
+    if (head == "ld.local.s32" && dst_is_64(t[begin + 1].text)) {
+        // `ld.local.s32 %rdN, [..]`（LLVM 把 int 落进 64 位寄存器）→ 高半 = 符号扩展。
+        // 与 `ld.s32`（generic）同一条 SHF.R.S32.HI；不补的话高半是垃圾 → `setp.gt.s64` 乱跳。
+        // ⚠️ 只有 dst 是 **64 位 vreg** 才补：`ld.local.s32 %rN` 是 32 位，写 r+1 会踩邻居。
+        Insn hi;
+        hi.op = Op::ShfRImm;
+        hi.dst = dst_reg + 1;
+        hi.src_tail = sass::kRz;  // `.HI` 形态：byte3 恒 RZ
+        hi.imm = 31;
+        hi.rc_reg = dst_reg;
+        insns.push_back(hi);
+    }
     return true;
 }
 
@@ -601,6 +625,9 @@ bool Emitter::emit_load(const std::string& head, const std::vector<Token>& t, st
         // 认四族（to.global / shared / local / to.local）—— SASS 里**都没有指令**
         // （ptxas 折掉，spike/cvta/）→ 记别名。别的形态明确报错，不猜。
         // 留在这里而不是进表：报错文案不同（覆盖率按第一条错误归类，改文案会改统计）。
+        if (head == "cvta.shared.u64") {
+            return emit_cvta_shared(t, begin, end, why);  // shared 偏移 → generic（要加基址）
+        }
         if (!is_cvta_alias(head)) {
             why = "不支持的 cvta 形态：" + head;
             return false;

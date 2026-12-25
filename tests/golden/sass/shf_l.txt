@@ -1,2 +1,6 @@
 # 由 spike/sass-golden/gen_golden.py 生成；格式：<SASS 文本>\t<16 字节 hex>
 SHF.L.U32 R5, R5, c[0x0][0x16c], RZ	197a0505005b0000ff06000000ca0f00
+# `shl.b64` 的高半（2026-12-25，spike/f16/）：`SHF.L.U64.HI` 与 `SHF.L.U32` **同 opcode 0x7819**，
+# 只差 w2：0x00010200 | Rc（Rc = 另一个源字 = 高半）vs 0x000006ff（Rc = RZ）。
+# 实测 ptxas（e2e_wmma_half 的 `shl.b64 %rd13, 2`）：
+SHF.L.U64.HI R3, R4, 0x2, R6	19780304020000000602010000e40f00

@@ -3058,6 +3058,42 @@ void check_f16() {
     CHECK(has_text(got, "STL.U16"));  // st.local.b16
 }
 
+// `shl.b64 %rd2, %rd1, 4` → `SHF.L.U32 lo` + `SHF.L.U64.HI hi, a_lo, 4, a_hi`（2026-12-25）。
+void check_shl_64() {
+    const std::string ptx = R"PTX(
+.version 7.0
+.target sm_89
+.address_size 64
+
+.visible .entry k(.param .u64 k_param_0)
+{
+    .reg .b64 %rd<4>;
+    ld.param.u64 %rd1, [k_param_0];
+    shl.b64 %rd2, %rd1, 4;
+    ret;
+}
+)PTX";
+    const std::vector<std::string> got = lower_to_text(ptx);
+    CHECK(!got.empty());
+    CHECK(got[0].find("<ERROR>") != 0);
+    CHECK(has_text(got, "SHF.L.U64.HI "));
+    CHECK(has_text(got, "SHF.L.U32 "));
+    // 顺序：hi 在前（`dst == src` 就地位移时，lo 会先把 a_lo 覆盖掉 → hi 必须先用）。
+    int idx_hi = -1;
+    int idx_lo = -1;
+    for (int i = 0; i < static_cast<int>(got.size()); ++i) {
+        if (got[static_cast<std::size_t>(i)].rfind("SHF.L.U64.HI ", 0) == 0 && idx_hi < 0) {
+            idx_hi = i;
+        }
+        if (got[static_cast<std::size_t>(i)].rfind("SHF.L.U32 ", 0) == 0 && idx_lo < 0) {
+            idx_lo = i;
+        }
+    }
+    CHECK(idx_hi >= 0);
+    CHECK(idx_lo >= 0);
+    CHECK(idx_hi < idx_lo);
+}
+
 void check_bits() {
     const std::string ptx = R"PTX(
 .version 7.0
@@ -3405,7 +3441,7 @@ int main() {
     {
         check_64bit_rejected("xor.b64 %rd2, %rd1, %rd1;");
         check_64bit_rejected("and.b64 %rd2, %rd1, %rd1;");
-        check_64bit_rejected("shl.b64 %rd2, %rd1, 4;");
+        check_shl_64();  // 2026-12-25 落地（不再是「拒绝」清单里的）
         check_64bit_rejected("st.global.f64 [%rd1], %rd1;");
     }
 

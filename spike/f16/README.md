@@ -36,3 +36,53 @@ SASS 没有 16 位寄存器：`%rs<N>` 值放 32 位槽的**低半**，分配按
 ## 剩下的
 
 `shl.b64`（`e2e_wmma_half`）与 `ld.local.s8`（`e2e_compound`）还没做。
+
+## 2026-12-25 下半：`shl.b64` + 两个真 bug（`cvta.shared`、`ld.local.s32`）
+
+覆盖率 **68 → 69 / 86**（`e2e_wmma_half` 能 lower 了）。三件事：
+
+### ① `shl.b64 d, a, imm`（`probe7.ptx`）
+
+| 位移量 | SASS |
+| --- | --- |
+| `1..31` | `SHF.L.U32 Rd, a_lo, N, RZ` + **`SHF.L.U64.HI Rd+1, a_lo, N, a_hi`** |
+| `0` | 两个 `IMAD.MOV.U32`（搬字）|
+| `32` | `(lo, hi) = (0, a_lo)`；`33..63` → `hi = SHF.L.U32 a_lo, N-32` |
+
+`SHF.L.U64.HI` 与 `SHF.L.U32` **同 opcode 0x7819**，只差 w2：
+`0x00010200 | Rc`（`SHF.L.U64.HI R7, R4, 0x2, R5` → 0x00010205）vs `0x000006ff`（Rc=RZ）。
+
+### ② `cvta.shared.u64` **不是别名**（真 bug，真机 700 抓到）
+
+`cvta.shared.u64 d, s` = **shared 偏移 → generic 地址**：`d = c[0x0][0x18] + s`
+（ptxas 用 `ULDC.64 UR4, c[0x0][0x18]` + `LEA`）。我们发
+`MOV Rd, c[0x0][0x18]` + `MOV Rd+1, c[0x0][0x1c]` + `IADD3`/`IADD3.X`。
+
+以前当成 d = s（和 `cvta.to.global`/`cvta.local` 一类）—— 只有后面接 `ld.shared`/`st.shared`
+才碰巧对（那是**类型不符**的 PTX）；`wmma.load.*` 这类 **generic** 访存就会拿 0xc 当地址 →
+compute-sanitizer:「Invalid __global__ read at 0xc」。`e2e_wmma_half` / `e2e_gemm_f16` /
+`e2e_wmma_align_ok` 都有这个形态。
+
+`tests/cases/min_cvta_shared.ptx` 同步重写（旧用例的 PTX 本身类型不符）——
+现在断言「generic 地址 != shared 偏移」（窗口基址非 0）→ 42。
+
+### ③ `ld.local.s32 %rdN, [..]` 要补高半
+
+LLVM 会把 `int` 落进 64 位寄存器（`ld.local.s32 %rd13`）。我们只发 `LDL`，高半是垃圾 →
+`setp.gt.s64` 乱跳 → 越界写。补一条 `SHF.R.S32.HI Rd+1, RZ, 0x1f, Rd`（同 `ld.s32` generic）。
+
+### ✅ `e2e_wmma_half` 真机对照**一致**（4 个 stage 全跑完）
+
+`cmp_wmma_half.py`：同一份 `e2e_wmma_half.ptx` 走 ctxas 与 ptxas，输出 256 字逐字一致
+（out[0..3] = `-1.0, 9.0, -1.0, 4.0`，239 个非零）。
+
+**根因是 `parse_by_table` 里漏了 `{"SHF.L.U64", parse_shfl_u64}`**：管线是
+`lower → SASS 文本 → emit-text（parse → encode）→ .text 字节`，文本里的 `SHF.L.U64.HI`
+被当普通 `SHF.L` 解析回去（w2 从 `0x00010206` 变 `0x000006ff`，Rc 槽丢成 RZ）→
+高半算错 → 循环下标越界 → `STG.E` 地址越界。**是 golden 的字节档断言抓到的**
+（文本档 `has_text` 看不到 —— lower 直接填 `Insn.shf_u64`，不走 parse）。
+
+**harness 注意**（不是 compiler 的 bug）：`rebuild-cubin` 会丢 `.nv.shared.*`（SHT_NOBITS）→
+驱动看到 static shared = 0 → generic 访 shared 就 out of bounds（700）。`cmp_wmma_half.py` 因此
+改成**原地换 `.text` 字节** + 补 `sh_info` 高字节 regcount（stub 只用 10 个寄存器，不改就
+跑 R96 → 715）+ 补 `.nv.info` 的 EIATTR_REGCOUNT(0x2F)。

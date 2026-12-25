@@ -416,7 +416,13 @@ std::uint32_t w2_mov_const(const Insn&) {
 std::uint32_t w2_lop3(const Insn& insn) {
     return kImadLop3Word2 | (static_cast<std::uint32_t>(insn.lut) << 8);
 }
-std::uint32_t w2_shfl(const Insn&) {
+// `SHF.L.U32 Rd, Ra, imm, RZ` 的 w2 = 0x000006ff（Rc 槽 = RZ）；
+// `SHF.L.U64.HI Rd, Ra, imm, Rc`（`shl.b64` 的高半，2026-12-25 实测）w2 = 0x00010200 | Rc
+// （`SHF.L.U64.HI R7, R4, 0x2, R5` → w2 = 0x00010205）。
+std::uint32_t w2_shfl(const Insn& insn) {
+    if (insn.op == Op::ShfL && insn.shf_u64) {
+        return 0x00010200u | static_cast<std::uint32_t>(insn.rc_reg);
+    }
     return 0x000006ffu;
 }
 std::uint32_t w2_uldc64(const Insn&) {
@@ -1161,6 +1167,10 @@ std::string format_lop3(const Insn& insn) {
 }
 
 std::string format_shfl(const Insn& insn) {
+    if (insn.shf_u64) {  // `shl.b64` 的高半：funnel 的另一个源字在 Rc
+        return "SHF.L.U64.HI " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
+               src_of(insn) + ", " + reg_name(insn.rc_reg);
+    }
     return "SHF.L.U32 " + reg_name(insn.dst) + ", " + reg_name(insn.src_tail) + ", " +
            src_of(insn) + ", RZ";
 }

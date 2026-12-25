@@ -419,9 +419,11 @@ struct Insn {
     // 与 negate **同一个 w1 bit31**（ptxas 实测：`IADD3 Rd, Pn, Ra, -Rb, RZ` 与
     // `IADD3.X Rd, Ra, ~Rb, RZ, Pn, !PT` 的 w1 都只差那一位）—— 位相同，文本不同。
     bool not_b = false;
-    // 仅 ShfRImm：**SHF.R.U64**（funnel 型 —— 两个源字 a/w1 与 b/rc 都在，64 位右移的低半）。
-    // w2 = 0x1200 | rc：没有 `.HI` 的 0x10000，也**没有** `.HI` 档那个 0x400 底；
-    // 实测 `SHF.R.U64 R13, R13, 0x2, R0` → w0=0x0d0d7819 w1=0x00000002 w2=0x00001200。
+    // funnel 型 SHF（两个源字都在：w1 的移位量 + rc 的另一个源字）。
+    //   ShfRImm：`SHF.R.U64`（64 位右移的**低半**）—— w2 = 0x1200 | rc；
+    //     实测 `SHF.R.U64 R13, R13, 0x2, R0` → w0=0x0d0d7819 w1=0x00000002 w2=0x00001200。
+    //   ShfL：`SHF.L.U64.HI`（64 位左移的**高半**，`shl.b64`）—— w2 = 0x00010200 | rc；
+    //     实测 `SHF.L.U64.HI R3, R4, 0x2, R6` → w0=0x04037819 w1=0x00000002 w2=0x00010206。
     bool shf_u64 = false;
     MemWidth width = MemWidth::U32;  // 仅访存
     /// 仅 LdgE：`ld.global.nc.*` 的只读档（SASS 的 `LDG.E.CONSTANT`）。

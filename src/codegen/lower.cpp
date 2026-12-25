@@ -1343,11 +1343,15 @@ bool is_mov_head(const std::string& head) {
            head == "mov.f32";
 }
 
-// 这几族 cvta 在 SASS 里**都没有指令**（ptxas 折掉，spike/cvta/ 实测）：
-//   `cvta.to.global.u64`（hacc 里 172 次）/ `cvta.shared.u64`（21）/ `cvta.local.u64`（1）/
-//   `cvta.to.local.u64`（1）—— 一律 d = s。
+// 这几族 cvta 在 SASS 里**都没有指令**（ptxas 折掉，spike/cvta/ 实测）→ 一律 d = s：
+//   `cvta.to.global.u64`（hacc 里 172 次）/ `cvta.local.u64`（1）/ `cvta.to.local.u64`（1）。
+//
+// ⚠️ `cvta.shared.u64` **不在这张表里**（2026-12-25 订正）：它是 shared 偏移 → generic 地址，
+// 要**加上 shared 窗口基址 `c[0x0][0x18]`** → 走 `emit_cvta_shared`。以前当别名用，
+// 只有后续走 `ld.shared`/`st.shared` 才碰巧对（那本来也是类型不符的 PTX）；
+// `wmma.load.*` 这类 generic 访存拿 0xc 当地址 → 真机 700。
 bool is_cvta_alias(const std::string& head) {
-    static const char* const kTable[] = {"cvta.to.global.u64", "cvta.shared.u64", "cvta.local.u64",
+    static const char* const kTable[] = {"cvta.to.global.u64", "cvta.local.u64",
                                          "cvta.to.local.u64"};
     for (const char* name : kTable) {
         if (head == name) {
@@ -1355,6 +1359,50 @@ bool is_cvta_alias(const std::string& head) {
         }
     }
     return false;
+}
+
+// `cvta.shared.u64 d, s` —— **shared 偏移 → generic 地址**：`d = c[0x0][0x18] + s`
+// （`c[0x0][0x18]` 是 shared 窗口的基址；ptxas 用 `ULDC.64 UR4, c[0x0][0x18]` + `LEA` 加）。
+// 我们没 uniform 通路，用两条 `MOV Rd, c[0x0][off]` + `IADD3`/`IADD3.X` 拼。
+bool Emitter::emit_cvta_shared(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                               std::string& why) {
+    if (end - begin != 4) {
+        why = "cvta 语句形态不认识";
+        return false;
+    }
+    const int dst = reg_of(t[begin + 1].text, why, true);
+    if (dst < 0) {
+        return false;
+    }
+    const int src = reg_of(t[begin + 3].text, why);
+    if (src < 0) {
+        return false;
+    }
+    Insn lo;
+    lo.op = Op::MovConst;
+    lo.dst = dst;
+    lo.imm = 0x18;
+    lo.imm_is_const = true;
+    insns.push_back(lo);
+    Insn hi = lo;
+    hi.dst = dst + 1;
+    hi.imm = 0x1c;
+    insns.push_back(hi);
+    Insn add;
+    add.op = Op::Iadd3;
+    add.dst = dst;
+    add.src_tail = dst;
+    add.src2_reg = src;
+    add.carry_out = static_cast<std::uint8_t>(kCarryPred);
+    insns.push_back(add);
+    Insn addhi;
+    addhi.op = Op::Iadd3;
+    addhi.dst = dst + 1;
+    addhi.src_tail = dst + 1;
+    addhi.src2_reg = src + 1;
+    addhi.carry_in = kCarryPred;
+    insns.push_back(addhi);
+    return true;
 }
 
 // `cvta.to.global.u64 %rd2, %rd1;` → **不产指令**（ptxas 也折掉：参数本来就是 global 地址）。
@@ -1407,7 +1455,8 @@ void setp_float_fixup(Insn& insn) {
 // （`IMAD.MOV.U32` ×2，高字按 s64 符号扩展）—— 后面的三条 ISETP 复用寄存器那条路。
 bool Emitter::setp64_operand(const std::string& head, const std::string& tok, int& b,
                              std::string& why) {
-    b = reg_of(tok, why);
+    std::string ignored;  // 先试寄存器：失败会写 why，但下一步可能成功（立即数）→ 别污染 why
+    b = reg_of(tok, ignored);
     if (b >= 0) {
         return true;
     }

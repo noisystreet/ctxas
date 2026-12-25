@@ -7,6 +7,16 @@
 
 ### Added
 
+- **`shl.b64` 落地 + 两个真 bug**（2026-12-25，`spike/f16/`）—— 覆盖率 **68 → 69 / 86**。
+  `shl.b64 d, a, imm` → `SHF.L.U32 lo` + **`SHF.L.U64.HI hi, a_lo, N, a_hi`**（同 opcode 0x7819，
+  w2 = 0x00010200 | Rc）；N=0/32/33..63 走搬字。
+  ⚠️ ① **`cvta.shared.u64` 不是别名**：shared 偏移 → generic 地址（`c[0x0][0x18] + s`），
+  用 `MOV Rd/Rd+1, c[0x0][0x18/0x1c]` + `IADD3`/`IADD3.X`；② **`ld.local.s32 %rdN` 补高半**
+  （`SHF.R.S32.HI`，LLVM 把 int 落进 64 位寄存器）。`tests/cases/min_cvta_shared.ptx` 重写。
+  ✅ `e2e_wmma_half` 真机对照**一致**（`spike/f16/cmp_wmma_half.py`，256 字逐字）：根因是
+  `parse_by_table` 漏了 `{"SHF.L.U64", parse_shfl_u64}` → `emit-text` 把 `SHF.L.U64.HI` 解析回
+  `SHF.L.U32`（w2 掉成 0x6ff）→ 高半错。golden 的字节档抓到的。
+
 - **`%rs<N>` 16 位寄存器第一批（f16 转换）**（2026-12-25，`spike/f16/`）—— 覆盖率 **65 → 68 / 86**（+3）。
   `bits_of_type` 认 `.b16/.u16/.s16/.f16`（值放 32 位槽**低半**，分配仍 1 槽）；
   `cvt.rn.f16.f32` → **`F2FP.F16.F32.PACK_AB`**（0x723e）、`cvt.f32.f16` → **`HADD2.F32 Rd, -RZ, Ra.H0_H0`**

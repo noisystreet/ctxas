@@ -256,6 +256,75 @@ bool Emitter::emit_neg_64(const std::vector<Token>& t, std::size_t begin, std::s
 //   imm == 32：低半 = 高字（`IMAD.MOV.U32 Rd, RZ, RZ, Ra_hi`）、高半 = 0（`… Rd+1, RZ, RZ, RZ`）
 //   imm == 0 ：低半 = 低字、高半 = 高字（两条 MOV）
 // 注意 SHF 的位移量是 5 位（& 31）→ **imm 32 不能直接喂 SHF**（会变成不移位）。
+// `shl.b64 %rd44, %rd11, 2` —— 64 位左移**立即数**（2026-12-25，spike/f16/probe7.ptx）：
+//   N in 1..31： hi = `SHF.L.U64.HI Rd+1, a_lo, N, a_hi`（funnel：两源字拼起来左移取高半）
+//                lo = `SHF.L.U32 Rd, a_lo, N, RZ`
+//   N == 0：     纯搬字；(lo, hi) = (a_lo, a_hi)
+//   N == 32：    (lo, hi) = (0, a_lo)
+//   N in 33..63：(lo, hi) = (0, a_lo << (N-32))
+bool Emitter::emit_shl_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
+                          std::string& why) {
+    if (end < begin + 6) {
+        why = "shl.b64 形态不认识";
+        return false;
+    }
+    const int dst = reg_of(t[begin + 1].text, why, true);
+    if (dst < 0) {
+        return false;
+    }
+    const int src = reg_of(t[begin + 3].text, why);
+    if (src < 0) {
+        return false;
+    }
+    std::uint32_t imm = 0;
+    if (!parse_u32(t[begin + 5].text, imm)) {
+        why = "shl.b64 只认立即数位移量：" + t[begin + 5].text;
+        return false;
+    }
+    if (imm >= 64) {
+        why = "shl.b64 的位移量只做了 0..63：" + t[begin + 5].text;
+        return false;
+    }
+    Insn lo;
+    lo.dst = dst;
+    Insn hi;
+    hi.dst = dst + 1;
+    if (imm == 0) {  // 纯搬字
+        lo.op = Op::ImadMovReg;
+        lo.rc_reg = src;
+        hi.op = Op::ImadMovReg;
+        hi.rc_reg = src + 1;
+    } else if (imm >= 32) {  // 低字归零，高字 = a_lo << (imm-32)
+        lo.op = Op::ImadMovReg;
+        lo.rc_reg = sass::kRz;
+        if (imm == 32) {
+            hi.op = Op::ImadMovReg;
+            hi.rc_reg = src;
+        } else {
+            hi.op = Op::ShfL;
+            hi.src_tail = src;
+            hi.imm = imm - 32;
+            hi.imm_is_const = false;
+        }
+    } else {
+        lo.op = Op::ShfL;
+        lo.src_tail = src;
+        lo.imm = imm;
+        lo.imm_is_const = false;
+        hi.op = Op::ShfL;
+        hi.shf_u64 = true;  // 高位那半（带 Rc = 高字）
+        hi.src_tail = src;
+        hi.rc_reg = src + 1;
+        hi.imm = imm;
+        hi.imm_is_const = false;
+    }
+    // **先 hi 后 lo**：`dst == src`（就地位移）时 lo 会先把 a_lo 覆盖掉，而 hi 还要读它。
+    // 两条互不依赖（hi 读 a_lo/a_hi 写 dst+1，lo 读 a_lo 写 dst）→ 换个顺序就安全。
+    insns.push_back(hi);
+    insns.push_back(lo);
+    return true;
+}
+
 bool Emitter::emit_shr_64(const std::vector<Token>& t, std::size_t begin, std::size_t end,
                           std::string& why) {
     if (end < begin + 6) {
@@ -321,13 +390,14 @@ bool Emitter::emit_arith_64(const std::vector<Token>& t, std::size_t begin, std:
         {"add.s64", &Emitter::emit_add_64}, {"add.u64", &Emitter::emit_add_64},
         {"sub.s64", &Emitter::emit_sub_64}, {"sub.u64", &Emitter::emit_sub_64},
         {"neg.s64", &Emitter::emit_neg_64}, {"shr.u64", &Emitter::emit_shr_64},
+        {"shl.b64", &Emitter::emit_shl_64},
     };
     for (const auto& e : kTable) {
         if (t[begin].text == e.first) {
             return (this->*e.second)(t, begin, end, why);
         }
     }
-    why = "不支持的 64 位算术：" + t[begin].text + "（做了 add/sub 的 s64/u64 与 shr.u64）";
+    why = "不支持的 64 位算术：" + t[begin].text + "（做了 add/sub 的 s64/u64 与 shr.u64/shl.b64）";
     return false;
 }
 

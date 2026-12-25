@@ -1,25 +1,30 @@
 //
-// `cvta.shared.u64`（SASS 里**没有指令**，d = s —— ptxas 折叠，spike/cvta/）的真机 e2e。
-// 走 shared 内存转一圈：st.shared 写 n → ld.shared 读回 → st.global。别名没接上的话
-// 目标寄存器会落到别的号上 → 读回垃圾（这正是不做 alias 时的老毛病）。
-// out[0] = n
+// `cvta.shared.u64` 的真机 e2e（2026-12-25 重写）。
+//
+// ⚠️ 语义订正：`cvta.shared.u64 d, s` 是 **shared 偏移 → generic 地址**（`d = c[0x0][0x18] + s`），
+// 不是别名！老版本（d = s）只在后面接 `ld.shared`/`st.shared` 时碰巧对，而那是**类型不符**的 PTX
+// （generic 值喂给 shared 指令）；`wmma.load` 这类 generic 访存就会拿 0xc 当地址 → 真机 700。
+//
+// 改后：断言「generic 地址 != shared 偏移」（窗口基址非 0）→ out[0] = 42。
+// （容器只有 16 条指令，所以压得很省；也没法在这个 harness 里做 generic 访存 shared ——
+//   `rebuild-cubin` 会丢 `.nv.shared.*`。）
 //
 .version 7.0
 .target sm_89
 .address_size 64
 
-.visible .entry k(.param .u64 k_param_0, .param .u32 k_param_1)
+.visible .entry k(.param .u64 k_param_0)
 {
-	.reg .b32 %r<4>;
+	.reg .b32 %r<2>;
 	.reg .b64 %rd<4>;
+	.reg .pred %p<2>;
 	.shared .align 16 .b8 sa[256];
 
 	ld.param.u64 %rd1, [k_param_0];
-	ld.param.u32 %r2, [k_param_1];
 	mov.u64 %rd2, sa;
 	cvta.shared.u64 %rd3, %rd2;
-	st.shared.u32 [%rd3], %r2;
-	ld.shared.u32 %r1, [%rd3];
+	setp.ne.u64 %p1, %rd3, %rd2;
+	selp.u32 %r1, 42, 0, %p1;
 	st.global.u32 [%rd1], %r1;
 	ret;
 }
